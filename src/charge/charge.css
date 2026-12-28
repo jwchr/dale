@@ -21,29 +21,34 @@
 /* The padding makes the address easy to tap; the margins keep it from taking the room. */
 .charge-address { display: block; padding-block: 14px 12px; margin-block: -12px; font-size: .88rem; color: var(--brand-text); overflow-wrap: anywhere; }
 .charge-ccs { padding: 0 8px; border-radius: 999px; border: 2px solid #111; background: #ffd21f; color: #111; font-size: .75rem; font-weight: 800; line-height: 1.35rem; letter-spacing: .03em; }
-.charge-cost { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 12px; padding-block-start: 7px; font-size: .88rem; }
-.charge-cost strong { font-size: 1.4rem; font-weight: 850; letter-spacing: -.01em; line-height: 1.2; font-variant-numeric: tabular-nums; }
-.charge-cost strong[data-none='true'] { font-size: 1rem; font-weight: 500; color: var(--muted); }
-.charge-cost b { margin-inline-start: auto; font-size: .98rem; font-weight: 700; }
-.charge-list summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-block-size: 44px; cursor: pointer; list-style: none; font-size: .86rem; color: var(--muted); }
+.charge-list summary { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: baseline; gap: 2px 10px; padding-block: 11px 9px; cursor: pointer; list-style: none; font-size: .86rem; color: var(--muted); }
 .charge-list summary::-webkit-details-marker { display: none; }
+.charge-cost { color: var(--text); }
+.charge-cost strong { font-size: 1.25rem; font-weight: 850; letter-spacing: -.02em; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.charge-cost strong[data-none='true'] { font-size: .95rem; font-weight: 500; color: var(--muted); }
+.charge-list summary b { font-size: .95rem; font-weight: 700; color: var(--text); }
+.charge-note { grid-column: 1 / -1; }
 .charge-open { flex: none; font-weight: 700; color: var(--brand-text); }
-.charge-open::after { content: ''; display: inline-block; inline-size: 7px; block-size: 7px; margin-inline-start: 7px; border: solid; border-width: 0 2px 2px 0; transform: translateY(-3px) rotate(45deg); }
+.charge-open::after { content: ''; display: inline-block; inline-size: 7px; block-size: 7px; margin-inline: 7px 2px; border: solid; border-width: 0 2px 2px 0; transform: translateY(-3px) rotate(45deg); }
 .charge-list details[open] .charge-open::after { transform: translateY(1px) rotate(225deg); }
 .charge-list details p { font-size: .92rem; color: var(--muted); }
 .charge-list details p:last-child { margin-block-end: 12px; }
 .charge-send { display: flex; align-items: center; justify-content: center; min-block-size: 44px; border-radius: 10px; font-weight: 700; font-size: .95rem; text-decoration: none; padding: 6px 8px; box-shadow: none; background: var(--brand); color: var(--brand-ink); }
 .charge-letter { display: grid; place-items: center; color: #444; font-weight: 800; }
-.charge-unknown { margin-inline-start: auto; color: var(--muted); }
 .charge-closed { padding-block-start: 6px; font-weight: 700; }
 .charge-list[inert] { opacity: .5; }
 .charge-tab > .charge-said { margin-block: 10px; padding: 10px 13px; font-size: .92rem; color: var(--text); }
 .charge-tab > .charge-trouble { margin-block-start: 10px; display: grid; gap: 10px; }
 .charge-tab > .charge-credits { margin-block: 10px; padding: 10px 13px; font-size: .78rem; color: var(--muted); }
-/* A narrow phone or large text: the gear moves under the buttons, and the price and the drive stack. */
+/* A narrow phone or large text: the gear moves under the buttons. */
 @container charge (inline-size < 14rem) {
   .charge-head { flex-wrap: wrap; }
   .charge-sort { flex: 1 1 100%; }
+}
+/* No room for a long price beside the miles and Details: it gets its own line. */
+@container charge (inline-size < 20rem) {
+  .charge-list summary { grid-template-columns: 1fr auto; }
+  .charge-cost { grid-column: 1 / -1; }
 }
 .charge-more { inline-size: 100%; font-weight: 700; }
 .charge-credits a { color: var(--brand-text); }

@@ -97,9 +97,13 @@ function Station({ item: { row, cost, miles }, logo }: { item: Listed; logo?: st
       {!row.nacs && <span className="charge-ccs">CCS</span>}
     </div>
     {row.closed && <p className="charge-closed">{s.closed}</p>}
-    <p className="charge-cost"><span><strong data-none={cost.rank === Infinity && !cost.unit}>{cost.big}</strong>{cost.unit}</span>{miles === undefined ? <span className="charge-unknown">{s.noMiles}</span> : <b>{miles.toFixed(1)} {s.byCar}</b>}</p>
     <details>
-      <summary><span>{cost.note}</span><span className="charge-open">{s.details}</span></summary>
+      <summary>
+        <span className="charge-cost"><strong data-none={cost.rank === Infinity && !cost.unit}>{cost.big}</strong>{cost.unit}</span>{' '}
+        {miles === undefined ? <span>{s.noMiles}</span> : <b>{miles.toFixed(1)} {s.roadMiles}</b>}{' '}
+        <span className="charge-open">{s.details}</span>{' '}
+        {cost.note && <span className="charge-note">{cost.note}</span>}
+      </summary>
       <p>{[s.chargers(row.stalls), row.kw && s.power(row.kw), row.nacs ? s.nacs : s.ccs].filter(Boolean).join(', ')}</p>
       {cost.more && <p>{cost.more}</p>}
     </details>

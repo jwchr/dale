@@ -21,6 +21,11 @@ export function easternClock(now: number) {
   const minutes = Math.floor(now / 60_000 + tzOffsetMinutes(now, EASTERN)) % 1440;
   return [Math.floor(minutes / 60), minutes % 60].map(n => String(n).padStart(2, '0')).join(':');
 }
+/** From one time of day to the next time it is the other, in milliseconds. */
+function wait(from: string, to: string) {
+  const [a, b] = [from, to].map(time => { const [h, m] = time.split(':').map(Number) as [number, number]; return h * 60 + m; }) as [number, number];
+  return (b - a + 1440) % 1440 * 60_000;
+}
 /** "16:30" as "4:30 PM", "00:00" as "midnight". */
 function hour(time: string) {
   const [h, m] = time.split(':').map(Number) as [number, number];
@@ -38,7 +43,9 @@ export function costNow(r: Charger, now: number): Cost {
   if (at >= 0) {
     price = times[at]![2]; big = money(price); unit = s.now;
     // Windows next to each other, and across midnight, can cost the same: the next change is the first one that doesn't.
-    const change = [...times.slice(at + 1), ...times.slice(0, at)].find(([, , other]) => other !== price), says = change && s.next(money(change[2]), hour(change[0])), varies = tags.indexOf(s.varies);
+    const change = [...times.slice(at + 1), ...times.slice(0, at)].find(([, , other]) => other !== price), varies = tags.indexOf(s.varies);
+    // A change after the times run out is not known, only that the price varies.
+    const says = change && (now + wait(clock, change[0]) < r.until! ? s.next(money(change[2]), hour(change[0])) : s.varies);
     if (varies >= 0) tags.splice(varies, 1);
     if (says) tags.splice(Math.max(varies, 0), 0, says);
   } else if (price !== null && ((r.low !== null && r.low < price) || r.top || r.times.length > 0)) {
