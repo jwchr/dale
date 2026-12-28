@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
-import { forecastFrom, hourGuesses, SLOTS, type Guess, type HalfHours } from '../../src/domain/crossingForecast';
+import { forecastFrom, hourGuesses, isHolidayTime, SLOTS, type Guess, type HalfHours } from '../../src/domain/crossingForecast';
 import { CrossingHistory } from '../../worker/crossing-history';
 import type { HistoryStorage } from '../../worker/history-journal';
 
@@ -32,6 +32,11 @@ describe('the usual minutes for a time of day', () => {
   it('looks back eight weeks for a Saturday or Sunday, without the holiday weekends', () => {
     const sundays = { 20261025: day(70), 20261108: day(30), 20261115: day(34), 20261206: day(32), 20261129: day(64), 20261220: day(67) };
     expect(guessAt(sundays, '20261222', 6)).toEqual([31, 32, 34]);
+  });
+  it('leaves out both days of a weekend that a holiday falls on or beside', () => {
+    // Juneteenth is a Saturday in 2027; Labor Day is the Monday, Sep 6, 2027.
+    expect(['20270619', '20270620', '20270904', '20270905'].map(isHolidayTime)).toEqual([true, true, true, true]);
+    expect(['20270612', '20270613', '20270626', '20270621'].map(isHolidayTime)).toEqual([false, false, false, false]);
   });
   it('leaves out an odd day, so one crash does not stretch the range', () => {
     // The upper level at 6 PM, weekdays Nov 30 to Dec 11, 2026: Dec 3 took 109 minutes.
