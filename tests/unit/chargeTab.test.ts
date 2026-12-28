@@ -24,18 +24,15 @@ it('says the price right now and when it changes, on Eastern time', () => {
   expect(card({ ...priced, until: now + 17 * 3_600_000 }, now + 14 * 3_600_000).slice(0, 2)).toEqual(['$0.30/kWh now', 'Varies by time · Idle fee']);
   expect(card({ ...priced, until: now + 3_600_000 })[1]).toBe('Varies by time · Idle fee'); // they run out just as it changes
   expect(card({ ...priced, until: now + 3_600_001 })[1]).toBe('$0.60 from 8 AM · Idle fee');
-  // Real moments, not counted hours: the two clock-change nights (25 and 23 hours long), and the seconds inside a minute.
-  const until = (end: string, at: string) => card({ ...priced, until: Date.parse(end) }, Date.parse(at))[1];
-  expect(until('2026-11-01T12:30:00Z', '2026-11-01T04:30:00Z')).toBe('Varies by time · Idle fee'); // ends 7:30 AM, before the 8 AM change
-  expect(until('2026-11-01T13:00:01Z', '2026-11-01T04:30:00Z')).toBe('$0.60 from 8 AM · Idle fee');
-  expect(until('2026-03-08T12:30:00Z', '2026-03-08T06:00:00Z')).toBe('$0.60 from 8 AM · Idle fee'); // ends 8:30 AM
-  expect(until('2026-03-08T12:00:00Z', '2026-03-08T02:00:00Z')).toBe('Varies by time · Idle fee'); // asked the evening before
-  expect(until('2026-12-28T13:00:01Z', '2026-12-28T12:00:59Z')).toBe('$0.60 from 8 AM · Idle fee');
-  // In the fall 1:30 AM comes twice, and in the spring 2:30 AM doesn't come at all.
-  const early = (mid: string, end: string, at: string) => card({ price: 0.6, times: [['00:00', mid, 0.3], [mid, '24:00', 0.6]], until: Date.parse(end) }, Date.parse(at))[1];
-  expect(early('01:30', '2026-11-01T05:30:01Z', '2026-11-01T04:30:00Z')).toBe('$0.60 from 1:30 AM');
-  expect(early('01:30', '2026-11-01T13:00:00Z', '2026-11-01T06:15:00Z')).toBe('$0.60 from 1:30 AM'); // the second 1:15 AM
-  expect(early('02:30', '2026-03-08T07:00:00Z', '2026-03-08T06:00:00Z')).toBe('Varies by time');
+  const until = (end: string, at: string, times = night) => card({ ...priced, times, until: Date.parse(end) }, Date.parse(at))[1];
+  expect(until('2026-12-28T13:00:01Z', '2026-12-28T12:00:59Z')).toBe('$0.60 from 8 AM · Idle fee'); // to the second
+  // Within a day before the clocks change, hours repeat or go missing: no next price is named, even one that would be right.
+  const early: Charger['times'] = [['00:00', '01:30', 0.3], ['01:30', '08:00', 0.6], ['08:00', '24:00', 0.9]], varies = 'Varies by time · Idle fee';
+  for (const at of ['2026-10-31T06:00:00Z', '2026-11-01T04:30:00Z', '2026-11-01T05:45:00Z', '2026-03-07T07:00:00Z', '2026-03-08T06:00:00Z']) expect(until('2027-01-01T00:00:00Z', at, early), at).toBe(varies);
+  // Just before that day, and as soon as the clocks have changed, it is back.
+  for (const at of ['2026-10-31T05:45:00Z', '2026-11-01T06:15:00Z']) expect(until('2027-01-01T00:00:00Z', at, early), at).toMatch(/^\$0\.\d0 from /);
+  expect(until('2027-01-01T00:00:00Z', '2026-11-01T06:15:00Z', early)).toBe('$0.60 from 1:30 AM · Idle fee');
+  expect(until('2027-01-01T00:00:00Z', '2026-03-08T07:00:00Z', early)).toBe('$0.90 from 8 AM · Idle fee');
   // Times past their date say nothing about now: only the highest price is known.
   expect(card({ ...priced, until: now - 1 }).slice(0, 2)).toEqual(['Up to $0.60/kWh', 'Varies by time · Idle fee']);
   expect([easternClock(now), easternClock(Date.parse('2026-07-01T04:05:00Z'))]).toEqual(['07:00', '00:05']);

@@ -1,6 +1,6 @@
 // What the Charge tab shows for each station, and in what order. No screen, no network: tests/unit/chargeList.test.ts.
 import type { Charger, ChargerOrder } from '../domain/chargers';
-import { addDays, localYmd, parseYmd, tzOffsetMinutes, zonedWallTime } from '../domain/time';
+import { clockChangeBetween, tzOffsetMinutes } from '../domain/time';
 import { chargeStrings as s } from './chargeStrings';
 
 export type Spot = { lat: number; lon: number };
@@ -21,11 +21,11 @@ export function easternClock(now: number) {
   const minutes = Math.floor(now / 60_000 + tzOffsetMinutes(now, EASTERN)) % 1440;
   return [Math.floor(minutes / 60), minutes % 60].map(n => String(n).padStart(2, '0')).join(':');
 }
-/** The next moment it is this time of day ("08:00") in the East: a time the clocks repeat can come twice, and one they skip not at all that day. */
+/** The next moment it is this time of day ("08:00") in the East. Never said when the clocks change in the next 24 hours: hours repeat or go missing, so the card says only that the price varies. */
 function nextAt(time: string, now: number) {
-  const [h, m] = time.split(':').map(Number) as [number, number], today = localYmd(now, EASTERN);
-  const moments = [today, addDays(today, 1)].flatMap(ymd => (['first', 'second'] as const).map(which => zonedWallTime(...parseYmd(ymd), h, m, EASTERN, which)));
-  return moments.find(at => at > now && easternClock(at) === time) ?? Infinity;
+  if (clockChangeBetween(now, now + DAY, EASTERN)) return Infinity;
+  const [to, from] = [time, easternClock(now)].map(at => { const [h, m] = at.split(':').map(Number) as [number, number]; return h * 60 + m; }) as [number, number];
+  return (Math.floor(now / 60_000) + (to - from + 1440) % 1440) * 60_000;
 }
 /** "16:30" as "4:30 PM", "00:00" as "midnight". */
 function hour(time: string) {
