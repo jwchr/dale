@@ -35,5 +35,7 @@ export function nextExpress(expresses: readonly Departure[], shown: readonly Dep
   evidence: (d: Departure) => DepartureEvidence | undefined = () => undefined): Departure | undefined {
   const coming = (d: Departure) => !NOT_COMING.has(evidence(d)?.kind as DepartureEvidence['kind']);
   if (!shown.length || shown.some(d => isExpress(d) && coming(d))) return;
-  return expresses.find(d => (evidence(d)?.boarding?.at ?? d.departs) >= now + walkMin * 60_000 && coming(d));
+  // The next one to come, by NJ Transit's live time where there is one: a late express can fall behind the one after it.
+  const boards = (d: Departure) => evidence(d)?.boarding?.at ?? d.departs;
+  return expresses.filter(d => boards(d) >= now + walkMin * 60_000 && coming(d)).sort((a, b) => boards(a) - boards(b))[0];
 }

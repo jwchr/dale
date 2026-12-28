@@ -2,6 +2,8 @@ import AxeBuilder from '@axe-core/playwright';
 import { test, expect } from '@playwright/test';
 import { strings } from '../../src/ui/i18n';
 import { expressDataset } from '../helpers/express';
+import { LIVE_SOURCE } from '../../src/domain/liveBus';
+import type { DepartureRequest } from '../../src/domain/liveDepartures';
 
 // "Your trip" stays folded, as it is when Jeff opens the app: the line sits right under the buses.
 // Keep this intercepted synthetic schedule independent of the production service-worker cache.
@@ -29,4 +31,33 @@ for (const lang of ['en', 'es'] as const) test(`one small line names the next ex
   await expect(cue).toHaveCount(0);
   await expect(card).toContainText(strings[lang].gateTurnpikeExpress);
   await expect(card).not.toContainText('165T'); await expect(card.locator('.dep .route-badge')).toContainText(['165', '165']);
+});
+
+test('a live express carries its source and age: in the Dashboard pill, and on the line itself in the other cards', async ({ page }) => {
+  const API = 'https://dale-live.test.workers.dev', now = Date.parse('2026-11-04T07:00:00-05:00'), cors = { 'access-control-allow-origin': '*' };
+  const ds = expressDataset();
+  ds.meta = { ...ds.meta, demo: false, feedVersion: 'fixture-live', realtime: { provider: 'njt-bus-g2' } } as typeof ds.meta;
+  await page.clock.install({ time: now });
+  await page.addInitScript(() => {
+    const trip = { fromStopId: 'D1', toStopId: 'PABT', routeIds: [] };
+    localStorage.setItem('arriba.favorites.v1.g2', JSON.stringify([{ id: 'one', label: 'One', ...trip }, { id: 'two', label: 'Two', ...trip }]));
+    localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang: 'en', skin: 'household', theme: 'light', count: 3 }));
+  });
+  await page.route(API + '/**', r => r.fulfill({ status: 503, body: 'Synthetic unavailable', headers: cors }));
+  await page.route(API + '/v1/schedule', r => r.fulfill({ json: ds, headers: cors }));
+  await page.route(API + '/v1/departures?**', r => {
+    const queries = JSON.parse(new URL(r.request().url()).searchParams.get('q')!) as DepartureRequest[], observedAt = now - 40_000;
+    return r.fulfill({ headers: cors, json: { v: 1, source: LIVE_SOURCE, feedVersion: 'fixture-live', receivedAt: now, vehicles: { state: 'ok', timestamp: now - 10_000 }, updates: { state: 'ok', timestamp: observedAt },
+      // NJ Transit has a time for the express only, three minutes late.
+      items: queries.map(query => query.tripId !== 'express' ? { query } : { query, updatedAt: observedAt,
+        departure: { stopIndex: query.stopIndex, at: Date.parse('2026-11-04T07:43:00-05:00'), observedAt, kind: 'departure' }, arrival: { stopIndex: query.toStopIndex, at: Date.parse('2026-11-04T08:25:00-05:00'), observedAt, kind: 'arrival' } }) } });
+  });
+  await page.goto('/?live=1');
+  const lines = page.getByTestId('next-express');
+  await expect(lines).toHaveCount(2);
+  await expect(lines.first()).toContainText(/7:43 AM, in the city .*8:25 AM/);
+  await expect(page.locator('.fav-dashboard .dash-section-head').first()).toContainText(/updated 4\ds ago/);
+  await expect(lines.first().locator('.muted')).toHaveCount(0);
+  await expect(lines.nth(1).locator('.muted')).toBeVisible();
+  await expect(lines.nth(1).locator('.muted')).toContainText(/NJ Transit.*4\d/);
 });

@@ -53,6 +53,15 @@ describe('compact next express', () => {
       expect(nextExpress(ds, query, [shown[0]!, upcomingExpresses(ds, query, now)[0]!], now, 0, says)?.tripId).toBe('later-express');
     }
   });
+  it('names the express that comes first by live time, when a late one falls behind the next', () => {
+    const ds = expressDataset(), shown = rows(ds);
+    ds.trips.push({ ...ds.trips[3]!, id: 'later-express', times: ds.trips[3]!.times.map((t) => t + 600) });
+    const due = upcomingExpresses(ds, query, now)[0]!.departs;
+    const late = (min: number) => (d: Departure): DepartureEvidence | undefined => d.tripId === 'express'
+      ? { kind: 'live', boarding: { stopIndex: d.stopIndex, at: due + min * 60_000, observedAt: now, kind: 'departure' } } : undefined;
+    expect(nextExpress(ds, query, shown, now, 0, late(5))?.tripId).toBe('express');
+    expect(nextExpress(ds, query, shown, now, 0, late(30))?.tripId).toBe('later-express');
+  });
   it('asks NJ Transit about an express due within two hours, after the listed buses, once', () => {
     const ds = expressDataset(), shown = rows(ds), expresses = upcomingExpresses(ds, query, now);
     const ids = (candidates: Departure[], at: number) => upcomingRequests(ds, [{ leg: { toStopId: 'PABT' }, set: { ahead: candidates, candidates, expresses } }], at).map(r => r.tripId);

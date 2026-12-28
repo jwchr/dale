@@ -1346,7 +1346,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, updatedAt, evidence
     ? <LeavePlanForm ctx={ctx} plan={plan} onDone={(p) => { if (p !== 'cancel') onLeavePlan(p); setPlanning(false); }} />
     : plan && <LeaveBy ctx={ctx} plan={plan} options={ahead} onEdit={() => setPlanning(true)} editRef={planButton} />);
   // One small line under the buses when every one of them is a local (D53, D135).
-  const expressLine = express && leg && <NextExpressLine ctx={ctx} dep={express} live={expressLive(express)} arrives={arrivalAt(ds, express, leg.toStopId)} toCity={isNyTerminal(to?.terminal)} />;
+  const expressLine = express && leg && <NextExpressLine ctx={ctx} dep={express} live={expressLive(express)} arrives={arrivalAt(ds, express, leg.toStopId)} toCity={isNyTerminal(to?.terminal)} showAge={!dash} />;
   const extras = <>
   {soonest && rows[soonest.index] && <p className="small leave-why">{t.leave.arrivesFirstWhy(
     routeLabel(rows[soonest.index]!.d.route.shortName, t.gateTurnpikeExpress),
@@ -1371,7 +1371,8 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, updatedAt, evidence
     };
     const choices = nyIsBack ? [choice(true), choice(false)] : [choice(false), choice(true)];
     const fromLabel = isNyTerminal(from?.terminal) ? nyTerminalName(from.terminal, t, true) : stopPlace(stopName(fromId));
-    const oldestPrediction = Math.min(...rows.flatMap(({ live }) =>
+    // The pill's age covers every live time in the panel, the express line's too.
+    const oldestPrediction = Math.min(...[...rows, { live: express && expressLive(express) }].flatMap(({ live }) =>
       [live?.boarding?.observedAt, live?.arrival?.observedAt].filter((at): at is number => at !== undefined)));
     const anyLive = Number.isFinite(oldestPrediction) && !legGone;
     // The connection map follows the next bus that will actually carry the rider: a cancelled bus, or one that
