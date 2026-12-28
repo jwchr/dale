@@ -78,13 +78,13 @@ it('asks Dale for one place, and tells too often apart from no answer', async ()
   for (const bad of [reply(503, {}), reply(200, { rows: 'x' }), reply(200, { at: 9e15, rows: [charger(1)] }), vi.fn(async () => { throw new Error('offline'); })]) expect(await askChargers('https://dale.test', question, signal, bad)).toBeUndefined();
 });
 
-it('measures drives on the phone first and asks the server only for the rest', async () => {
-  const rows = [charger(1), charger(2), charger(3, { lat: 42 })], server = vi.fn(async () => ({ state: 'complete' as const, answer: { askedAt: 1, stops: [{ id: '0', driveMin: 9, driveMeters: 16093.44, driveMiles: 10, walkMin: null }] } }));
-  const drives = await drivesTo('https://dale.test', HACKENSACK, rows, signal, now, async () => [2.5, undefined, undefined], server);
+it('measures drives on the phone first and asks the server only for the rest, anywhere in the four states', async () => {
+  const rows = [charger(1), charger(2, { lat: 41.76, lon: -72.67 }), charger(3, { lat: 42.89, lon: -78.88 })], hartford = { lat: 41.763, lon: -72.674 };
+  const server = vi.fn(async () => ({ state: 'complete' as const, answer: { askedAt: 1, stops: [{ id: '0', driveMin: 9, driveMeters: 16093.44, driveMiles: 10, walkMin: null }] } }));
+  const drives = await drivesTo('https://dale.test', hartford, rows, signal, now, async () => [2.5, undefined, undefined], server);
   expect([...drives]).toEqual([['made-up-1', 2.5], ['made-up-2', 10]]);
-  // The station outside the road service's area is not asked about: it would refuse the whole question. Nothing is kept on the phone.
-  expect(server.mock.calls[0]).toMatchObject([{ stops: [{ id: '0', lat: rows[1]!.lat }], home: false, store: undefined }]);
-  expect((server.mock.calls as unknown as [{ stops: unknown[] }][])[0]![0].stops).toHaveLength(1);
+  // Short ids, no walking times (they make the answer about 9 seconds slower), and nothing is kept on the phone.
+  expect(server.mock.calls).toMatchObject([[{ origin: hartford, stops: [{ id: '0', lat: 41.76 }, { id: '1', lat: 42.89 }], home: false, walk: false, store: undefined }]]);
 });
 
 it('keeps the drives it has when the road service fails', async () => {

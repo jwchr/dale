@@ -30,9 +30,6 @@ const phoneMiles = (from: Spot, stops: readonly Charger[], signal: AbortSignal) 
   stop = roadDrives([{ from, stops }], found => finish(found?.[0]?.map(drive => drive && drive.metres / MILE_M) ?? []));
 });
 
-/** The area Dale's road service answers for (worker/road-times.ts); one place outside it would refuse the whole question. */
-const served = ({ lat, lon }: Spot) => lat >= 39.5 && lat <= 41.5 && lon >= -75.6 && lon <= -73.3;
-
 /** Miles by car by station id. A station missing from the answer has no known drive. */
 export async function drivesTo(api: string, from: Spot, rows: readonly Charger[], signal: AbortSignal, now: number,
   onPhone = phoneMiles, onServer = loadNyRoads): Promise<Map<string, number>> {
@@ -40,9 +37,9 @@ export async function drivesTo(api: string, from: Spot, rows: readonly Charger[]
   try {
     (await onPhone(from, rows, all)).forEach((miles, i) => { if (miles !== undefined) drives.set(rows[i]!.id, miles); });
     // Short ids: the service takes only simple ones, and the station's own never needs to leave.
-    const left = rows.filter(row => !drives.has(row.id) && served(row));
-    if (left.length && served(from) && !all.aborted) {
-      const { answer } = await onServer({ api, origin: from, stops: left.map(({ lat, lon }, i) => ({ id: String(i), lat, lon })), home: false, store: undefined, signal: all, now });
+    const left = rows.filter(row => !drives.has(row.id));
+    if (left.length && !all.aborted) {
+      const { answer } = await onServer({ api, origin: from, stops: left.map(({ lat, lon }, i) => ({ id: String(i), lat, lon })), home: false, walk: false, store: undefined, signal: all, now });
       for (const { id, driveMeters } of answer?.stops ?? []) drives.set(left[Number(id)]!.id, driveMeters / MILE_M);
     }
   } catch { /* Out of time, or the tab closed: what is known so far still counts. */ }
