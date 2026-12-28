@@ -31,13 +31,15 @@ export function settleLeft(elapsedMs: number, totalMs: number): number {
 /**
  * How a gap between the drawn place and a new report's own estimate is closed. A bus drawn behind catches up over `settle`.
  * A moving bus drawn ahead slows to a crawl over its next stretch of driving, `from` to `until` in ms at its speed, so it
- * never backs up (Jeff, Dec 28, 2026). Only when that would take too long, or it has stopped, does it slide back.
+ * never backs up (Jeff, Dec 28, 2026). Only when it has stopped, or would not drive far enough to finish (`reach`), does it slide back.
  */
 export interface Closing { startedAt: number; settle: number; from?: number; until?: number }
-const CRAWL = 0.75, CRAWL_MAX_MS = 45_000;
-export function closing(aheadM: number, gapM: number, metersPerMs: number, now: number, travel: number): Closing {
+const CRAWL = 0.75;
+/** The most driving a bus is given before its report is two minutes old and its estimate ends. */
+const REACH_MS = coastMs(120_000);
+export function closing(aheadM: number, gapM: number, metersPerMs: number, now: number, travel: number, reach = REACH_MS): Closing {
   const crawl = aheadM > 0 && metersPerMs > 0 ? Math.abs(gapM) / (CRAWL * metersPerMs) : Infinity;
-  return crawl <= CRAWL_MAX_MS ? { startedAt: now, settle: 0, from: travel, until: travel + crawl } : { startedAt: now, settle: settleMs(gapM, metersPerMs) };
+  return travel + crawl <= reach ? { startedAt: now, settle: 0, from: travel, until: travel + crawl } : { startedAt: now, settle: settleMs(gapM, metersPerMs) };
 }
 /** The share of the gap still open, from 1 down to 0, after `travel` ms at the bus's speed. */
 export const openShare = ({ startedAt, settle, from, until }: Closing, now: number, travel: number) =>

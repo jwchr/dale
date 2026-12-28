@@ -19,8 +19,8 @@ interface Track {
   velocity?: Point;
   /** The road it is on, when Dale has its route's shape; without one it goes straight on. */
   road?: OnRoad;
-  /** The most travel to draw, once NJ Transit has sent the same place again: it has likely stopped. */
-  most?: number;
+  /** When NJ Transit sent the same place again: it has likely stopped, so its estimate stands still from then on. */
+  heldAt?: number;
   /** What was left between the drawn place and this report's estimate when it arrived, and how it is closed. */
   gap?: Point & Closing;
 }
@@ -64,11 +64,7 @@ export function startFleetMotion(
     if (track && track.fix.lat === fix.lat && track.fix.lon === fix.lon) {
       // An answer may repeat a position. Keep its original path and deadline; only its freshness is renewed. A newer
       // answer with the same place holds the vehicle where it is drawn: on live buses, driving on missed by more.
-      const again = fix.at > track.fix.at && track.velocity && track.most === undefined;
-      const left = again && track.gap ? openShare(track.gap, now, coasted(track, now)) : 0;
-      // What was still being worked in stays too, until the whole estimate eases back to the reported place.
-      const gap = left ? { lat: track.gap!.lat * left, lon: track.gap!.lon * left, startedAt: now, settle: Infinity } : track.gap;
-      tracks.set(fix.key, { ...track, fix, ...(again && { most: coastMs(now - track.movedAt), gap }) });
+      tracks.set(fix.key, { ...track, fix, heldAt: track.heldAt ?? (fix.at > track.fix.at && track.velocity ? now : undefined) });
       continue;
     }
     // Speed is the distance between two different positions over the time between their first sightings,
@@ -93,7 +89,7 @@ export function startFleetMotion(
     // drives, so it never hops back to the reported place and starts again (Jeff, Dec 28, 2026).
     if (from && isFreshFleetFix(from.at, now, from.kind)) {
       const place = expected(moving, now), facing = fleetBearing(moving, now), open = { lat: from.lat - place.lat, lon: from.lon - place.lon };
-      moving.gap = { ...open, ...closing(facing === undefined ? 0 : aheadMeters(open, place.lat, facing), distanceM(from, place), distanceM(last, fix) / gap, now, coasted(moving, now)) };
+      moving.gap = { ...open, ...closing(facing === undefined ? 0 : aheadMeters(open, place.lat, facing), distanceM(from, place), distanceM(last, fix) / gap, now, coasted(moving, now), coasted(moving, fix.at + FLEET_LIMIT_MS)) };
     }
     tracks.set(fix.key, moving);
   }
@@ -111,9 +107,10 @@ function expected(track: Track, now: number): Point {
 }
 
 /** How long the vehicle is given at its measured speed. */
-function coasted({ fix, movedAt, most = COAST_MS }: Track, now: number): number {
+function coasted({ fix, movedAt, heldAt }: Track, now: number): number {
   // A train's estimate stops a minute after its report (D118); a bus eases off until its two minutes are up (D133).
-  return Math.min(most, coastMs(fix.kind === 'train' ? Math.min(now - movedAt, COAST_MS) : now - movedAt));
+  const age = Math.min(now, heldAt ?? now) - movedAt;
+  return coastMs(fix.kind === 'train' ? Math.min(age, COAST_MS) : age);
 }
 /** How much of the estimate is still shown. */
 function shownShare({ movedAt }: Track, now: number): number {
@@ -123,6 +120,9 @@ function shownShare({ movedAt }: Track, now: number): number {
   return settleLeft(now - movedAt - FLEET_LIMIT_MS, EASE_BACK_MS);
 }
 const travelMs = (track: Track, now: number) => coasted(track, now) * shownShare(track, now);
+/** How much of its gap is still drawn. It ends with the estimate; without one (a report that came minutes old) it only closes. */
+const gapShare = (track: Track, now: number) => track.gap
+  ? openShare(track.gap, Math.min(now, track.heldAt ?? now), coasted(track, now)) * (track.velocity ? shownShare(track, now) : 1) : 0;
 
 /** Which way a moving vehicle faces: along its road where it is drawn now, or the way it went between its last two reports. */
 export function fleetBearing(track: Track | undefined, now: number, reducedMotion = false): number | undefined {
@@ -137,7 +137,7 @@ export function fleetMotion(tracks: FleetMotion, now: number, reducedMotion = fa
     const { fix, gap } = track;
     if (!isFreshFleetFix(fix.at, now, fix.kind)) continue;
     const place = reducedMotion ? fix : expected(track, now);
-    const left = gap && !reducedMotion ? openShare(gap, now, coasted(track, now)) * (gap.startedAt - track.movedAt < FLEET_LIMIT_MS ? shownShare(track, now) : 1) : 0;
+    const left = reducedMotion ? 0 : gapShare(track, now);
     vehicles.push(place === fix && !left ? fix : { ...fix, lat: place.lat + (gap?.lat ?? 0) * left, lon: place.lon + (gap?.lon ?? 0) * left });
   }
   return vehicles;

@@ -248,6 +248,25 @@ it('never brings an estimate back when the same place is repeated with a newer t
   expect(fleetMotion(repeated, settled + 30_000)).toEqual([repeat]);
 });
 
+it.each([['train', 70_000], ['bus', 119_000]] as const)('closes every gap of a %s before its estimate ends, and a late repeat never brings one back', (kind, ends) => {
+  const v2 = (vehicles: unknown[], at: number) => ({ v: 2, receivedAt: at, sources: { [kind]: { source: 'NJ Transit', sourceAt: at } }, vehicles });
+  const start = { key: 'mock-v', kind, route: kind === 'train' ? 'NEC' : '165', lat: 40.8, lon: -74, at: AT };
+  // 20 meters a second north; the report comes in up to 45 seconds old, with the vehicle drawn up to 900 meters ahead.
+  const next = { ...start, lat: start.lat + 1200 / 111_320, at: AT + 60_000 };
+  for (const age of [0, 20_000, 45_000]) for (const ahead of [150, 600, 900]) {
+    const now = next.at + age, plain = startFleetMotion(v2([start], AT), v2([next], next.at), now);
+    const drawn = { ...next, at: now - 1000, lat: fleetMotion(plain, now)[0]!.lat + ahead / 111_320 };
+    const motion = startFleetMotion(v2([start], AT), v2([next], next.at), now, undefined, [drawn]);
+    expect(fleetMotion(motion, now)[0]!.lat).toBeCloseTo(drawn.lat, 9);
+    expect(fleetMotion(motion, next.at + ends)[0]!.lat).toBeCloseTo(fleetMotion(plain, next.at + ends)[0]!.lat, 9);
+    for (const late of [121_000, 125_000]) {
+      const repeat = { ...next, at: next.at + late }, again = startFleetMotion(v2([next], next.at), v2([repeat], repeat.at), repeat.at, motion, fleetMotion(motion, repeat.at));
+      expect(fleetMotion(again, next.at + 126_000)).toEqual([repeat]);
+      expect(fleetMotion(again, repeat.at + 100_000)).toEqual([repeat]);
+    }
+  }
+});
+
 it('drops a kind once its own answer is over two minutes old, even while another kind is current (D118)', () => {
   const now = AT + 130_000;
   const bus = { ...FIRST, at: now - 20_000 };
