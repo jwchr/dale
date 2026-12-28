@@ -241,13 +241,21 @@ it('keeps the buses that already left today through a schedule switch, except tr
 
   for (const change of [
     (t: Trip) => { t.times = t.times.map(s => s + 60); },
+    (t: Trip) => { t.arrivals = t.arrivals!.map(s => s! + 60); },
     (t: Trip) => { t.id = 'T1-renamed'; },
+    (t: Trip, data: typeof ds) => { // the same trip, stops and times as a 166
+      const was = data.patterns.find(p => p.id === t.patternId)!, route = data.routes.find(r => r.id === was.routeId)!;
+      data.routes.push({ ...route, id: 'as-166', shortName: '166' });
+      data.patterns.push({ ...was, id: 'as-166', routeId: 'as-166' });
+      t.patternId = 'as-166';
+    },
   ]) {
     const h = harness(), data = structuredClone(ds); left(h);
-    change(data.trips.find(t => t.id === 'T1')!);
+    change(data.trips.find(t => t.id === 'T1')!, data);
     const changed = new EarlierBuses(h.storage, data, 'new');
     changed.fold(at('07:46'), () => true);
-    expect(changed.answer(query, at('07:46'))).toMatchObject({ coverageStart: at('07:46'), items: [] });
+    for (const route of ['165', '166'])
+      expect(changed.answer({ ...query, route }, at('07:46'))).toMatchObject({ coverageStart: at('07:46'), items: [] });
   }
 });
 

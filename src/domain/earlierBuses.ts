@@ -82,16 +82,17 @@ export function createEarlierDomain(ds: Dataset) {
       || !ds.calendars[trip.serviceId] || !isServiceActive(ds.calendars[trip.serviceId]!, date)) return;
     return { trip, pattern, date, route: route.shortName };
   }
-  /** The trip's stops and times in one short key: the same key in another schedule means the same run. */
+  /** Everything answer() shows from the schedule (route, direction, stops, times) in one short key: the same key in
+   * another schedule means the same run. */
   function runKey(id: string): string | undefined {
     const m = match(id);
-    return m && stopsKey([...m.pattern.stopIds, '', ...m.trip.times.map(String)]);
+    return m && stopsKey([m.route, m.pattern.directionId, m.pattern.stopIds, m.trip.times, m.trip.arrivals, m.trip.estimated].map(part => JSON.stringify(part ?? null)));
   }
   /** Mark each row with its run, for `carryOver` after a schedule switch. */
   function stamp(rows: EarlierState['trips']) {
     for (const [id, row] of Object.entries(rows)) row.run ??= runKey(id);
   }
-  /** Rows saved under another schedule that are the same run in this one. A trip whose stops or times changed is left
+  /** Rows saved under another schedule that are the same run in this one. A trip that changed is left
    * out: its stop numbers may mean other stops here. Position carries start over, since a stop may have moved. */
   function carryOver(rows: EarlierState['trips']): EarlierState['trips'] {
     return Object.fromEntries(Object.entries(rows).flatMap(([id, row]) => {

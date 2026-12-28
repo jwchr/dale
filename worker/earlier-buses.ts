@@ -51,7 +51,8 @@ export class EarlierBuses {
     return this.state ?? undefined;
   }
   /** Today's list from before a schedule switch, for the trips that run the same in the new schedule. Without it the
-   * weekly switch emptied "buses that left today". Trips it cannot match are reported as a gap. */
+   * weekly switch emptied "buses that left today". Trips it cannot match are reported as a gap;
+   * when none match, the list starts at this schedule's first poll and its coverage start says so. */
   private carried(today: string): Checkpoint | undefined {
     const old = this.before;
     if (!old || localYmd(old.through, this.ds.meta.timezone) !== today) return;
