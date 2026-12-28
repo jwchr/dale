@@ -7,7 +7,9 @@ import { liveDataset, NOW } from '../helpers/liveBus';
 const API = 'https://dale-live.test.workers.dev', t = strings.en, j = t.journey;
 test.use({ serviceWorkers: 'block' });
 
-async function open(page: Page, saved = true) {
+/** The phone picks the font; Verdana, or DejaVu Sans on GitHub's machines, is about the widest it could be. */
+const fonts = ['', 'Verdana, "DejaVu Sans"'];
+async function open(page: Page, saved = true, font = '') {
   await page.clock.install({ time: NOW });
   await page.addInitScript(on => {
     localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang: 'en', skin: 'household' }));
@@ -17,15 +19,16 @@ async function open(page: Page, saved = true) {
   await page.route(API + '/v1/schedule', r => r.fulfill({ json: liveDataset }));
   await page.goto('/?live=1');
   await expect(tab(page, j.busMode)).toHaveAttribute('aria-pressed', 'true');
+  if (font) await page.addStyleTag({ content: `body { font-family: ${font} !important }` });
 }
 const modes = (page: Page) => page.getByRole('navigation', { name: j.compare });
 const tab = (page: Page, name: string) => modes(page).getByRole('button', { name, exact: true });
 const find = (page: Page) => page.getByRole('button', { name: t.findStop, exact: true });
 
-test('four tabs and Find a stop fit one row on every width, with the words where there is room', async ({ page }) => {
-  await open(page);
+for (const font of fonts) test(`four tabs and Find a stop fit one row on every width, with the words where there is room${font && ', in a wide font'}`, async ({ page }) => {
+  await open(page, true, font);
   await expect(modes(page).getByRole('button')).toHaveText([j.busMode, j.trainMode, j.carMode, j.chargeMode]);
-  for (const width of [1280, 480, 412, 390, 360, 320]) {
+  for (const width of [1280, 480, 412, 390, 384, 360, 320]) {
     await page.setViewportSize({ width, height: 780 });
     const boxes = await page.locator('.home-toolbar button').evaluateAll(all => all.map(b => { const r = b.getBoundingClientRect(); return { left: r.left, right: r.right, middle: r.top + r.height / 2, height: r.height, width: r.width, fits: b.scrollWidth <= b.clientWidth + 1 }; }));
     expect(boxes).toHaveLength(5);
@@ -45,8 +48,8 @@ test('four tabs and Find a stop fit one row on every width, with the words where
   await expect(page.locator('.home-toolbar')).toHaveCount(0);
 });
 
-test('a rider with no saved stop still reads the words Find a stop', async ({ page }) => {
-  await open(page, false);
+for (const font of fonts) test(`a rider with no saved stop still reads the words Find a stop${font && ', in a wide font'}`, async ({ page }) => {
+  await open(page, false, font);
   await expect(find(page)).toBeVisible();
   for (const width of [412, 390, 360, 320]) {
     await page.setViewportSize({ width, height: 780 });

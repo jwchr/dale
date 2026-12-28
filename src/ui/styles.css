@@ -487,6 +487,12 @@ main { flex: 1; padding-bottom: 24px; }
 }
 @media (max-width: 379px) { .home-toolbar .travel-mode svg { display: none; } }
 .home-toolbar .find-stop { min-width: min(100%, 4.5rem); padding: 6px 8px; font-size: .875rem; }
+/* Room for a phone whose own font runs wide, such as Verdana. */
+@media (max-width: 399px) {
+  .home-toolbar .travel-mode button { gap: 3px; padding-inline: 3px; }
+  .home-toolbar .travel-mode svg:not(.bolt) { width: 1.125rem; }
+  .home-toolbar .find-stop { padding-inline: 6px; }
+}
 .travel-mode svg { width: 40px; height: 26px; flex: none; }
 @media (forced-colors: active) { .travel-mode button[aria-pressed="true"] { border-color: Highlight; color: Highlight; } }
 .penn-guide h1 { font-size: 1.15rem; margin-block: 10px; }
