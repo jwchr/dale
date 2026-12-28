@@ -247,14 +247,17 @@ describe('public arrival confidence endpoint', () => {
       getAlarm: async () => null, setAlarm: async () => {}, deleteAlarm: async () => {},
     };
     const net = (async (url: RequestInfo | URL) => { calls.push(String(url)); throw new Error('no network in this test'); }) as typeof fetch;
-    const Feed = createFeedClass(ds, net, () => NOW);
+    // These dates are from before the ones checked by hand, so their weather comes from the saved rows.
+    db.exec('CREATE TABLE dale_weather_days (date TEXT PRIMARY KEY, body TEXT NOT NULL) WITHOUT ROWID');
+    for (const date of WEEKDAYS) db.prepare('INSERT INTO dale_weather_days(date,body) VALUES(?,?)').run(date, JSON.stringify({ v: 1, warnings: [], quarters: '1'.repeat(68) }));
+    const Feed = createFeedClass(ds, net, () => at('20261110', '12:00'));
     const object = new Feed({ storage, blockConcurrencyWhile: async <T,>(cb: () => Promise<T>) => cb() }, {
       NJT_API_USERNAME: 'synthetic', NJT_API_PASSWORD: 'synthetic', HISTORY_COLLECTION: 'enabled', FEED: { idFromName: () => 'one', get: () => object } } as never);
     const answer = await object.fetch(new Request(`https://do.test/v1/arrival-confidence?${query}`));
     expect(answer.status).toBe(200);
     expect(answer.headers.get('cache-control')).toBe('public, max-age=600');
     expect(await answer.json()).toEqual({ v: 1, state: 'insufficient', samples: 0, minimumSamples: 5,
-      query: { route: '165', direction: 0, stopId: '1', scheduled: '07:00', dayType: 'weekday' } });
+      query: { route: '165', direction: 0, stopId: '1', scheduled: '07:00', dayType: 'weekday' }, compared: 'ordinary' });
     expect((await object.fetch(new Request('https://do.test/v1/arrival-confidence?route=165'))).status).toBe(400);
     seedPool(storage);
     const router = createRouter(ds);
@@ -271,7 +274,16 @@ describe('public arrival confidence endpoint', () => {
     for (const [q] of sql.mock.calls) { expect(q).toMatch(/^SELECT /); expect(q).not.toContain('dale_arrival_rows'); }
     const health = await (await object.fetch(new Request('https://do.test/v1/collection'))).json() as { arrivalConfidence: Record<string, unknown> };
     expect(health.arrivalConfidence).toMatchObject({ available: true, minimumSamples: 5, backfill: { configured: false } });
+    // Nov 8 and 9 are checked by hand and clear.
+    expect(health.arrivalConfidence).toMatchObject({ leftOutDates: 0, unknownDates: 0 });
     expect(health.arrivalConfidence).not.toHaveProperty('continuity');
+    // A storm row takes its day out of the next answer. An ordinary date is never asked by name.
+    db.prepare('UPDATE dale_weather_days SET body=? WHERE date=?').run(JSON.stringify({ v: 1, warnings: ['Coastal Flood Warning'], quarters: '1'.repeat(68) }), WEEKDAYS[0]!);
+    db.prepare('INSERT INTO dale_weather_days(date,body) VALUES(?,?)').run('20261110', JSON.stringify({ v: 1, warnings: ['Flash Flood Warning'], quarters: '1'.repeat(29).padEnd(68, '0') }));
+    const restarted = new Feed({ storage, blockConcurrencyWhile: async <T,>(cb: () => Promise<T>) => cb() }, { NJT_API_USERNAME: 'synthetic', NJT_API_PASSWORD: 'synthetic', HISTORY_COLLECTION: 'enabled' } as never);
+    const ask = async (more = '') => (await restarted.fetch(new Request(`https://do.test/v1/arrival-confidence?${query}${more}`)));
+    expect(await (await ask()).json()).toMatchObject({ state: 'insufficient', samples: 2, compared: 'ordinary', stormDate: '20261110' });
+    expect((await ask('&date=20261104')).status).toBe(400);
     expect(calls).toEqual([]);
   });
 });

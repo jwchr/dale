@@ -157,6 +157,9 @@ export function readSlot(month: string, svc: unknown, body: unknown): SlotMonth 
 }
 
 export type DayTypeLookup = (serviceDate: string, service: string) => ServiceDayType | undefined;
+/** Whether a service date counts for the question asked (`comparableDays.ts`). */
+export type DateRule = (serviceDate: string) => boolean;
+const everyDate: DateRule = () => true;
 const dateOf = (month: string, day: number) => month + String(day).padStart(2, '0');
 
 const dayStarts = new Map<string, number>();
@@ -174,10 +177,12 @@ function dayStart(serviceDate: string, timeZone: string): number {
  * The same cell the old table held for one day type, built from the days. 'unavailable' when a date has no known day type;
  * undefined when nothing was measured. The arrival time is the scheduled time plus the delay, to the second.
  */
-export function cellFromDays(months: readonly SlotMonth[], key: ConfidenceKey, typeOf: DayTypeLookup, timeZone: string): ConfidenceCell | undefined | 'unavailable' {
+export function cellFromDays(months: readonly SlotMonth[], key: ConfidenceKey, typeOf: DayTypeLookup, timeZone: string, counts: DateRule = everyDate): ConfidenceCell | undefined | 'unavailable' {
   let cell: ConfidenceCell | undefined;
   for (const { month, arrivals, services } of months) for (const a of arrivals) {
-    const serviceDate = dateOf(month, a.day), type = typeOf(serviceDate, services.get(a.day)!);
+    const serviceDate = dateOf(month, a.day);
+    if (!counts(serviceDate)) continue;
+    const type = typeOf(serviceDate, services.get(a.day)!);
     if (!type) return 'unavailable';
     if (type !== key.dayType) continue;
     const arrivedAt = dayStart(serviceDate, timeZone) + (key.schedMinute * 60 + a.second + a.delaySeconds) * 1000;
@@ -192,20 +197,21 @@ export interface ScheduledDays { measured: number; scheduled: number; from: stri
 /**
  * On how many dates of this day type the stop time was scheduled, and on how many of those it was measured. `to` is the
  * last finished service date and `since` the first date the history covers. The span starts after the newest date
- * whose schedule is missing, so one old gap never hides the line for good.
+ * whose schedule is missing, so one old gap never hides the line for good. A date that does not count for the question is
+ * in neither number, and its missing schedule cuts nothing off.
  */
 export function scheduledDays(months: readonly SlotMonth[], dayType: ServiceDayType, typeOf: DayTypeLookup,
-  { since, to, missing }: { since: string; to: string; missing: Iterable<string> }): ScheduledDays | undefined {
+  { since, to, missing, counts = everyDate }: { since: string; to: string; missing: Iterable<string>; counts?: DateRule }): ScheduledDays | undefined {
   let from = addDays(to, 1 - SCHEDULED_SPAN_DAYS);
   if (since > from) from = since;
-  for (const date of missing) if (date >= from && date <= to) from = addDays(date, 1);
+  for (const date of missing) if (date >= from && date <= to && counts(date)) from = addDays(date, 1);
   if (from > to) return undefined;
   let measured = 0, scheduled = 0;
   for (const { month, arrivals, services } of months) {
     const days = new Set(arrivals.map(a => a.day));
     for (const [day, service] of services) {
       const date = dateOf(month, day);
-      if (date < from || date > to) continue;
+      if (date < from || date > to || !counts(date)) continue;
       const type = typeOf(date, service);
       if (!type) return undefined;
       if (type !== dayType) continue;

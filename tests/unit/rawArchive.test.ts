@@ -2256,6 +2256,9 @@ describe('raw collection through the bus Worker', () => {
     const saved = JSON.parse(new TextDecoder().decode(gunzipSync(h.objects.get(bundles()[0]!)!)));
     expect(saved.responses.map((r: { kind: string; id: string; status: string }) => `${r.kind}:${r.id}:${r.status}`))
       .toEqual(['alerts:NJ,NY:ok', 'observation:KACY:ok', 'observation:KBLM:ok', 'observation:KCDW:ok']);
+    // The same alert list marks its quarter hour, 7:15 AM, as watched for storm warnings (G7).
+    const watched = h.db.prepare('SELECT date,body FROM dale_weather_days').all() as { date: string; body: string }[];
+    expect(watched.map(row => [row.date, (JSON.parse(row.body) as { quarters: string }).quarters.indexOf('1')])).toEqual([['20261104', 9]]);
     // Weather starts only after the last crossings request.
     const lastTraffic = h.urls.map(u => u.includes('511nj.org')).lastIndexOf(true), firstWeather = h.urls.findIndex(u => u.includes('api.weather.gov'));
     expect(firstWeather).toBeGreaterThan(lastTraffic);

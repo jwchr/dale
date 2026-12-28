@@ -13,7 +13,7 @@ import { RailDataArchive, newRailDataState, type RailDataState } from './raildat
 import { BOARD_TARGET_MS, BusDvArchive, busDvCoverageStatus, newBusDvState, type BusDvState, type PabtBoard } from './busdv-archive';
 import type { DvRow } from './gates';
 import { TrafficArchive, type TrafficState } from './traffic-archive';
-import { WeatherArchive, type WeatherState } from './weather-archive';
+import { ALERTS, WeatherArchive, weatherSourceName, type WeatherState } from './weather-archive';
 import crossingDays from './crossing-days.json';
 import { CrossingHistory } from './crossing-history';
 import { LatestReadings, parseLatestReading, PATH_CHECKPOINT_KEY, savedKeys } from './latest-readings';
@@ -34,6 +34,7 @@ import { filterRegionRaw, readRegionRoutes } from './region-raw';
 import { RideAlerts, RIDE_PATH, type RideEnv } from './ride-alerts';
 import { RailBoards, RAIL_STATIONS } from './rail';
 import { ArrivalConfidence } from './arrival-confidence';
+import { WeatherDays } from './weather-days';
 import { scheduleCopies } from './schedule-copy';
 import { EarlierBuses, type EarlierRefusal } from './earlier-buses';
 import { OwnerHistory, OWNER_HISTORY_PATH, ownerAuthorization, ownerQuery } from './owner-history';
@@ -47,6 +48,7 @@ import { OWNER_ROUTES_PATH, ownerRoutesError, ownerRoutesQuery, privateOwnerHead
 import { STEP_MS } from './transit-trouble-archive';
 import { METHOD_VERSION, TROUBLE_PATH } from './transit-trouble-summary';
 import { parseConfidenceQuery } from '../src/domain/arrivalConfidence';
+import { checkedWeather } from '../src/domain/comparableDays';
 import { createRoadTimesHandler, ROAD_PATH, roadTimesHealth, type RoutingEnv } from './road-times';
 import { STATS_PATH, STATS_TRAINS_ACCEPT, STATS_ZONE } from '../src/domain/stats';
 import { localHour } from '../src/domain/time';
@@ -105,6 +107,7 @@ interface Saved { gateBudget?: RequestBudget; busBudget?: RequestBudget; railGtf
   midPollAt?: number; vehicles?: SavedFeed; updates?: SavedFeed }
 /** Raw-only bus alerts give up sooner than the live feeds' 15 seconds (Neon Nov26 e, #301 P2). */
 const PABT_KEY = 'pabt-v1';
+const ALERTS_SOURCE = weatherSourceName(ALERTS.kind, ALERTS.id);
 const LIVE_TRAINS_KEY = 'live-trains-v1';
 /** The Data page's newest readings (/v1/latest), saved so a restart does not blank the page. */
 const GHOST_BOARD_HEALTH_RESET = 'ghost-board-health-reset-v1';
@@ -229,6 +232,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
     private readonly bootedAt = clock();
     private readonly latest = new LatestReadings(this.noteLimit('latest-readings'));
     private crossingHistory?: CrossingHistory;
+    private weatherDays?: WeatherDays;
     private trainUpdates?: LiveTrainReading;
     private storedTrainUpdates?: LiveTrainReading;
     private savingTrainUpdates = false;
@@ -335,6 +339,10 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
               const journal = this.journal;
               this.crossingHistory = new CrossingHistory(ctx.storage as HistoryStorage, (units, at) => journal.reserveSpareWrites(units, at), this.noteLimit('crossing-history'), crossingDays);
             } catch { this.crossingHistory = undefined; }
+            try {
+              const journal = this.journal;
+              this.weatherDays = new WeatherDays(ctx.storage as HistoryStorage, (units, at) => journal.reserveSpareWrites(units, at), this.noteLimit('arrival-history'));
+            } catch { this.weatherDays = undefined; }
             try {
               this.confidence = new ArrivalConfidence(ctx.storage as HistoryStorage, ds, contextKey, this.noteLimit('arrival-history'), undefined,
                 typeof reader?.get === 'function' ? scheduleCopies(ctx.storage as HistoryStorage, reader as ArchiveReader, this.noteLimit('arrival-history')) : undefined);
@@ -1006,6 +1014,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       const observeReading = (sourceName: string, at: number, text: string) => {
         this.latest.accept(sourceName, at, text);
         if (sourceName === 'crossingTimes') this.crossingHistory?.observe(at, parseLatestReading(sourceName, text) ?? []);
+        if (sourceName === ALERTS_SOURCE) this.weatherDays?.observe(at, text);
       };
       const priorPath = this.latest.pathReading;
       const trafficWork = traffic && trafficSlot !== undefined ? traffic.collect(trafficSlot, laneStart, observeFailure, observeReading).catch(() => undefined) : undefined;
@@ -1237,7 +1246,10 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       if (url.pathname === '/v1/arrival-confidence') {
         const key = parseConfidenceQuery(url.searchParams, ds);
         if (!key) return Response.json({ v: 1, error: 'invalid' }, { status: 400, headers: { 'cache-control': 'no-store' } });
-        try { if (this.confidence) return Response.json(this.confidence.answer(key, key.pool), { headers: { 'cache-control': 'public, max-age=600' } }); }
+        const { pool, date, ...asked } = key, now = clock(), stormDate = this.weatherDays?.storm(now);
+        // Without its weather rows, a date that nobody checked is not known, so it does not count.
+        const weather = (day: string) => this.weatherDays?.on(day, now) ?? checkedWeather(day) ?? 'unknown';
+        try { if (this.confidence) return Response.json(this.confidence.answer(asked, pool, { weather, ...(date ? { date } : {}), ...(stormDate ? { stormDate } : {}) }), { headers: { 'cache-control': 'public, max-age=600' } }); }
         catch { /* unreadable aggregate: unavailable, never a guess */ }
         return Response.json({ v: 1, state: 'unavailable' }, { status: 503, headers: { 'cache-control': 'no-store' } });
       }
@@ -1305,7 +1317,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
     }
     /** Aggregate counts and limits only: never trips, vehicles, stops, samples or archive keys. */
     private confidenceHealth() {
-      try { return this.confidence ? { ...this.confidence.status(), backfill: this.backfill?.status() ?? { configured: false } } : { available: false }; }
+      try { return this.confidence ? { ...this.confidence.status(), ...this.weatherDays?.health(clock()), backfill: this.backfill?.status() ?? { configured: false } } : { available: false }; }
       catch { return { available: false, error: true }; }
     }
     /** Health shows only how many rides are active: never ids, push addresses, trips or stops. */

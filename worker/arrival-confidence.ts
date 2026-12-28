@@ -4,8 +4,9 @@
 // aggregate cells only: no vehicle ID, coordinate, trip ID or raw sample is stored or returned here. Coordinates are
 // read from the batches only to estimate stop passes; continuity keeps a position along the trip and a short bus tag
 // (`busTag`) for at most 30 minutes, never a coordinate or a bus number.
-import { addToCell, alreadyCounted, cellId, deriveArrivals, emptyRow, rowId, summarize, MIN_CONFIDENCE_SAMPLES,
+import { addToCell, alreadyCounted, cellId, deriveArrivals, emptyRow, rowId, summarize, summarizeSeasons, MIN_CONFIDENCE_SAMPLES,
   type ArrivalEvent, type ConfidenceAnswer, type ConfidenceKey, type ConfidenceRow, type Continuity, type GpsContinuity } from '../src/domain/arrivalConfidence';
+import { comparableDates, comparedWith, isOrdinaryDate, type DayWeather } from '../src/domain/comparableDays';
 import { busTag, validFix } from '../src/domain/gpsArrivals';
 import type { VehicleObservation } from '../src/domain/lock';
 import { LIVE_SOURCE } from '../src/domain/liveBus';
@@ -22,6 +23,8 @@ import type { ScheduleCopy } from './schedule-copy';
  */
 export const ANSWER_FROM_DAYS = true;
 export const CONFIDENCE_SOURCE = `${LIVE_SOURCE}, measured by Dale`;
+/** What an ordinary question is compared with. Its three day types are apart already. */
+const ORDINARY = 'ordinary';
 export const FOLD_MS = 3600_000, CATCH_UP_MS = 300_000, MAX_FOLD_BATCHES = 240, FIRST_CONTEXT_MS = 15 * 60_000;
 // D121: 900 MB beside the 400 MB journal still leaves the other side stores about 500 MB under the shared 1.8 GB room.
 export const MAX_CONFIDENCE_BYTES = 900_000_000, DATABASE_HEADROOM_BYTES = 1_800_000_000;
@@ -35,6 +38,8 @@ interface Meta extends Omit<FoldCounters, 'dayArrivals'> {
   /** The same history kept by day (`arrival-days.ts`), written in the same transactions. */
   days?: DaysCounters;
 }
+/** What the weather was on a date, the date of an unusual day, and today's date while storm warnings are out. */
+export interface Asked { weather: (serviceDate: string) => DayWeather; date?: string; stormDate?: string }
 /** Both kinds of history share one cap; passing it undoes the whole transaction. */
 class HistoryFull extends Error {}
 const initial = (): Meta => ({ v: 1, reason: 'waiting', continuity: {}, folds: 0, cells: 0, rows: 0, bytes: 0, arrivals: 0, duplicates: 0,
@@ -102,17 +107,25 @@ export class ArrivalConfidence {
     if (row.v !== 1 || typeof row.cells !== 'object' || row.cells === null) throw new Error('confidence-row-invalid');
     return { row, bytes: bytesOf(text) };
   }
-  /** The endpoint's answer for one key: one primary-key read, aggregates only. */
-  answer(key: ConfidenceKey, pool = false): ConfidenceAnswer {
-    if (this.fromDays) return this.answerFromDays(key, pool);
+  /**
+   * The endpoint's answer for one key, aggregates only. With `asked`, like is compared with like: only ordinary days without
+   * a storm count, or for a holiday or Christmas-week date the same days of past seasons.
+   */
+  answer(key: ConfidenceKey, pool = false, asked?: Asked): ConfidenceAnswer {
+    if (this.fromDays) return this.answerFromDays(key, pool, asked);
+    // The old table has no dates, so it cannot answer for one day of the year.
+    if (asked?.date !== undefined) throw new Error('confidence-dates-unavailable');
     const cells = this.row(key)?.row.cells, id = cellId(key);
     return summarize(cells && Object.hasOwn(cells, id) ? cells[id] : undefined, key, CONFIDENCE_SOURCE, pool ? cells : undefined);
   }
-  private answerFromDays(key: ConfidenceKey, pool: boolean): ConfidenceAnswer {
-    const cells = this.days.cells(key, this.ds.meta.timezone, pool);
-    const answer = summarize(cells[cellId(key)], key, CONFIDENCE_SOURCE, pool ? cells : undefined);
+  private answerFromDays(key: ConfidenceKey, pool: boolean, asked?: Asked): ConfidenceAnswer {
+    const counts = asked && comparableDates(asked.weather, asked.date), timeZone = this.ds.meta.timezone;
+    const compared = asked && { compared: asked.date === undefined ? ORDINARY : comparedWith(asked.date), ...(asked.stormDate ? { stormDate: asked.stormDate } : {}) };
+    if (asked?.date !== undefined && !isOrdinaryDate(asked.date)) return { ...summarizeSeasons(this.days.cells(key, timeZone, true, counts), key, CONFIDENCE_SOURCE), ...compared };
+    const cells = this.days.cells(key, timeZone, pool, counts);
+    const answer = { ...summarize(cells[cellId(key)], key, CONFIDENCE_SOURCE, pool ? cells : undefined), ...compared };
     if (answer.state === 'ready' && answer.scope === 'hour') return answer;
-    const meta = this.read(), days = meta.checkpoint === undefined ? undefined : this.days.scheduled(key, meta.checkpoint, meta.days?.since?.[key.route], this.ds.meta.timezone);
+    const meta = this.read(), days = meta.checkpoint === undefined ? undefined : this.days.scheduled(key, meta.checkpoint, meta.days?.since?.[key.route], timeZone, counts);
     return days ? { ...answer, scheduledDays: days } : answer;
   }
   /** The proof before the switch: a replayed batch, and then both histories side by side. No write. */

@@ -199,6 +199,8 @@ it('says when a limit is nearly used up or has already dropped something', () =>
   expect(days({ refusedRowLimit: 4 })).toEqual(['4 arrivals did not fit in the history by day.']);
   expect(days({ unreadableRows: 2 })).toEqual(['The history by day met an unreadable row 2 times.']);
   expect(days({ noteFailures: 3 })).toEqual(['Noting the schedule in the history by day failed 3 times.']);
+  expect(with_((h) => { Object.assign(h.arrivalConfidence, { leftOutDates: 3, unknownDates: 0 }); })).toEqual([]);
+  expect(with_((h) => { Object.assign(h.arrivalConfidence, { leftOutDates: 3, unknownDates: 2 }); })[0]).toMatch(/weather that day is not known: 2\./);
   expect(days({ incompleteDates: 1 })).toEqual(['Dates in the history by day missing part of their schedule: 1.']);
   expect(with_((h) => { h.transitTrouble.reason = 'storage-limit'; })).toEqual(['Stats stopped at a limit: its space is full.']);
   expect(with_((h) => { h.transitTrouble.coverage.predictionOmissions = 1914; }))

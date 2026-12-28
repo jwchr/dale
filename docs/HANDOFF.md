@@ -33,7 +33,7 @@ Updated 2026-12-27. Repository `jwchr/dale`; public app https://jwchr.github.io/
 2. Weekly rollover about Dec 31: `qualify-enabled` for fresh pins, then `rollover-enabled`, which needs Jeff's OK (`docs/HISTORY_COLLECTION.md`, D68). Then rerun `npm run check:real`.
 3. After Dec 31 remove the `20261231 355` entry in `KNOWN_DAY_TYPES` and the used holiday tables. Compare live buses with the table on Jan 1. Recheck weekend history Jan 4. Add the MLK Day table from Jan 11.
 4. Parked, not to be raised again until the owner does: TRANSCOM Data Exchange, the likely source of live road speeds (his answer Dec 23: "not now", D118; account approved Dec 17). New York City's own speed feed stopped Dec 18.
-5. Later: more lines (D99), unusual days (`docs/plans/2026-12-05-unusual-days.md`), simpler travel screens (#113), stop photos (#106), tour content (#99), CR2 and CR4 of #431.
+5. Later: more lines (D99), unusual days (`docs/plans/2026-12-04-unusual-days.md`), simpler travel screens (#113), stop photos (#106), tour content (#99), CR2 and CR4 of #431.
 
 ## Known problems
 - **Arrivals missed:** buses report under their next trip before it starts, and Dale counted those places as arrivals, so about 1 in 6 real arrivals were lost and Earlier buses listed buses that had not left. Fixed in #611, live since Dec 26 at 11:34 AM ET; wrong Earlier buses entries from before then clear within about a day. Raw positions are saved, and the replay of Dec 27 put the missed ones back (Next, item 1).

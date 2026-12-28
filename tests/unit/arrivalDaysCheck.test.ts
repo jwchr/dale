@@ -214,6 +214,8 @@ describe('answers from the days', () => {
     h.confidence.fold(NOW, yes);
     // Nov 2 is the line's first, partial day. Of Nov 3 to 6, Nov 5 was not measured.
     expect(days.answer(key)).toMatchObject({ samples: 4, scheduledDays: { measured: 3, scheduled: 4, from: '2026-11-03', to: '2026-11-06' } });
+    // A storm day is in neither number.
+    expect(days.answer(key, false, { weather: d => d === '20261104' ? 'left_out' : 'clear' })).toMatchObject({ samples: 3, scheduledDays: { measured: 2, scheduled: 3, from: '2026-11-03', to: '2026-11-06' } });
     expect(h.confidence.answer(key)).not.toHaveProperty('scheduledDays');
     expect(days.answer({ ...key, schedMinute: 421 })).not.toHaveProperty('scheduledDays');
     // The span starts after a date whose schedule is incomplete or missing.
