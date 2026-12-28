@@ -243,6 +243,7 @@ it('keeps the buses that already left today through a schedule switch, except tr
     (t: Trip) => { t.times = t.times.map(s => s + 60); },
     (t: Trip) => { t.arrivals = t.arrivals!.map(s => s! + 60); },
     (t: Trip) => { t.id = 'T1-renamed'; },
+    (t: Trip, data: typeof ds) => { data.patterns.find(p => p.id === t.patternId)!.noDropOff = [2]; },
     (t: Trip, data: typeof ds) => { // the same trip, stops and times as a 166
       const was = data.patterns.find(p => p.id === t.patternId)!, route = data.routes.find(r => r.id === was.routeId)!;
       data.routes.push({ ...route, id: 'as-166', shortName: '166' });
@@ -257,6 +258,22 @@ it('keeps the buses that already left today through a schedule switch, except tr
     for (const route of ['165', '166'])
       expect(changed.answer({ ...query, route }, at('07:46'))).toMatchObject({ coverageStart: at('07:46'), items: [] });
   }
+});
+
+it('reads its own polls from before a rollback when the schedule comes back', () => {
+  const h = harness(); // 'ctx' is the older schedule
+  h.insert(at('07:03'), [sample(0, '07:03')]);
+  h.projection.fold(at('07:03'), () => true);
+  h.insert(at('07:43'), [sample(2, '07:43')], 'new');
+  new EarlierBuses(h.storage, ds, 'new').fold(at('07:43'), () => false); // its save is refused, then a rollback
+  h.insert(at('07:44'), []);
+  const older = new EarlierBuses(h.storage, ds, 'ctx');
+  older.fold(at('07:44'), () => true);
+  expect(older.answer(query, at('07:44'))!.items).toEqual([]);
+  h.insert(at('07:45'), [], 'new');
+  const back = new EarlierBuses(h.storage, ds, 'new');
+  back.fold(at('07:45'), () => true);
+  expect(back.answer(query, at('07:45'))).toMatchObject({ coverageStart: at('07:03'), gap: true, items: [{ route: '165' }] });
 });
 
 it('does not carry a list from another day through a schedule switch', () => {

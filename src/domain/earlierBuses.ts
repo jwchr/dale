@@ -82,11 +82,11 @@ export function createEarlierDomain(ds: Dataset) {
       || !ds.calendars[trip.serviceId] || !isServiceActive(ds.calendars[trip.serviceId]!, date)) return;
     return { trip, pattern, date, route: route.shortName };
   }
-  /** Everything answer() shows from the schedule (route, direction, stops, times) in one short key: the same key in
-   * another schedule means the same run. */
+  /** The whole trip (route, direction, stops, times, pickup rules) without its schedule's own IDs, in one short key: the
+   * same key in another schedule means the same run. */
   function runKey(id: string): string | undefined {
     const m = match(id);
-    return m && stopsKey([m.route, m.pattern.directionId, m.pattern.stopIds, m.trip.times, m.trip.arrivals, m.trip.estimated].map(part => JSON.stringify(part ?? null)));
+    return m && stopsKey([JSON.stringify([{ ...m.pattern, id: '', routeId: m.route }, { ...m.trip, patternId: '', serviceId: '' }])]);
   }
   /** Mark each row with its run, for `carryOver` after a schedule switch. */
   function stamp(rows: EarlierState['trips']) {
