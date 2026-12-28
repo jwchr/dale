@@ -30,6 +30,8 @@ export class EarlierBuses {
   private lastDay = '';
   private domain;
   private state?: Checkpoint | null;
+  /** The list saved under the schedule before this one, held only until this schedule's first save. */
+  private before?: Checkpoint;
   constructor(private storage: HistoryStorage, private ds: Dataset, private context: string,
     private refused?: (value: EarlierRefusal) => void) {
     this.domain = createEarlierDomain(ds);
@@ -41,14 +43,21 @@ export class EarlierBuses {
     // The single-row copy stays for a rolled-back Worker, which may save it after the parts. Keep the newer one.
     const parts = this.storage.sql.exec('SELECT body FROM dale_earlier_buses_parts ORDER BY part').toArray();
     const legacy = this.storage.sql.exec('SELECT body FROM dale_earlier_buses WHERE id=1').toArray()[0]?.body;
-    const valid = (body: unknown) => {
-      if (!body) return;
-      const state = JSON.parse(String(body)) as Checkpoint;
-      return state.v === 1 && state.context === this.context ? state : undefined;
-    };
-    const split = valid(parts.map(row => row.body).join('')), single = valid(legacy);
-    this.state = (split && single ? (single.checkpoint > split.checkpoint ? single : split) : split ?? single) ?? null;
+    const saved = [parts.map(row => row.body).join(''), legacy].filter(Boolean)
+      .map(body => JSON.parse(String(body)) as Checkpoint).filter(state => state.v === 1)
+      .sort((a, b) => b.checkpoint - a.checkpoint);
+    this.state = saved.find(state => state.context === this.context) ?? null;
+    if (!this.state) this.before = saved[0];
     return this.state ?? undefined;
+  }
+  /** Today's list from before a schedule switch, for the trips that run the same in the new schedule. Without it the
+   * weekly switch emptied "buses that left today". Trips it cannot match are reported as a gap;
+   * when none match, the list starts at this schedule's first poll and its coverage start says so. */
+  private carried(today: string): Checkpoint | undefined {
+    const old = this.before;
+    if (!old || localYmd(old.through, this.ds.meta.timezone) !== today) return;
+    const trips = this.domain.carryOver(old.trips), kept = Object.keys(trips).length;
+    if (kept) return { ...old, context: this.context, trips, gap: old.gap || kept < Object.keys(old.trips).length };
   }
   answer(query: EarlierQuery, now: number) {
     const state = this.read();
@@ -64,8 +73,9 @@ export class EarlierBuses {
     this.nextAt = now + 30_000;
     const refuse = (reason: EarlierRefusal['reason']) => this.refused?.({ reason, at: now });
     try {
-      const state = this.read();
-      if (state && localYmd(state.through, this.ds.meta.timezone) === today) this.nextAt = now + INTERVAL;
+      const own = this.read();
+      if (own && localYmd(own.through, this.ds.meta.timezone) === today) this.nextAt = now + INTERVAL;
+      const state = own ?? this.carried(today);
       let next: Checkpoint;
       if (state) next = { ...state, trips: structuredClone(state.trips) };
       else {
@@ -94,6 +104,7 @@ export class EarlierBuses {
       }
       // Prune once for the whole page, as of its last batch, like the overflow path below (CodeRabbit #424).
       next.trips = this.domain.prune(next.trips, next.through);
+      this.domain.stamp(next.trips);
       next.lastSuccessAt = now;
       const encoder = new TextEncoder();
       let body = JSON.stringify(next);
@@ -127,6 +138,7 @@ export class EarlierBuses {
         this.storage.sql.exec('DELETE FROM dale_earlier_buses_parts WHERE part>=?', parts.length);
       });
       this.state = next;
+      this.before = undefined;
       // At most one bounded fold per existing 30-second alarm while catching up.
       this.nextAt = now + (rows.length === EARLIER_BATCHES || localYmd(next.through, this.ds.meta.timezone) !== today ? 30_000 : INTERVAL);
     } catch { refuse('error'); }

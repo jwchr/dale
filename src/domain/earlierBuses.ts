@@ -4,7 +4,7 @@ import { addDays, localHour, localYmd } from './time';
 import { validServiceDate, type LivePrediction } from './liveBus';
 import type { Dataset, Departure, Pattern, Trip } from './types';
 import { boardIndex, placeIndex, samePlace } from './place';
-import { GPS_CONTINUITY_MS, busTag, gpsPasses, standInPositions, validFix, type GpsCarry, type GpsFix } from './gpsArrivals';
+import { GPS_CONTINUITY_MS, busTag, gpsPasses, standInPositions, stopsKey, validFix, type GpsCarry, type GpsFix } from './gpsArrivals';
 import { onTripRun } from './tripProgress';
 
 export interface EarlierQuery { route: string; stop: string; direction: 0 | 1 }
@@ -38,6 +38,8 @@ export interface EarlierTrip {
   fix?: GpsCarry;
   predictions: Record<string, LivePrediction>;
   updatedAt?: number;
+  /** `runKey` of the trip this row's stop indexes belong to, so the row can outlive a schedule switch. */
+  run?: string;
 }
 export interface EarlierState {
   v: 1; context: string; checkpoint: number; coverageStart: number; through: number; gap: boolean;
@@ -79,6 +81,26 @@ export function createEarlierDomain(ds: Dataset) {
     if (!trip || !pattern || !route || !onCorridorLine(route.shortName) || !validServiceDate(date)
       || !ds.calendars[trip.serviceId] || !isServiceActive(ds.calendars[trip.serviceId]!, date)) return;
     return { trip, pattern, date, route: route.shortName };
+  }
+  /** The whole trip (route, direction, stops, times, pickup rules) without its schedule's own IDs, in one short key: the
+   * same key in another schedule means the same run. */
+  function runKey(id: string): string | undefined {
+    const m = match(id);
+    return m && stopsKey([JSON.stringify([{ ...m.pattern, id: '', routeId: m.route }, { ...m.trip, patternId: '', serviceId: '' }])]);
+  }
+  /** Mark each row with its run, for `carryOver` after a schedule switch. */
+  function stamp(rows: EarlierState['trips']) {
+    for (const [id, row] of Object.entries(rows)) row.run ??= runKey(id);
+  }
+  /** Rows saved under another schedule that are the same run in this one. A trip that changed is left
+   * out: its stop numbers may mean other stops here. Position carries start over, since a stop may have moved. */
+  function carryOver(rows: EarlierState['trips']): EarlierState['trips'] {
+    return Object.fromEntries(Object.entries(rows).flatMap(([id, row]) => {
+      if (row.run === undefined || row.run !== runKey(id)) return [];
+      const kept = { ...row };
+      delete kept.fix; delete kept.fixes;
+      return [[id, kept]];
+    }));
   }
   function keepAt(now: number) {
     const tz = ds.meta.timezone;
@@ -219,7 +241,7 @@ export function createEarlierDomain(ds: Dataset) {
     items.sort((a, b) => b.scheduled - a.scheduled);
     return { v: 1, query, generatedAt: now, coverageStart: state.coverageStart, through: state.through, gap: state.gap, items: items.slice(0, 5).map(i => i.bus) };
   }
-  return { fold, answer, prune };
+  return { fold, answer, prune, stamp, carryOver };
 }
 
 /** Fail closed on a mismatched/malformed answer before rendering any time as history. */
