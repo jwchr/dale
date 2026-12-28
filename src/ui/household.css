@@ -142,6 +142,7 @@
 /* The same board color sits on the text box itself (clipped inside the padding, so the outline stays visible) so contrast checkers see the real background. */
 :root[data-look='household'] .fav:not(.fav-dashboard) .deps .dep > .dep-main { background: var(--led-bg) content-box; }
 :root[data-look='household'] .fav:not(.fav-dashboard) .deps .dep.dep-alt > .dep-main { background-color: #0e1a30; }
+:root[data-look='household'] .fav:not(.fav-dashboard) .deps .dep-main .gate-disagree { color: #ffc2a3; }
 :root[data-look='household'] .fav:not(.fav-dashboard) .deps .dep-route .dep-right { grid-area: tile; align-self: stretch; display: grid; place-items: center; inline-size: auto;
   min-inline-size: 3.6rem; max-inline-size: 5.2rem; padding: 6px 7px; background: #f3f7fd; border: 1px solid #b7c9e2; border-radius: 12px;
   box-shadow: inset 0 1px 0 #fff, 0 1px 3px rgba(10, 28, 60, 0.16); }

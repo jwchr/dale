@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { agencyRssLink, LATEST_GROUPS, type LatestItem, type LatestSource } from '../domain/latestReadings';
+import { agencyRssLink, alertPostedAt, LATEST_GROUPS, type LatestItem, type LatestSource } from '../domain/latestReadings';
 import { crossingLine, lastTryFailed, readingAge, readingTime } from './dataFormat';
 import { dataStrings, forecastPlaces } from './dataStrings';
 import { strings, type Lang } from './i18n';
@@ -79,7 +79,9 @@ function DataItem({ item, lang, forecast }: { item: LatestItem; lang: Lang; fore
   const fields = Object.entries(item).map(([key, value]) => [key.toLowerCase(), value] as const);
   const title = titleKeys.map(key => fields.find(([field]) => key === field)).find(Boolean);
   const link = typeof item.link === 'string' ? agencyRssLink(item.link) : undefined;
-  const details = fields.filter(([key]) => Object.hasOwn(s.fields, key));
+  // An alert's date and clock are one moment in UTC, so they show as one Eastern time.
+  const posted = alertPostedAt(item);
+  const details = fields.filter(([key]) => Object.hasOwn(s.fields, key) && !(posted && key === 'sentdate'));
 
   return <>
     {title && <h2 lang="en">{title[1]}</h2>}
@@ -87,7 +89,7 @@ function DataItem({ item, lang, forecast }: { item: LatestItem; lang: Lang; fore
       <p key={key + index} lang="en">{value}</p>)}
     {details.length > 0 && <dl>{details.map(([key, value], index) => {
       const label = s.fields[key as keyof typeof s.fields];
-      const display = typeof value === 'boolean' ? '' : timeKeys.includes(key) ? readingTime(value, lang)
+      const display = typeof value === 'boolean' ? '' : timeKeys.includes(key) ? readingTime(posted && key === 'senttime' ? posted : value, lang)
         : key === 'temperature' ? `${value}°${forecast ? item.temperatureUnit ?? '' : 'C'}`
         : key === 'windspeed' ? `${value} km/h` : key === 'visibility' ? `${value} m`
         : key === 'probabilityofprecipitation' ? `${value}%` : value;
