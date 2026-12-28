@@ -10,7 +10,7 @@ import { GateCollector } from './gate-collector';
 import { NJT_REQUEST_LIMIT, reserveRequests, type RequestBudget } from './request-budget';
 import { RailGtfsrt, newRailGtfsrtState, type RailGtfsrtState } from './rail-gtfsrt';
 import { RailDataArchive, newRailDataState, type RailDataState } from './raildata-archive';
-import { BOARD_GAP_MS, BusDvArchive, busDvCoverageStatus, newBusDvState, type BusDvState, type PabtBoard } from './busdv-archive';
+import { BOARD_GAP_MS, BusDvArchive, busDvCoverageStatus, isVehicleLocationRow, newBusDvState, type BusDvState, type PabtBoard } from './busdv-archive';
 import type { DvRow } from './gates';
 import { TrafficArchive, type TrafficState } from './traffic-archive';
 import { ALERTS, WeatherArchive, weatherSourceName, type WeatherState } from './weather-archive';
@@ -133,7 +133,8 @@ const HISTORY_STEPS_PER_WAKE = 4;
 const aged = (feed: NormalizedFeed, now: number) => ({ ...feed.feed, ...(feed.feed.timestamp && now - feed.feed.timestamp > LIVE_MAX_AGE_MS ? { state: 'stale' as const } : {}) });
 
 function keepFresh(previous: SavedFeed | undefined, polled: SavedFeed, now: number): SavedFeed {
-  if (polled.feed.state !== 'unavailable' || previous?.feed.timestamp === undefined) return polled;
+  // An answer that cannot be read is no newer than none at all.
+  if ((polled.feed.state !== 'unavailable' && polled.feed.state !== 'invalid') || previous?.feed.timestamp === undefined) return polled;
   // Keep data only while the agency's own timestamp is under the live limit (Neon Dec03 e on #394):
   // a feed that was already lagging when fetched expires sooner, and a future-skewed agency clock
   // can never stretch retention past fetch time plus the limit.
@@ -1099,7 +1100,8 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       // when this save also carries the raw capture and coverage outcome.
       if (this.saved.busDv?.boardPendingAt === now) delete this.saved.busDv.boardPendingAt;
       await this.ctx.storage.put('state-v1', this.saved);
-      if (!statsAnswer && mainAnswer && this.stats && this.env.BUSDV_RAW === 'enabled') {
+      // An answer that names no bus at all counts as no answer while the main feed names some: NJ Transit always has buses out.
+      if (!statsAnswer?.rows.some(isVehicleLocationRow) && mainAnswer && this.stats && this.env.BUSDV_RAW === 'enabled') {
         const rows = mainFeedRows(mainAnswer.bytes, mainAnswer.receivedAt);
         if (rows) statsAnswer = { rows, at: mainAnswer.receivedAt, ownTimes: true };
       }

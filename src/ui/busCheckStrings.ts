@@ -1,4 +1,5 @@
 // Bus check (Dec 2, 2026 mock-up v2) wording, English and Spanish. Times are formatted by the caller (12-hour).
+import { spanEn, spanEs } from './span';
 import type { LateBand } from '../domain/busCheck';
 import { noLive } from './liveStrings';
 
@@ -19,7 +20,7 @@ const en = {
   gpsReceived: (sec: number) => `GPS live · place first received ${sec} ${sec === 1 ? 'second' : 'seconds'} ago from NJ Transit’s second feed`,
   predicted: (sec: number) => `Time from NJ Transit's prediction · ${sec} ${sec === 1 ? 'second' : 'seconds'} ago`,
   estimate: (away: number, time: string, min: number) => `Dale's estimate: ${away < 1 ? 'due now' : `about ${away}\u00a0min`} (${time}), from its speed over the last ${min}\u00a0min`,
-  noGpsFor: (min: number) => (min < 1 ? 'No GPS for under a minute' : `No GPS for ${min} min`),
+  noGpsFor: (min: number) => (min < 1 ? 'No GPS for under a minute' : `No GPS for ${spanEn(min)}`),
   noGpsYet: noLive.en.gps,
   checking: 'Checking NJ Transit…',
   unavailable: noLive.en.njt,
@@ -85,7 +86,7 @@ const es: BusCheckStrings = {
   gpsReceived: (sec) => `GPS en vivo · lugar recibido por primera vez hace ${sec} ${sec === 1 ? 'segundo' : 'segundos'} de la segunda fuente de NJ Transit`,
   predicted: (sec) => `Hora del pronóstico de NJ Transit · hace ${sec} ${sec === 1 ? 'segundo' : 'segundos'}`,
   estimate: (away, time, min) => `Estimación de Dale: ${away < 1 ? 'llega ahora' : `unos ${away}\u00a0min`} (${time}), según su velocidad en los últimos ${min}\u00a0min`,
-  noGpsFor: (min) => (min < 1 ? 'Sin GPS por menos de un minuto' : `Sin GPS por ${min} min`),
+  noGpsFor: (min) => (min < 1 ? 'Sin GPS por menos de un minuto' : `Sin GPS por ${spanEs(min)}`),
   noGpsYet: noLive.es.gps,
   checking: 'Consultando a NJ Transit…',
   unavailable: noLive.es.njt,

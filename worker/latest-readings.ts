@@ -1,6 +1,5 @@
 import { agencyRssLink, LATEST_MAX_ITEMS, type LatestGroup, type LatestItem, type LatestResponse, type LatestSource } from '../src/domain/latestReadings';
 import { livePathUntil, parseLivePath, type LivePathReading } from '../src/domain/livePath';
-import { zonedWallTime } from '../src/domain/time';
 import { readPathArrivals } from './live-path';
 import { rssItems } from './latest-rss';
 import { TRAFFIC_SOURCES, withoutBom } from './traffic-archive';
@@ -162,13 +161,19 @@ function parseJson(source: SourceDefinition, data: unknown): LatestItem[] | unde
 /** Use the item's own dated reading when available. Hourly forecast periods are predictions
  * from one reading, so their future start times do not make the reading newer. */
 function itemTime(item: LatestItem): number | undefined {
-  // The Port Authority sends a separate Eastern calendar date and clock on alerts.
+  // The Port Authority sends a separate date and clock on alerts, in UTC: on Dec 28, 2026 the PATH alert that opens
+  // "10:47 AM:" was stamped 15:47:58.
   if (typeof item.SentDate === 'string' && typeof item.SentTime === 'string') {
     const date = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(item.SentDate);
-    const time = /^(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap]m)?$/i.exec(item.SentTime);
+    const time = /^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([ap]m)?$/i.exec(item.SentTime);
     if (date && time) {
-      const hour = time[3] ? Number(time[1]) % 12 + (time[3].toLowerCase() === 'pm' ? 12 : 0) : Number(time[1]);
-      return zonedWallTime(Number(date[3]), Number(date[1]), Number(date[2]), hour, Number(time[2]), 'America/New_York');
+      const hour = time[4] ? Number(time[1]) % 12 + (time[4].toLowerCase() === 'pm' ? 12 : 0) : Number(time[1]);
+      const parts = [Number(date[3]), Number(date[1]) - 1, Number(date[2]), hour, Number(time[2]), Number(time[3] ?? 0)] as const;
+      const at = new Date(Date.UTC(...parts));
+      // A garbled stamp such as 02/31 or 25:00 rolls over into a later time and would pass for the newest item: it has no time.
+      const same = [at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate(), at.getUTCHours(), at.getUTCMinutes(), at.getUTCSeconds()]
+        .every((part, n) => part === parts[n]) && (!time[4] || (Number(time[1]) >= 1 && Number(time[1]) <= 12));
+      return same ? at.getTime() : undefined;
     }
   }
   for (const [key, value] of Object.entries(item)) {

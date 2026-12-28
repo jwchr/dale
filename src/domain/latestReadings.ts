@@ -34,3 +34,11 @@ export function agencyRssLink(value: string): string | undefined {
     if (url.href.length <= 600) return url.href;
   } catch { /* A broken agency URL is omitted. */ }
 }
+
+/** When the Port Authority posted an alert. It sends the date and the clock apart, in UTC: on Dec 28, 2026 the PATH
+ * alert that opens "10:47 AM:" was stamped 15:47:58. Undefined when the item carries no such pair. */
+export function alertPostedAt({ SentDate, SentTime }: LatestItem): number | undefined {
+  const day = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(SentDate));
+  const at = day && /^\d{2}:\d{2}:\d{2}$/.test(String(SentTime)) ? Date.parse(`${day[3]}-${day[1]}-${day[2]}T${SentTime}Z`) : NaN;
+  return Number.isFinite(at) ? at : undefined;
+}

@@ -8,9 +8,9 @@ const row = (crossingDisplayName: string, travelDirection: string, routeTravelTi
   ({ crossingDisplayName, travelDirection, routeTravelTime, routeTravelTimeHist: 20, routeSpeed: 40, timeStamp: '5:39 PM', isDataAvailable: true, isCrossingClosed: false, ...more });
 const bridge = (level: string, way: string, min: number, more: LatestItem = {}) => row('George Washington Bridge', way, min, { facilityModifier: level, ...more });
 const report = (title: string, description: string, pubDate = '2026-12-27T17:14:00-05:00'): LatestItem => ({ title, description, pubDate });
-function read({ times = [], incidents = [], congestion = [], construction = [], alerts = [] }: Record<string, LatestItem[]>, direction: DriveDirection = 'ToNY', age = 60_000) {
+function read({ times = [], incidents = [], congestion = [], construction = [], alerts = [] }: Record<string, LatestItem[]>, direction: DriveDirection = 'ToNY', age = 60_000, alertsAge = age) {
   const source = (name: string, items: LatestItem[]) => ({ name, group: 'crossings' as const, agency: 'x', receivedAt: now - age, items });
-  const data: LatestResponse = { v: 1, at: now, sources: [source('crossingTimes', times), source('activeIncidents', incidents), source('activeCongestion', congestion), source('activeConstruction', construction), source('crossingAlerts', alerts)] };
+  const data: LatestResponse = { v: 1, at: now, sources: [source('crossingTimes', times), source('activeIncidents', incidents), source('activeCongestion', congestion), source('activeConstruction', construction), { ...source('crossingAlerts', alerts), receivedAt: now - alertsAge }] };
   return drivingNow(data, direction, now, minute);
 }
 
@@ -89,6 +89,12 @@ describe('reports on the way', () => {
     expect(both.lincolnReports).toMatchObject([{ road: 'Route 495', kind: 'Delays', text: 'New Jersey Turnpike (Secaucus) to Lincoln Tunnel (Weehawken Twp)' }]);
     expect(both.reportsUnavailable).toBe(false);
     expect(read({ incidents: [i80] }, 'ToNY', 16 * 60_000)).toMatchObject({ reports: [], reportsUnavailable: true });
+  });
+  it('never counts silence as good news when only Port Authority\'s messages stop coming in', () => {
+    const lanes: LatestItem = { SentMessage: 'GWB upper level to NY: 2 lanes closed.', SentDate: '12/27/2026', SentTime: '20:30:00', state: 'Open' };
+    expect(read({ alerts: [lanes] }, 'ToNY', 60_000, 2 * 3_600_000)).toMatchObject({ reports: [], reportsUnavailable: true });
+    expect(read({ incidents: [i80] }, 'ToNY', 60_000, 2 * 3_600_000)).toMatchObject({ reports: [{ road: 'I-80' }], reportsUnavailable: true });
+    expect(read({ alerts: [lanes] })).toMatchObject({ reports: [{ source: 'Port Authority' }], reportsUnavailable: false });
   });
   it('adds the Port Authority\'s own open bridge messages, but not "heavy traffic" ones', () => {
     const alert = (SentMessage: string, more: LatestItem = {}): LatestItem => ({ SentMessage, SentDate: '12/27/2026', SentTime: '22:03:46', state: 'Open', ...more });

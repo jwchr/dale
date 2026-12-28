@@ -1,5 +1,5 @@
 import type { CrossingId, DriveDirection } from './crossingForecast';
-import type { LatestItem, LatestResponse } from './latestReadings';
+import { alertPostedAt, type LatestItem, type LatestResponse } from './latestReadings';
 import { agencyTime, crossingRows, cut, otherStateAgency, sourceReading } from './stormCenter';
 import { TUNNEL_MAX_AGE_MS } from './tripNotices';
 
@@ -104,17 +104,16 @@ function roadReports(data: LatestResponse, direction: DriveDirection, now: numbe
 }
 
 /** Port Authority's open messages for the bridge that say more than "heavy traffic": the live minutes already say that. */
-function bridgeAlerts(data: LatestResponse, direction: DriveDirection, now: number): DriveReport[] {
+function bridgeAlerts(data: LatestResponse, direction: DriveDirection, now: number): DriveReport[] | undefined {
   const feed = sourceReading(data, 'crossingAlerts', now, REPORT_AGE_MS);
-  if (feed.state !== 'current') return [];
+  if (feed.state !== 'current') return;
   const way = direction === 'ToNY' ? /\b(?:in)?to (?:NY|New York)\b/i : /\b(?:in)?to (?:NJ|New Jersey)\b/i;
-  return (feed.source?.items ?? []).flatMap(({ SentMessage, SentDate, SentTime, state }) => {
+  return (feed.source?.items ?? []).flatMap(item => {
+    const { SentMessage, state } = item;
     if (state !== 'Open' || typeof SentMessage !== 'string' || !/\b(?:GWB|George Washington Bridge)\b/i.test(SentMessage) || !way.test(SentMessage)) return [];
     if (/heavy (?:traffic )?volumes?|heavy traffic|congestion/i.test(SentMessage) && !/clos|block|crash|accident|incident|disabled|stalled|construction|restrict|suspend|detour/i.test(SentMessage)) return [];
-    // Port Authority stamps these in UTC.
-    const day = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(SentDate)), clock = /^\d{2}:\d{2}:\d{2}$/.test(String(SentTime)) ? String(SentTime) : undefined;
-    const posted = day && clock ? Date.parse(`${day[3]}-${day[1]}-${day[2]}T${clock}Z`) : NaN;
-    if (!(now - posted <= ALERT_AGE_MS)) return [];
+    const posted = alertPostedAt(item);
+    if (posted === undefined || now - posted > ALERT_AGE_MS) return [];
     return [{ id: tidy(SentMessage), source: 'Port Authority' as const, road: 'GW Bridge' as const, text: tidy(SentMessage).replace(/ ?Updates are posted when situations change\.?$/i, ''), kind: '', posted }];
   });
 }
@@ -128,7 +127,7 @@ export function drivingNow(data: LatestResponse, direction: DriveDirection, now:
   const roads = roadReports(data, direction, now, new Set<DriveRoad>([
     ...(upper.minutes !== undefined && lower.minutes !== undefined ? ['GW Bridge' as const] : []), ...(lincoln.minutes !== undefined ? ['Lincoln Tunnel' as const] : [])]));
   const order: DriveRoad[] = direction === 'ToNY' ? ['I-80', 'I-95', 'GW Bridge', 'Henry Hudson', 'Harlem River Dr', 'FDR'] : ['FDR', 'Harlem River Dr', 'Henry Hudson', 'GW Bridge', 'I-95', 'I-80'];
-  const all = [...bridgeAlerts(data, direction, now), ...roads.reports];
+  const alerts = bridgeAlerts(data, direction, now), all = [...alerts ?? [], ...roads.reports];
   /** A difference of a minute is noise, so neither level is called faster. */
   const faster = upper.minutes !== undefined && lower.minutes !== undefined && Math.abs(upper.minutes - lower.minutes) >= 2
     ? upper.minutes < lower.minutes ? 'upper' as const : 'lower' as const : undefined;
@@ -137,6 +136,7 @@ export function drivingNow(data: LatestResponse, direction: DriveDirection, now:
     /** In the order the car meets them. */
     reports: order.flatMap(road => all.filter(report => report.road === road)),
     lincolnReports: all.filter(report => report.road === 'Route 495' || report.road === 'Lincoln Tunnel'),
-    reportsUnavailable: roads.unavailable, reportsCut: roads.cut,
+    /** Any of the four feeds: with one silent, an empty list is not "no crashes posted". */
+    reportsUnavailable: roads.unavailable || !alerts, reportsCut: roads.cut,
   };
 }

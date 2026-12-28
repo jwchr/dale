@@ -1,3 +1,4 @@
+import { spanEn, spanEs } from './span';
 /** Spanish for the status words NJ Transit RailData posts (seen live: BOARDING, All Aboard, CANCELLED, "in 6 Min").
  * A word not listed here is shown exactly as NJ Transit sent it, never guessed. */
 const RAIL_STATUS_ES: Record<string, string> = {
@@ -17,12 +18,12 @@ export const railEn = {
     badge: 'LIVE · NJ TRANSIT', board: (station: string) => `${station} · Departures`, time: 'Time', train: 'Train', to: 'To', track: 'Track',
     trainNo: (id: string) => `Train ${id}`, trackNo: (track: string) => `Track ${track}`, noTrack: 'Track not posted',
     status: (raw: string) => raw,
-    late: (min: number) => `${min} min late`, age: (min: number) => min < 1 ? 'Updated less than a minute ago' : `Updated ${min} min ago`,
-    stale: (min: number) => `Not updated for ${min} min. These times may be out of date.`,
-    empty: 'NJ Transit lists no departures here right now.', unavailableOne: (station: string) => `${station}: live times unavailable right now.`, unavailable: 'Live train times unavailable right now.',
+    late: (min: number) => `${min} min late`, age: (min: number) => min < 1 ? 'Updated less than a minute ago' : `Updated ${spanEn(min)} ago`,
+    stale: (min: number) => `Not updated for ${spanEn(min)}. These times may be out of date.`,
+    empty: 'NJ Transit lists no departures here right now.', emptyIn: 'NJ Transit lists no trains toward New York here right now.', unavailableOne: (station: string) => `${station}: live times unavailable right now.`, unavailable: 'Live train times unavailable right now.',
     sample: 'Sample timetable (examples, not current service)',
     source: 'Times, tracks and status come from NJ Transit RailData, checked about once a minute. They can lag NJ Transit\u2019s own boards; no connection is guaranteed. Check the station board before boarding.',
-    percentFull: (percent: number) => `${percent}% full`, counted: (min: number) => min < 1 ? 'NJ Transit count, less than a minute ago' : `NJ Transit count, ${min} min ago`,
+    percentFull: (percent: number) => `${percent}% full`, counted: (min: number) => min < 1 ? 'NJ Transit count, less than a minute ago' : `NJ Transit count, ${spanEn(min)} ago`,
     carsKey: 'Percent full, front to back',
     carsLabel: (cars: number[]) => `Front to back: ${cars.map((percent, i) => `car ${i + 1}, ${percent}% full`).join('; ')}`,
     stations: { AS: 'Anderson Street', EX: 'Essex Street', TS: 'Secaucus Junction (Pascack Valley level)', SE: 'Secaucus Junction (upper level)', NY: 'New York Penn' },
@@ -51,12 +52,12 @@ export const railEs: typeof railEn = {
     badge: 'EN VIVO · NJ TRANSIT', board: (station) => `${station} · Salidas`, time: 'Hora', train: 'Tren', to: 'Hacia', track: 'Vía',
     trainNo: (id) => `Tren ${id}`, trackNo: (track) => `Vía ${track}`, noTrack: 'Vía sin anunciar',
     status: railStatusEs,
-    late: (min) => `${min} min de retraso`, age: (min) => min < 1 ? 'Actualizado hace menos de un minuto' : `Actualizado hace ${min} min`,
-    stale: (min) => `Sin actualizar desde hace ${min} min. Estas horas pueden no estar al día.`,
-    empty: 'NJ Transit no indica salidas aquí en este momento.', unavailableOne: (station) => `${station}: horarios en vivo no disponibles ahora.`, unavailable: 'Horarios de tren en vivo no disponibles ahora.',
+    late: (min) => `${min} min de retraso`, age: (min) => min < 1 ? 'Actualizado hace menos de un minuto' : `Actualizado hace ${spanEs(min)}`,
+    stale: (min) => `Sin actualizar desde hace ${spanEs(min)}. Estas horas pueden no estar al día.`,
+    empty: 'NJ Transit no indica salidas aquí en este momento.', emptyIn: 'NJ Transit no muestra trenes hacia Nueva York aquí en este momento.', unavailableOne: (station) => `${station}: horarios en vivo no disponibles ahora.`, unavailable: 'Horarios de tren en vivo no disponibles ahora.',
     sample: 'Horario de ejemplo (ejemplos, no es el servicio actual)',
     source: 'Las horas, vías y estados vienen de NJ Transit RailData, consultado más o menos cada minuto. Pueden ir con retraso respecto a los tableros de NJ Transit; ninguna conexión está garantizada. Revisa el tablero de la estación antes de subir.',
-    percentFull: (percent) => `${percent}% lleno`, counted: (min) => min < 1 ? 'conteo de NJ Transit, hace menos de un minuto' : `conteo de NJ Transit, hace ${min} min`,
+    percentFull: (percent) => `${percent}% lleno`, counted: (min) => min < 1 ? 'conteo de NJ Transit, hace menos de un minuto' : `conteo de NJ Transit, hace ${spanEs(min)}`,
     carsKey: 'Porcentaje lleno, de adelante hacia atrás',
     carsLabel: (cars) => `Del primero al último: ${cars.map((percent, i) => `vagón ${i + 1}, ${percent}% lleno`).join('; ')}`,
     stations: { AS: 'Anderson Street', EX: 'Essex Street', TS: 'Secaucus Junction (nivel de Pascack Valley)', SE: 'Secaucus Junction (nivel superior)', NY: 'New York Penn' },

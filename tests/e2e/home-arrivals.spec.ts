@@ -104,6 +104,24 @@ test('an officially delayed bus remains upcoming after its scheduled time, with 
   await expect(page.locator('.deps li').first()).toHaveAttribute('data-trip-instance', 'T1@20261104');
 });
 
+test('a late bus still on its way is never called gone, on the red card or in the list, until NJ Transit has it past the stop', async ({ page }) => {
+  // The same bus as above: due about 7:20, now 7:25, and NJ Transit gives it until 7:30.
+  const state = await setup(page, { now: NOW + 300_000 });
+  await expect(current(page).locator('.dep-time')).toHaveText('7:30 AM');
+  await expect(page.locator('.just-left')).toHaveCount(0);
+  // Its time at this stop is Dale's estimate, so the list would name it with an unknown time.
+  const unknown = page.locator('.earlier-row').filter({ hasText: 'Unknown' });
+  await page.locator('.just-left-all').click();
+  await expect(page.locator('.earlier-row').first()).toBeVisible();
+  const before = await unknown.count();
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  state.mode = 'passed-arrival-gps';
+  await page.clock.fastForward(31_000);
+  await expect(page.locator('.just-left')).toContainText('Unknown');
+  await page.locator('.just-left-all').click();
+  await expect(unknown).toHaveCount(before + 1);
+});
+
 for (const mode of ['stale', 'failed'] as const) test(`${mode} feed returns the ordinary list to the schedule with no note under the time (D113)`, async ({ page }) => {
   const state = await setup(page);
   await expect(current(page).locator('.ontime')).toBeVisible();

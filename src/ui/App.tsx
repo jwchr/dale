@@ -35,6 +35,7 @@ import { ARRIVE_BY_WINDOW_MS, arriveByDeadline, arriveByPick, canWalkTo, earlies
 import { nextExpress, upcomingExpresses } from '../domain/nextExpress';
 import { farDayLabel } from './nextExpressTime';
 import { NextExpressLine } from './NextExpressLine';
+import { noteLive } from '../domain/notLeft';
 import { onTimeState } from '../domain/onTime';
 import { fareBetween, tripZones } from '../domain/fare';
 import { homeboundReversed } from '../domain/inNewYork';
@@ -747,7 +748,7 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
         {/* Trailing controls wrap as one group, so settings never ends up alone on a row. */}
         <span className="top-actions">
           {screen.name === 'penn' ? (
-            <button className="icon-btn" onClick={back} aria-label={t.back}>‹</button>
+            <button className="icon-btn" data-back onClick={back} aria-label={t.back}>‹</button>
           ) : null}
           {/* The Household version pill, on every screen (Jeff, Dec 5 and Dec 17, 2026: version plus YYMMDD HHMM build time top right of every app); the other styles show the build stamp. */}
           <BetaPill parts={versionParts(tz)} title={versionLine(t, settings.lang, tz)} />
@@ -1016,6 +1017,7 @@ function useLiveDepartureLookup(ds: Dataset, requests: ReturnType<typeof request
   const reports = new Map(live?.batch?.items.map(item => [departureKey(item.query), item]));
   const evidence = (d: Departure, toStopId: string): DepartureEvidence | undefined => {
     const own = ownEvidence(d, toStopId);
+    noteLive(d, own, now);
     return own && stops.get(d.pattern.stopIds[d.stopIndex]!)?.terminal === 'PABT'
       ? withBoard(own, saved, { sign: d.pattern.headsign, departs: d.departs, stopIndex: d.stopIndex }, now) : own;
   };

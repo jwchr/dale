@@ -357,6 +357,72 @@ it('times main-feed distance report to report, and names the feed the fleet came
   expect(again.fleet(start + 180_000)?.source).toBe('NJ Transit BUSDV2');
 });
 
+it('keeps the miles and the honest times when the main feed takes over from the list, and back', () => {
+  const start = at('08:00:00'), tally = createStatsTally({ now: start });
+  const reported = (lon: number, seenAt: number) => [{ ...bus('1', lon), reportedAt: seenAt }];
+  const miles = (t: ReturnType<typeof createStatsTally>, now: number) => JSON.parse(t.serialize()).private.nj.miles as number;
+  tally.addVehicleRows([bus('1', 0.1)], start);
+  // The list's place carries its answer's time. The next report was made 5 seconds after it, yet the bus drove for the
+  // 30 seconds between the two answers: 0.2 miles, not a jump and not too close to count.
+  tally.addVehicleRows(reported(0.103, start + 5_000), start + 30_000, true);
+  expect(miles(tally, start + 30_000)).toBeCloseTo(0.207, 2);
+  // A line was last seen when its bus reported, not when the answer came.
+  expect(tally.snapshot(start + 30_000).lines['165']).toEqual({ now: 1, firstSeenAt: start, lastSeenAt: start + 5_000 });
+  // Report to report from here, through a restart too: 1.4 miles in 30 seconds is still a jump, though its answer came 90 seconds later.
+  const again = createStatsTally({ now: start + 30_000 });
+  expect(again.restore(tally.serialize())).toBe(true);
+  again.addVehicleRows(reported(0.123, start + 35_000), start + 120_000, true);
+  expect(miles(again, start + 120_000)).toBeCloseTo(0.207, 2);
+  // The list comes back: the stretch since the last report counts once.
+  tally.addVehicleRows([bus('1', 0.106)], start + 60_000);
+  tally.addVehicleRows([bus('1', 0.106)], start + 90_000);
+  expect(miles(tally, start + 90_000)).toBeCloseTo(0.415, 2);
+});
+
+it('gives a stale report no extra driving time after the list', () => {
+  const start = at('08:00:00'), tally = createStatsTally({ now: start });
+  tally.addVehicleRows([bus('1', 0.1)], start);
+  // Two minutes later, after missed answers, the main feed names a report made 5 seconds after the list's: 3 miles is a jump.
+  tally.addVehicleRows([{ ...bus('1', 0.1435), reportedAt: start + 5_000 }], start + 120_000, true);
+  expect(tally.snapshot(start + 120_000).regions.nj?.miles).toBe(0);
+});
+
+it('times places saved from the main feed before they were marked as its own report to report', () => {
+  const start = at('08:00:30'), tally = createStatsTally({ now: start });
+  tally.addVehicleRows([{ ...bus('1', 0.1), reportedAt: start - 25_000 }], start, true);
+  const saved = JSON.parse(tally.serialize());
+  saved.fixes = saved.fixes.map((row: unknown[]) => row.slice(0, 5));
+  const again = createStatsTally({ now: start });
+  expect(again.restore(JSON.stringify(saved))).toBe(true);
+  // 1.4 miles in the 30 seconds between the two reports is a jump, whenever the answers came.
+  again.addVehicleRows([{ ...bus('1', 0.1203), reportedAt: start + 5_000 }], start + 30_000, true);
+  expect(again.snapshot(start + 30_000).regions.nj?.miles).toBe(0);
+});
+
+it('never says a line was last seen before it was first seen, or before its day began', () => {
+  const start = at('03:00:30'), tally = createStatsTally({ now: start });
+  const reported = (id: string, seenAt: number) => ({ ...bus(id), reportedAt: seenAt });
+  tally.addVehicleRows([reported('1', start - 10_000), reported('2', start - 60_000)], start, true);
+  expect(tally.snapshot(start).lines['165']).toEqual({ now: 2, firstSeenAt: at('03:00:00'), lastSeenAt: start - 10_000 });
+  tally.addVehicleRows([reported('1', start - 20_000)], start + 30_000, true);
+  expect(tally.snapshot(start + 30_000).lines['165']).toMatchObject({ lastSeenAt: start - 10_000 });
+  expect(createStatsTally({ now: start + 30_000 }).restore(tally.serialize())).toBe(true);
+});
+
+it('keeps a light rail car a light rail car when its report names no line', () => {
+  const start = at('08:00:00'), tally = createStatsTally({ now: start });
+  tally.addVehicleRows([bus('car-1', 0.1, 0, 'RL'), bus('7')], start);
+  tally.addVehicleRows([{ ...bus('car-1', 0.101, 0, ''), reportedAt: start + 20_000 }, { ...bus('7'), reportedAt: start + 20_000 }], start + 30_000, true);
+  expect(tally.fleet(start + 30_000)?.vehicles.map(v => [v.kind, v.route, v.lon]).sort()).toEqual([['bus', '165', 0.1], ['lightrail', 'RL', 0.101]]);
+  expect(tally.snapshot(start + 30_000).regions.nj?.now).toBe(1);
+});
+
+it('a copy of the count still says which feed it came from', () => {
+  const start = at('08:00:00'), tally = createStatsTally({ now: start });
+  tally.addVehicleRows([{ ...bus('1'), reportedAt: start - 5_000 }], start, true);
+  expect(tally.fork().fleet(start)?.source).toBe('NJ Transit');
+});
+
 it('keeps a light rail car at its newer place, and a bus on its route through a report that names none', () => {
   const start = at('08:00:00'), tally = createStatsTally({ now: start });
   const seen = (now: number) => tally.fleet(now)?.vehicles.map(v => [v.kind, v.route, v.lon, v.at]);

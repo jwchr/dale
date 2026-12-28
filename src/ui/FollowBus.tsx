@@ -49,10 +49,11 @@ export function FollowBus({ onUnlock, onEvent, ...props }: Props & {
       <button type="button" className="ghost" onClick={onUnlock}><ButtonLabel translate={other => other.earlierBuses.stopFollowing}>{s.stopFollowing}</ButtonLabel></button>
     </div>
     {session.lock.status === 'cancelled' && <p className="warn" role="status">{t.live.cancelled}</p>}
+    {/* The age counts up each second, so it sits outside the announced part. */}
     {session.lock.status !== 'cancelled' && session.lock.status !== 'needs_confirmation' && (live?.state === 'unreachable'
-      ? <p className="small warn" role="status">{t.live.unreachable}{last && <> {t.live.lastGps(Math.max(0, Math.floor((now - last.observedAt) / 1000)))}</>}</p>
+      ? <p className="small warn"><span role="status">{t.live.unreachable}</span>{last && <> {t.live.lastGps(Math.max(0, Math.floor((now - last.observedAt) / 1000)))}</>}</p>
       : (live?.state === 'missing' || ['stale', 'vanished'].includes(session.lock.status)) &&
-      <p className="small warn" role="status">{s.notReporting}{last && <> · {s.gpsShort} · {t.busLock.age(Math.max(0, Math.floor((now - last.observedAt) / 1000)))}</>}</p>)}
+      <p className="small warn"><span role="status">{s.notReporting}</span>{last && <> · {s.gpsShort} · {t.busLock.age(Math.max(0, Math.floor((now - last.observedAt) / 1000)))}</>}</p>)}
     {live?.state === 'ambiguous' && <p className="small warn" role="status">{t.live.ambiguous}</p>}
     <LockConflict session={session} now={now} t={t} onEvent={onEvent} />
     <FollowStops key={dep.tripInstanceId} {...props} />

@@ -78,6 +78,7 @@ async function harness(options: { collection?: boolean; archive?: boolean; gates
     }
     const endpoint = url.split('/').pop()!; calls.push({ endpoint, at: now });
     const failure = feedFailures.get(endpoint);
+    if (failure === 200) return new Response(Uint8Array.of(255)); // answered, but nothing that can be read
     if (failure !== undefined) return new Response(null, { status: failure });
     if (endpoint === 'authenticateUser') return Response.json({ Authenticated: 'True', UserToken: 'private-synthetic-token' });
     const seconds = Math.floor(now / 1000);
@@ -158,6 +159,20 @@ describe('live feed retention after a failed poll (#282)', () => {
     const q = [{ tripId: 'T1', serviceDate: '20261104', stopIndex: 1, toStopIndex: 2 }];
     const departures = await (await h.api('/v1/departures?' + new URLSearchParams({ q: JSON.stringify(q) }))).json();
     expect(departures.items).toMatchObject([{ gpsObservedAt: NOW - 1_000, boardingArrival: good.predictions[0] }]);
+  });
+
+  it('keeps the last good answer through one it cannot read, and no longer than its own age allows', async () => {
+    const h = await harness({ keys: null });
+    h.feed.prediction = { stopId: 'L1', at: NOW + 300_000 };
+    const good = await live(h);
+    h.feedFailures.set('getVehiclePositions', 200); h.feedFailures.set('getTripUpdates', 200);
+    h.clock(NOW + 30_000);
+    expect(await live(h)).toEqual({ ...good, receivedAt: NOW + 30_000 });
+    h.clock(NOW + 119_000);
+    expect(await live(h)).toMatchObject({ observations: [], predictions: [] });
+    // Read again as soon as an answer makes sense.
+    h.feedFailures.clear(); h.clock(NOW + 150_000);
+    expect((await live(h)).observations).toMatchObject([{ observedAt: NOW + 149_000 }]);
   });
 
   it('expires retained data when the agency timestamp reaches 120 seconds, between polls too', async () => {

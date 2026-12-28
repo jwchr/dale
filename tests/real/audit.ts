@@ -8,7 +8,7 @@ import { byId } from '../../src/domain/datasetIndex';
 import { RAW_QUIET_MS } from '../../src/domain/systemHealth';
 import { isNjtHoliday, isNjtHolidayItself } from '../../src/domain/holidays';
 import { tripNamesWrong } from '../../src/domain/holidayCorrections';
-import { isServiceActive } from '../../src/domain/schedule';
+import { isServiceActive, tripTimeAt } from '../../src/domain/schedule';
 import { addDays, localYmd, weekdayType } from '../../src/domain/time';
 import type { Dataset } from '../../src/domain/types';
 import type { HolidayTable, ServiceKind } from './holidayTables';
@@ -168,6 +168,26 @@ export function tooEarlyProblems(answers: readonly { line: string; items: readon
   const lines = answers.filter((a) => a.items.some((bus) => [bus.stop, bus.portAuthority].some((t) =>
     t?.evidence && t.evidence.kind !== 'prediction' && (t.evidence.minutesLate ?? 0) < -TOO_EARLY_MIN))).map((a) => a.line);
   return lines.length ? [`Dale lists a bus as gone more than ${TOO_EARLY_MIN} minutes before its time on ${list([...new Set(lines)])}.`] : [];
+}
+
+const BUSY = 20;
+/** Empty answers while the timetable has many buses out: "nothing wrong with nothing" once kept every live check green. */
+export function emptyAnswerProblems(ds: Dataset, now: number, counts: { fleet?: number; shown?: number; earlier?: number }): string[] {
+  const today = localYmd(now, ds.meta.timezone);
+  let out = 0, gone = 0;
+  for (const date of [addDays(today, -1), today]) for (const trip of ds.trips) {
+    const calendar = ds.calendars[trip.serviceId];
+    if (!calendar || !isServiceActive(calendar, date) || !lineOf(ds, trip)) continue;
+    const start = tripTimeAt(ds, trip, date, 0), end = tripTimeAt(ds, trip, date, trip.times.length - 1);
+    if (start <= now && now <= end) out++;
+    // Long enough ago to be listed anywhere on its way, today.
+    if (end < now - 30 * 60_000 && localYmd(start, ds.meta.timezone) === today) gone++;
+  }
+  const problems: string[] = [];
+  if (out >= BUSY && counts.fleet === 0) problems.push(`The timetable has ${out} buses out on Dale's lines and the live map's feed has none.`);
+  if (out >= BUSY && counts.shown === 0) problems.push(`The timetable has ${out} buses out on Dale's lines and Dale's trip screens show none.`);
+  if (gone >= 10 * BUSY && counts.earlier === 0) problems.push(`${gone} buses have finished their trips today and Earlier buses lists none.`);
+  return problems;
 }
 
 /** Lines where NJ Transit's all-bus feed has buses on the road and Dale's trip screens show few of them. */

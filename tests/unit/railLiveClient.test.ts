@@ -35,6 +35,12 @@ describe('parseLiveRailBoard', () => {
       dep({ trainId: 'LATE', scheduledAt: NOW - 2 * 60_000, secondsLate: 300 })] }), 'AS', NOW);
     expect(out.state === 'ok' && out.departures.map((d) => d.trainId)).toEqual(['LATE', 'B']);
   });
+  it('leaves trains going away from New York off the home station only', () => {
+    const departures = [dep({ trainId: 'UP', destination: 'Spring Valley' }), dep({ trainId: 'SHORT', destination: 'New Bridge Landing' }), dep({ trainId: 'IN' }), dep({ trainId: 'UNKNOWN', destination: null })];
+    const ids = (station: 'AS' | 'EX' | 'TS') => { const out = parseLiveRailBoard(answer({ station, departures }), station, NOW); return out.state === 'ok' ? out.departures.map(d => d.trainId) : undefined; };
+    expect(ids('AS')).toEqual(['IN', 'UNKNOWN']); expect(ids('EX')).toEqual(['IN', 'UNKNOWN']);
+    expect(ids('TS')).toEqual(['UP', 'SHORT', 'IN', 'UNKNOWN']);
+  });
   it('treats any malformed answer as unavailable, never partly shown', () => {
     const bad = [null, 'x', answer({ v: 2 }), answer({ station: 'EX' }), answer({ state: 'unavailable' }), answer({ receivedAt: 'now' }), answer({ receivedAt: NOW + 10 * 60_000 }),
       answer({ departures: 'none' }), answer({ departures: Array(41).fill(dep()) }), answer({ departures: [dep({ trainId: '<b>' })] }), answer({ departures: [dep({ track: 3 })] }),

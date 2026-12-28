@@ -21,8 +21,8 @@ export function mainFeedRows(bytes: Uint8Array, receivedAt: number): Record<stri
     // One row a bus: if the feed names a bus twice, its newest report.
     const rows = new Map<string, Record<string, unknown> & { reportedAt: number }>();
     for (const { vehicle } of entity) {
-      const id = vehicle?.vehicle?.id, place = vehicle?.position;
-      if (!vehicle || !id?.trim() || !place || !current(vehicle.timestamp)) continue;
+      const id = vehicle?.vehicle?.id?.trim(), place = vehicle?.position;
+      if (!vehicle || !id || !place || !current(vehicle.timestamp)) continue;
       const row = { VehicleID: id, VehicleLat: place.latitude.toFixed(5), VehicleLong: place.longitude.toFixed(5), VehicleRoute: vehicle.trip?.routeId ?? '', reportedAt: Number(vehicle.timestamp) * 1000 };
       // A place the count would refuse (0,0 or off the globe) is no report: an answer of only those must leave the gap showing.
       const held = rows.get(id);
