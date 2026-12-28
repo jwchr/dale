@@ -246,7 +246,15 @@ export default function RouteMap({ stops, bus, others, you, dark, label, failedT
   }, [stops, bus, path]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The other buses drive on between their reports too, a few pictures a second: they are small.
-  const othersKey = JSON.stringify(others) ?? '';
+  const othersKey = JSON.stringify(others) ?? '', [moving, setMoving] = useState(motionOn);
+  // The phone's reduce-motion setting takes effect at once, not at the next report.
+  useEffect(() => {
+    if (typeof matchMedia !== 'function') return;
+    const setting = matchMedia('(prefers-reduced-motion: reduce)');
+    const changed = () => { setMoving(motionOn()); if (map.current && loaded.current === map.current) moveBus(map.current, latest.current.bus); };
+    setting.addEventListener('change', changed);
+    return () => setting.removeEventListener('change', changed);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (el.current) el.current.dataset.others = String(others?.length ?? 0);
     const at = appNow(), { packet, still } = othersPacket(others, at), motion = motionOn();
@@ -262,7 +270,7 @@ export default function RouteMap({ stops, bus, others, you, dark, label, failedT
     const step = (t: number) => { if (t - last >= OTHERS_FRAME_MS) { last = t; draw(); } frame = requestAnimationFrame(step); };
     frame = requestAnimationFrame(step);
     return () => cancelAnimationFrame(frame);
-  }, [othersKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [othersKey, moving]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Keeps the camera on the bus. A zoom or turn the rider is still making is left alone until it ends. */
   function follow(m: MapLibreMap, at: { lat: number; lon: number }) {

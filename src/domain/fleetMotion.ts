@@ -105,16 +105,18 @@ function expected(track: Track, now: number): Point {
 }
 
 /** How long the vehicle is given at its measured speed. */
-function travelMs({ movedAt, most = COAST_MS }: Track, now: number): number {
+function travelMs({ fix, movedAt, most = COAST_MS }: Track, now: number): number {
   // A place first reported over two minutes ago is shown where NJ Transit reported it, not at an estimate: it eases
   // back instead of jumping. Counted from the first sighting, so a repeat of the same place with a newer time never
   // brings the estimate back. A train outlives two minutes (D118); so does a parked bus.
-  return Math.min(most, coastMs(now - movedAt)) * settleLeft(now - movedAt - FLEET_LIMIT_MS, EASE_BACK_MS);
+  // A train's estimate stops a minute after its report (D118); a bus eases off until its two minutes are up (D133).
+  const age = fix.kind === 'train' ? Math.min(now - movedAt, COAST_MS) : now - movedAt;
+  return Math.min(most, coastMs(age)) * settleLeft(now - movedAt - FLEET_LIMIT_MS, EASE_BACK_MS);
 }
 
 /** Which way a moving vehicle faces: along its road where it is drawn now, or the way it went between its last two reports. */
-export function fleetBearing(track: Track | undefined, now: number): number | undefined {
-  if (track?.road) return lineBearing(track.road.line, track.road.meters + track.road.metersPerMs * travelMs(track, now));
+export function fleetBearing(track: Track | undefined, now: number, reducedMotion = false): number | undefined {
+  if (track?.road) return lineBearing(track.road.line, track.road.meters + (reducedMotion ? 0 : track.road.metersPerMs * travelMs(track, now)));
   const { fix, velocity } = track ?? {};
   return fix && velocity && (velocity.lat || velocity.lon) ? bearingBetween(fix, { lat: fix.lat + velocity.lat * 1000, lon: fix.lon + velocity.lon * 1000 }) : undefined;
 }

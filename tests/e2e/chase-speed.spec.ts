@@ -76,13 +76,16 @@ test('the bus drives on along its road between two reports, and never backs up f
     bus.meters += 402.3; bus.at += 30_000;
     const answer = page.waitForResponse('**/v1/live?**');
     await page.clock.fastForward(30_000); await answer;
+    const steps: number[] = [];
     for (let s = 0; s < 6; s++) {
       await page.clock.fastForward(2_000);
       const next = await place();
       const on = metersOn(first, next);
       expect(on).toBeGreaterThanOrEqual(gone - 1);
-      gone = on; last = next;
+      gone = Math.max(gone, on); last = next; steps.push(on);
     }
+    // From the second report on it has a speed, and drives with no new report coming in.
+    expect(steps[5]! - steps[0]!).toBeGreaterThan(20);
   }
   expect(metersOn(first, last)).toBeGreaterThan(1_000);
 });

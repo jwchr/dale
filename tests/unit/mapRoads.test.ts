@@ -31,6 +31,13 @@ describe('the road a bus on the live map is on', () => {
     expect(roadBetween(both, '165', at(100), at(200), 30_000)?.meters).toBeCloseTo(200, 0);
     expect(roadBetween(both, '165', at(1100), at(1400), 30_000)?.line).toBe(EAST);
   });
+  it('does not guess when the other road leaves and comes back within the minute', () => {
+    // 70 m to the west and back over 280 m of road, all before the half-way point of the minute's drive.
+    const leg = Math.hypot(140, 70), north = (m: number) => 40.8 + m / LAT;
+    const loop: Line = [[40.8, -74, 0], [north(405), -74, 405], [north(545), -74 - 70 / LON, 405 + leg], [north(685), -74, 405 + 2 * leg], [north(3000), -74, 2720 + 2 * leg]];
+    expect(roadBetween(new Map([['165', [NORTH]]]), '165', at(100), at(400), 30_000)?.line).toBe(NORTH);
+    expect(roadBetween(new Map([['165', [NORTH, loop]]]), '165', at(100), at(400), 30_000)).toBeUndefined();
+  });
   it('reads the shapes of each route from the schedule', () => {
     const ds = { routes: [{ id: 'r1', shortName: '165' }, { id: 'r2', shortName: '165T' }], patterns: [{ id: 'p1', routeId: 'r1' }, { id: 'p2', routeId: 'r2' }],
       trips: [{ id: 'a', patternId: 'p1' }, { id: 'b', patternId: 'p1' }, { id: 'c', patternId: 'p2' }, { id: 'no-shape', patternId: 'p2' }] } as unknown as Dataset;
@@ -53,6 +60,8 @@ it('drives a bus round the corner with its road, starting exactly at its report,
   expect(turned!.lat).toBeCloseTo(CORNER, 6);
   expect(turned!.lon).toBeCloseTo(at(on).lon + 0.0001, 5);
   expect(fleetBearing(motion.get('mock-a'), later)).toBeCloseTo(90, 0);
+  // With less motion it stays at its report, and faces the way the road goes there.
+  expect(fleetBearing(motion.get('mock-a'), later, true)).toBeCloseTo(0, 0);
   // Without the road it would have gone straight past the corner.
   expect(fleetMotion(startFleetMotion(packet(first), packet(second), now), later)[0]!.lat).toBeGreaterThan(CORNER + 0.0005);
 });

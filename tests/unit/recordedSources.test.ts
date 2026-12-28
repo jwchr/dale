@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FEED_RULES } from '../../worker/data-checks';
-import { flagWords, HEALTH_WORDS, itemLight, itemRecords, RECORDED_SOURCES } from '../../src/domain/recordedSources';
+import { flagWords, HEALTH_WORDS, itemLight, itemRecords, RECORDED_SOURCES, shownFlags } from '../../src/domain/recordedSources';
 
 const listed = RECORDED_SOURCES.flatMap(s => [s.bundle, ...s.items.flatMap(i => i.feeds)]);
 
@@ -41,6 +41,10 @@ describe('itemRecords', () => {
   it('is unknown when any feed has no count, never a partial sum', () => {
     expect(itemRecords(['a', 'b'], { a: { at: 20, records: 3 } })).toBeNull();
   });
+});
+
+it('leaves out the harmless repeats, and only those', () => {
+  expect(shownFlags(['busdv-repeats', 'river-line-low', 'something-new'])).toEqual(['river-line-low', 'something-new']);
 });
 
 it('turns Worker warnings into words and keeps unknown codes visible', () => {

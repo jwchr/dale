@@ -259,7 +259,7 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
         source.setData(vehicleData(vehicles));
         // A stopped bus keeps the direction it was last measured traveling.
         for (const { key } of vehicles) {
-          const heading = fleetBearing(tracks.current.get(key), liveNow(clock.current));
+          const heading = fleetBearing(tracks.current.get(key), liveNow(clock.current), preference.matches);
           if (heading !== undefined) bearings.set(key, heading);
         }
         if (bearings.size > vehicles.length + 500) { const live = new Set(vehicles.map(v => v.key)); for (const key of bearings.keys()) if (!live.has(key)) bearings.delete(key); }

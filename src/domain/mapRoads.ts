@@ -29,6 +29,8 @@ export function mapRoads(ds: Dataset, geometry: RouteGeometry): MapRoads {
 export interface OnRoad { line: Line; meters: number; metersPerMs: number }
 /** Two shapes further apart than this ahead of the bus are different roads. */
 const FORK_M = 60;
+/** How often along the drive ahead the shapes are compared. */
+const LOOK_M = 50;
 
 /** The road a bus drove between its last two places, `ms` apart. Only a drive that fits the shape counts: forward, and no longer than a
  *  few turns would make it. When the shapes that fit part ways within the next minute's drive, which one it takes is not known: no road. */
@@ -44,9 +46,10 @@ export function roadBetween(roads: MapRoads | undefined, route: string, from: Sp
   const [road, ...others] = fits;
   if (!road) return;
   const ahead = road.metersPerMs * COAST_MS;
-  for (const part of [0.5, 1]) {
-    const place = spotAt(road.line, road.meters + ahead * part);
-    if (others.some(o => distanceM(place, spotAt(o.line, o.meters + ahead * part)) > FORK_M)) return;
+  for (let on = 0; others.length && on < ahead;) {
+    on = Math.min(on + LOOK_M, ahead);
+    const place = spotAt(road.line, road.meters + on);
+    if (others.some(o => distanceM(place, spotAt(o.line, o.meters + on)) > FORK_M)) return;
   }
   return road;
 }

@@ -120,6 +120,9 @@ it('keeps a train up to five minutes after its report, at its reported place onc
   const motion = startFleetMotion(v2([start], AT), v2([next], next.at), next.at, undefined, [start as never]);
   const held = fleetMotion(motion, next.at + 120_000);
   expect(held[0]!.lat).toBeGreaterThan(next.lat);
+  // Its estimate stops a minute after the report; it does not creep on until the two minutes are up.
+  expect(fleetMotion(motion, next.at + 60_000)[0]!.lat).toBe(held[0]!.lat);
+  expect(fleetMotion(motion, next.at + 50_000)[0]!.lat).toBeLessThan(held[0]!.lat);
   // Past two minutes the train is still shown, but where NJ Transit reported it: it eases back from the estimate in two seconds.
   const easing = fleetMotion(motion, next.at + 121_000)[0]!.lat;
   expect(easing).toBeLessThan(held[0]!.lat);
