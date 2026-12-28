@@ -34,6 +34,7 @@ import { addFavorite, favoriteLeg, isGeneratedFavoriteLabel, loadFavorites, move
 import { ARRIVE_BY_WINDOW_MS, arriveByDeadline, arriveByPick, canWalkTo, earliestArrival, leaveAdvice, MAX_CUSHION_MIN, MAX_WALK_MIN, type LeaveOption, type LeavePlan } from '../domain/leaveBy';
 import { nextExpress } from '../domain/nextExpress';
 import { farDayLabel, nextExpressTime } from './nextExpressTime';
+import { noteLive } from '../domain/notLeft';
 import { onTimeState } from '../domain/onTime';
 import { fareBetween, tripZones } from '../domain/fare';
 import { homeboundReversed } from '../domain/inNewYork';
@@ -1015,6 +1016,7 @@ function useLiveDepartureLookup(ds: Dataset, requests: ReturnType<typeof request
   const reports = new Map(live?.batch?.items.map(item => [departureKey(item.query), item]));
   const evidence = (d: Departure, toStopId: string): DepartureEvidence | undefined => {
     const own = ownEvidence(d, toStopId);
+    noteLive(d, own, now);
     return own && stops.get(d.pattern.stopIds[d.stopIndex]!)?.terminal === 'PABT'
       ? withBoard(own, saved, { sign: d.pattern.headsign, departs: d.departs, stopIndex: d.stopIndex }, now) : own;
   };

@@ -6,6 +6,7 @@ import { formatTime12, localYmd } from '../domain/time';
 import { isTurnpikeExpress, routeLabel } from '../domain/routeDisplay';
 import { placeNameCase } from '../domain/stopNameCase';
 import { lockableTrips } from '../domain/schedule';
+import { notLeftYet } from '../domain/notLeft';
 import { alightableIndex, boardIndex, samePlace } from '../domain/place';
 import type { Dataset, Departure } from '../domain/types';
 import { displayStopName, strings, type Lang, type Strings } from './i18n';
@@ -59,10 +60,12 @@ function useEarlierBuses({ ds, stop, routeIds, direction, toStop, now, api }: Ea
   const history = useMemo(() => answers?.map((a, index) => valid?.[index] === '1' ? a : undefined) ?? [], [answers, valid]);
   const next = schedule.findIndex(dep => dep.departs >= now);
   const elapsed = next < 0 ? schedule.length : next;
-  // Rebuild only when a departure crosses the cutoff or history changes. Source ages still update each tick.
-  const rows = useMemo(() => earlierRows(schedule.slice(0, elapsed), history.filter((a): a is EarlierAnswer => !!a), now),
+  // A late bus still on its way has not left, whatever its timetable says.
+  const gone = schedule.slice(0, elapsed).filter(d => !notLeftYet(d, now));
+  // Rebuild only when a departure crosses the cutoff, a late bus leaves or history changes. Source ages still update each tick.
+  const rows = useMemo(() => earlierRows(gone, history.filter((a): a is EarlierAnswer => !!a), now),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [schedule, elapsed, history]);
+    [schedule, gone.map(d => d.tripInstanceId).join('|'), history]);
   return {
     rows,
     coverage: queries.map((query, index) => ({ query, answer: history[index] })),

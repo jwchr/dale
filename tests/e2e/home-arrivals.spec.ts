@@ -104,6 +104,21 @@ test('an officially delayed bus remains upcoming after its scheduled time, with 
   await expect(page.locator('.deps li').first()).toHaveAttribute('data-trip-instance', 'T1@20261104');
 });
 
+test('a late bus still on its way is never called gone: not on the red Just left card, and not in the list of buses that left', async ({ page }) => {
+  // The same bus as above: due 7:20, now 7:25, and NJ Transit gives it until 7:30.
+  await setup(page, { now: NOW + 300_000 });
+  await expect(current(page).locator('.dep-time')).toHaveText('7:30 AM');
+  await expect(page.locator('.just-left')).toHaveCount(0);
+  await page.locator('.just-left-all').click();
+  await expect(page.locator('.earlier-row').first()).toBeVisible();
+  await expect(page.locator('.earlier-row').filter({ hasText: '7:20 AM' })).toHaveCount(0);
+});
+
+test('once NJ Transit reports the late bus past the stop, the red Just left card names it', async ({ page }) => {
+  await setup(page, { now: NOW + 300_000, mode: 'passed-arrival-gps' });
+  await expect(page.locator('.just-left')).toContainText('7:20 AM');
+});
+
 for (const mode of ['stale', 'failed'] as const) test(`${mode} feed returns the ordinary list to the schedule with no note under the time (D113)`, async ({ page }) => {
   const state = await setup(page);
   await expect(current(page).locator('.ontime')).toBeVisible();
