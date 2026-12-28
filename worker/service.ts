@@ -19,6 +19,7 @@ import { CrossingHistory } from './crossing-history';
 import { LatestReadings, parseLatestReading, PATH_CHECKPOINT_KEY, savedKeys } from './latest-readings';
 import { FORECAST_PATH, halfHourly, OLD_FORECAST_PATH } from '../src/domain/crossingForecast';
 import { LATEST_PATH } from '../src/domain/latestReadings';
+import { mainFeedRows } from './main-feed-rows';
 import { createNormalizer, fitSaved, packPredictions, unpackPredictions, type NormalizedFeed } from './normalize';
 import { createSecondFeed, secondPositions, withStandIns, type SecondFeedState } from './second-feed';
 import { departureIndex, readWorkerDepartures, summarizeDepartures } from './departures';
@@ -858,7 +859,9 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       // D84: BUSDV2 (every bus stop's departure board, bus and light rail vehicle locations) is its own
       // NJ Transit API with its own 40,000 a day; it shares only the raw archive's guards.
       const busDvDue = rawOpen && this.env.BUSDV_RAW === 'enabled';
-      let statsAnswer: { rows: unknown[]; at: number } | undefined;
+      let statsAnswer: { rows: unknown[]; at: number; ownTimes?: boolean } | undefined;
+      /** The main GPS answer, for a poll whose list of every bus never came. */
+      let mainAnswer: { bytes: Uint8Array; receivedAt: number } | undefined;
       const busDvState = busDvDue ? this.saved.busDv ??= newBusDvState() : undefined;
       const busDv = busDvState && new BusDvArchive(busDvState, this.env, fetchImpl, clock, undefined, !!this.ghostBoard,
         (rows, at) => {
@@ -933,6 +936,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
           if (endpoint === 'getVehiclePositions') this.upstreamVehicleAttempts++;
           try {
             const bytes = await njtRequest(endpoint, { token }, saving ? RAW_RESPONSE_MAX_BYTES : 8 * 1024 * 1024, fetchImpl), receivedAt = clock();
+            if (endpoint === 'getVehiclePositions') mainAnswer = { bytes, receivedAt };
             // D84: with no region file every statewide bus response is saved whole, as before D83.
             if (saving && !regionRoutes) raw.push({ feed: endpoint, bytes, receivedAt });
             if (saving && regionRoutes) {
@@ -1095,7 +1099,11 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       // when this save also carries the raw capture and coverage outcome.
       if (this.saved.busDv?.boardPendingAt === now) delete this.saved.busDv.boardPendingAt;
       await this.ctx.storage.put('state-v1', this.saved);
-      if (statsAnswer) await this.stats?.addVehicleRows(statsAnswer.rows, statsAnswer.at, clock())
+      if (!statsAnswer && mainAnswer && this.stats && this.env.BUSDV_RAW === 'enabled') {
+        const rows = mainFeedRows(mainAnswer.bytes, mainAnswer.receivedAt);
+        if (rows) statsAnswer = { rows, at: mainAnswer.receivedAt, ownTimes: true };
+      }
+      if (statsAnswer) await this.stats?.addVehicleRows(statsAnswer.rows, statsAnswer.at, clock(), statsAnswer.ownTimes)
         .catch(() => { /* Derived stats cannot interrupt raw collection. */ });
       await this.stats?.saveTrains(clock()).catch(() => { /* The next train answer is saved instead. */ });
       this.saveTrainUpdates(clock());
