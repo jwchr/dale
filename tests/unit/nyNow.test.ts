@@ -50,10 +50,15 @@ it('routes a distant sole catchable stop under the cap, even if nearer stops exi
 });
 
 it('sends walk only when the walks are not wanted', async () => {
-  const bodies: Record<string, unknown>[] = [];
-  for (const walk of [undefined, true, false]) await loadNyRoads({ api: NY_API, origin: NY_ORIGIN, stops: [roadStop(1)], walk, home: false, store: undefined, signal: signal(), now: NY_NOW },
-    async (url, init) => { bodies.push(JSON.parse(String(init?.body))); return goodRoads(url, init); });
-  expect(bodies.map(body => 'walk' in body ? body.walk : 'none')).toEqual(['none', 'none', false]);
+  const bodies: Record<string, unknown>[] = [], ask = { api: NY_API, origin: NY_ORIGIN, stops: [roadStop(1)], store: undefined, signal: signal(), now: NY_NOW };
+  const answer: typeof fetch = async (url, init) => { bodies.push(JSON.parse(String(init?.body))); return goodRoads(url, init); };
+  await loadNyRoads({ ...ask, home: false }, answer);
+  await loadNyRoads({ ...ask, home: false, walk: false }, answer);
+  expect(bodies.map(body => 'walk' in body ? body.walk : 'none')).toEqual(['none', false]);
+  // @ts-expect-error A Home copy without walks would be shown for up to 30 days, so the type refuses it.
+  void (() => loadNyRoads({ ...ask, home: true, walk: false }));
+  // @ts-expect-error Get me to New York always wants the walks.
+  void (() => loadNyRoadTimes({ ...ask, stops: [], home: false, walk: false }, () => undefined));
 });
 
 it('without the road map asks about 80 stops, with the three nearest of every line, both batches nearest first', async () => {
