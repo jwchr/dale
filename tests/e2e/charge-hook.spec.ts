@@ -22,10 +22,10 @@ const modes = (page: Page) => page.getByRole('navigation', { name: j.compare });
 const tab = (page: Page, name: string) => modes(page).getByRole('button', { name, exact: true });
 const find = (page: Page) => page.getByRole('button', { name: t.findStop, exact: true });
 
-test('four tabs and Find a stop fit one row on every phone width', async ({ page }) => {
+test('four tabs and Find a stop fit one row on every width, with the words where there is room', async ({ page }) => {
   await open(page);
   await expect(modes(page).getByRole('button')).toHaveText([j.busMode, j.trainMode, j.carMode, j.chargeMode]);
-  for (const width of [412, 390, 360, 320]) {
+  for (const width of [1280, 480, 412, 390, 360, 320]) {
     await page.setViewportSize({ width, height: 780 });
     const boxes = await page.locator('.home-toolbar button').evaluateAll(all => all.map(b => { const r = b.getBoundingClientRect(); return { left: r.left, right: r.right, middle: r.top + r.height / 2, height: r.height, width: r.width, fits: b.scrollWidth <= b.clientWidth + 1 }; }));
     expect(boxes).toHaveLength(5);
@@ -36,6 +36,7 @@ test('four tabs and Find a stop fit one row on every phone width', async ({ page
       if (i) expect(box.left).toBeGreaterThanOrEqual(boxes[i - 1]!.right - 1);
     }
     expect(boxes[4]!.width).toBeGreaterThanOrEqual(44);
+    expect((await page.locator('.find-stop-words').boundingBox())!.width > 60, `words at ${width}`).toBe(width >= 480);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   }
   await page.clock.resume();
