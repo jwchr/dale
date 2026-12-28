@@ -194,7 +194,7 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
       const id = locationVehicleId(row), route = locationRoute(row), fix = locationFix(row);
       if (!id || !fix) continue;
       // The list of every bus gives no report time, so its answer's own time stands in; the main GPS feed's rows carry theirs.
-      const seenAt = typeof row.reportedAt === 'number' ? Math.min(row.reportedAt, at) : at;
+      const seenAt = Number.isSafeInteger(row.reportedAt) && (row.reportedAt as number) > 0 ? Math.min(row.reportedAt as number, at) : at;
       const place = { ...fix, at: seenAt, route: isFleetRoute(route) ? route : undefined };
       if (isRailLocation(route, id)) {
         if (railFixes.get(id)?.at !== at) railFixes.set(id, place);

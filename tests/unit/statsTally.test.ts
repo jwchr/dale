@@ -339,6 +339,15 @@ it('keeps a report\'s own time, and never swaps a place for an older one', () =>
   // A report time ahead of its answer counts as the answer's own.
   tally.addVehicleRows([reported(0.11, start + 95_000)], start + 90_000);
   expect(seen(start + 90_000)).toEqual([[0.11, start + 90_000]]);
+  // A report time that is no whole number of milliseconds is not one: the answer's time stands, and the saved tally stays readable.
+  for (const bad of [NaN, -5, 1.5, Infinity, '1798400000000']) {
+    const other = createStatsTally({ now: start });
+    other.addVehicleRows([{ ...bus('1'), reportedAt: bad }], start);
+    expect(other.fleet(start)?.vehicles.map(v => v.at)).toEqual([start]);
+    const again = createStatsTally({ now: start });
+    expect(again.restore(other.serialize())).toBe(true);
+    expect(again.snapshot(start).regions.nj?.now).toBe(1);
+  }
   // 0.01 degree of longitude on the equator, once.
   expect(tally.snapshot(start + 90_000).regions.nj).toMatchObject({ now: 1, miles: 1 });
 });
