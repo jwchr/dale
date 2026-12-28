@@ -52,6 +52,8 @@ export function HomeConnection({ ds, t, lang, now, dep, toStopId, gps, onDetails
   const located = hasLocations(stops);
   const [showMe, setShowMe] = useState(false);
   const [street, setStreet] = useState(false);
+  // With the street map open the bus keeps moving between reports, so the line must not say it is where GPS last saw it.
+  const seenText = street ? t.progress.mapBusSeen : t.progress.mapDotSeen;
   const mapId = useId(), privacyId = useId();
   const locating = street && showMe && located;
   const { phone, gps: phoneState } = usePhoneFix(locating, now);
@@ -87,13 +89,13 @@ export function HomeConnection({ ds, t, lang, now, dep, toStopId, gps, onDetails
       <p className="small map-bus-status" data-bus={bus.kind}>
         {(bus.kind === 'gps' || bus.kind === 'estimate') && <span className="map-key map-key-bus" aria-hidden="true" />}
         <strong>{d.busKey(route)}: </strong>
-        {bus.kind === 'gps' ? <><LiveIndicator live />{t.progress.mapDotSeen} {(gps?.via ? d.busReceived : d.busSeen)(Math.max(0, Math.floor((now - bus.observedAt) / 1000)))}</>
+        {bus.kind === 'gps' ? <><LiveIndicator live />{seenText} {(gps?.via ? d.busReceived : d.busSeen)(Math.max(0, Math.floor((now - bus.observedAt) / 1000)))}</>
           : bus.kind === 'estimate' ? <><LiveIndicator live={false} />{t.confidence.estimated}</>
           : bus.kind === 'not-started' ? t.live.rows.notStarted(formatTime12(bus.startsAt, ds.meta.timezone, lang))
           : t.live.positionUnknown}
       </p>
       {/* Announces only a change in what the bus dot is (GPS, estimate, not started, unknown), never each new position or age. */}
-      <span className="sr-only" role="status">{d.busKey(route)}: {bus.kind === 'gps' ? t.progress.mapDotSeen : bus.kind === 'estimate' ? t.confidence.estimated
+      <span className="sr-only" role="status">{d.busKey(route)}: {bus.kind === 'gps' ? seenText : bus.kind === 'estimate' ? t.confidence.estimated
         : bus.kind === 'not-started' ? t.live.rows.notStarted(formatTime12(bus.startsAt, ds.meta.timezone, lang)) : t.live.positionUnknown}</span>
       {located && <>
         <div className="choice-list map-actions">
