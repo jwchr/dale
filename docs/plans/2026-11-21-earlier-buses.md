@@ -43,7 +43,9 @@
 - Activation can reconstruct only retained hot evidence (normally six hours).
   Show coverage start and unavailable states; never claim complete-day history
   or fetch archives on public demand. Continuous projection retains today's
-  earlier trips after hot cleanup. Rollover coverage is explicit.
+  earlier trips after hot cleanup. At a schedule rollover, trips whose stops and
+  times are the same in the new schedule keep today's evidence; the rest are left
+  out and shown as a gap.
 - UI: compact Household cards, every displayed earlier bus opens its own
   scheduled stop and Port Authority times, observed GPS sample or expected
   prediction, plus source/age. Exact actual time stays unknown where the feed

@@ -223,6 +223,45 @@ it('retains normalized predictions only when opted in; original journal transact
   expect(body.tripChanges[0]).not.toHaveProperty('predictions');
 });
 
+it('keeps the buses that already left today through a schedule switch, except trips that changed', () => {
+  const left = (h: ReturnType<typeof harness>) => {
+    h.insert(at('07:03'), [sample(0, '07:03')]); h.insert(at('07:43'), [sample(2, '07:43')]);
+    h.projection.fold(at('07:44'), () => true);
+    expect(h.projection.answer(query, at('07:44'))!.items).toHaveLength(1);
+    h.insert(at('07:45'), [], 'ctx'); // one more poll before the switch, never folded by the old schedule
+    h.insert(at('07:46'), [], 'new');
+  };
+  const same = harness(); left(same);
+  const kept = new EarlierBuses(same.storage, ds, 'new');
+  expect(kept.answer(query, at('07:46'))).toBeUndefined();
+  kept.fold(at('07:46'), () => true);
+  expect(kept.answer(query, at('07:46'))).toMatchObject({ coverageStart: at('07:03'), through: at('07:46'), gap: true,
+    items: [{ route: '165', stop: { evidence: { at: at('07:03') } } }] });
+  expect(new EarlierBuses(same.storage, ds, 'new').answer(query, at('07:46'))!.items).toHaveLength(1); // saved
+
+  for (const change of [
+    (t: Trip) => { t.times = t.times.map(s => s + 60); },
+    (t: Trip) => { t.id = 'T1-renamed'; },
+  ]) {
+    const h = harness(), data = structuredClone(ds); left(h);
+    change(data.trips.find(t => t.id === 'T1')!);
+    const changed = new EarlierBuses(h.storage, data, 'new');
+    changed.fold(at('07:46'), () => true);
+    expect(changed.answer(query, at('07:46'))).toMatchObject({ coverageStart: at('07:46'), items: [] });
+  }
+});
+
+it('does not carry a list from another day through a schedule switch', () => {
+  const h = harness();
+  h.insert(at('07:03'), [sample(0, '07:03')]); h.insert(at('07:43'), [sample(2, '07:43')]);
+  h.projection.fold(at('07:44'), () => true);
+  const tomorrow = at('07:46') + 86_400_000;
+  h.insert(tomorrow, [], 'new');
+  const next = new EarlierBuses(h.storage, ds, 'new');
+  next.fold(tomorrow, () => true);
+  expect(next.answer(query, tomorrow)).toMatchObject({ coverageStart: tomorrow, gap: false, items: [] });
+});
+
 it('starts a new schedule at its own first batch, without claiming coverage from the old schedule', () => {
   const h = harness();
   h.insert(at('06:00'), [], 'old-context');
@@ -402,6 +441,7 @@ it('keeps a full day of GPS estimates across parts and lists the latest departur
   const expected = { ...fresh(), coverageStart: earlier, through: latest, checkpoint: latest };
   domain.fold(expected, { records: earlyRecords }, queryNow);
   domain.fold(expected, { records: latestRecords }, queryNow);
+  domain.stamp(expected.trips);
   expect(h.body() === JSON.stringify({ ...expected, lastSuccessAt: queryNow })).toBe(true);
   const answer = new EarlierBuses(h.storage, data, 'ctx').answer(query, queryNow);
   expect(answer).toEqual(h.projection.answer(query, queryNow));
@@ -448,6 +488,7 @@ it('reads and preserves the legacy row, then prefers the new parts with intact s
   h.projection.fold(now, () => true);
   expect(h.parts()).toHaveLength(2);
   expect(h.db.prepare('SELECT body FROM dale_earlier_buses WHERE id=1').get()?.body === original).toBe(true);
+  createEarlierDomain(ds).stamp(legacy.trips);
   expect(h.body() === JSON.stringify({ ...legacy, checkpoint: next, through: next, lastSuccessAt: now })).toBe(true);
   expect(new EarlierBuses(h.storage, ds, context).answer(query, now)).toEqual(h.projection.answer(query, now));
 });
