@@ -18,6 +18,13 @@ const SHOWN = 4;
 const drive = (destination: string, bridge = true) =>
   `https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=${encodeURIComponent(destination)}${bridge ? '&waypoints=George+Washington+Bridge' : ''}`;
 
+/** New York City's own camera page, opened at four pictures: both sides of the bridge ramps at 178th and 179th St, then the Harlem River Drive ramp and the Henry Hudson at 158th.
+ * Only a link: showing the pictures inside Dale needs the city's signed data-sharing agreement. */
+const BRIDGE_CAMERAS = `https://webcams.nyctmc.org/map?cameras=${[
+  'd8e022cc-c262-45ac-a939-8e86e20853fd', 'ad3df063-d5d6-458c-84e7-1242060649cf',
+  '936d479d-402f-468a-b1c6-b2c2a68a0b4c', '5531396b-856d-429b-8bde-a845ef87aead',
+].join(',')}`;
+
 type Strings = (typeof carStrings)[Lang];
 
 function Time({ crossing, s }: { crossing: Crossing; s: Strings }) {
@@ -104,6 +111,8 @@ export function CarTab({ api, lang, now, direction, onDirection }: { api: string
         </div>
         {backup && <button type="button" className="link car-backup" onClick={() => document.getElementById('car-way')?.scrollIntoView({ block: 'start' })}>
           <span className="car-road">{backup.road}</span> {headline(backup, s)}<span aria-hidden="true"> ›</span></button>}
+        <a className="car-cameras" href={BRIDGE_CAMERAS} target="_blank" rel="noreferrer">
+          <strong>{s.cameras}</strong><span className="car-usual">{s.camerasNote}<span aria-hidden="true"> ›</span></span><span className="sr-only"> ({s.camerasTab})</span></a>
       </section>
       <CrossingForecast api={api} lang={lang} now={now} direction={direction} live={{ upper: road.upper, lower: road.lower, lincoln: road.lincoln, holland: road.holland }} />
       <section className="dash-panel" aria-labelledby="car-way">

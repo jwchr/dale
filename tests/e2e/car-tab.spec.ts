@@ -75,6 +75,11 @@ for (const lang of ['en', 'es'] as const) test(`the bridge, the hours ahead, the
   await expect(page.getByText(s.lastMiles)).toBeVisible();
   await expect(page.getByText(s.aheadNote(lang === 'en' ? 'Oct 7' : '7 oct'))).toBeVisible();
   await expect(page.locator('.car-backup')).toHaveCount(0);
+  // The city's own camera page, at pictures of the bridge. Nothing about the rider goes with it.
+  const cameras = page.getByRole('link', { name: s.cameras });
+  await expect(cameras).toHaveAttribute('href', /^https:\/\/webcams\.nyctmc\.org\/map\?cameras=[0-9a-f-]{36}(,[0-9a-f-]{36}){3}$/);
+  await expect(cameras).toHaveAttribute('target', '_blank');
+  await expect(cameras).toHaveAttribute('rel', 'noreferrer');
   await expect(page.locator('.car-links a')).toHaveCount(2);
   for (const href of await page.locator('.car-links a').evaluateAll(links => links.map(link => (link as HTMLAnchorElement).href))) {
     expect(href).toMatch(/^https:\/\/www\.google\.com\/maps\/dir\/\?api=1&travelmode=driving&destination=.*&waypoints=George\+Washington\+Bridge$/);
@@ -84,13 +89,14 @@ for (const lang of ['en', 'es'] as const) test(`the bridge, the hours ahead, the
     await page.setViewportSize({ width, height: 820 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([]);
-    for (const box of await page.locator('.car-tab button, .car-links a').evaluateAll(all => all.map(one => one.getBoundingClientRect().height))) expect(box).toBeGreaterThanOrEqual(44);
+    for (const box of await page.locator('.car-tab button, .car-links a, .car-cameras').evaluateAll(all => all.map(one => one.getBoundingClientRect().height))) expect(box).toBeGreaterThanOrEqual(44);
   }
   await page.getByRole('button', { name: s.toNJ }).click();
   await expect(signs.first()).toContainText('12');
   await expect(page.getByText(s.lastMiles)).toHaveCount(0);
   await expect(page.getByText(s.clear.ToNJ)).toBeVisible();
   await expect(page.locator('.car-links a')).toHaveCount(1);
+  await expect(cameras).toBeVisible();
   await page.getByRole('button', { name: strings[lang].findStop, exact: true }).click();
   await expect(signs).toHaveCount(0);
   await page.goBack();
