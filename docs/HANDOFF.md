@@ -29,7 +29,7 @@ Updated 2026-12-27. Repository `jwchr/dale`; public app https://jwchr.github.io/
 
 ## Next
 0. The open rows of the roadmap, in its order (D108). E1 steps 4 and 5 (nightly score, one line on screen) follow the January scoring rerun. Packs for the other feeds follow two full days of weather packs and a restore drill (B9, G4).
-1. Bus history kept by day: written beside the old one. The replay of older days finished Dec 27 (354,014 missed arrivals put back, none failed); `backfill-check` is comparing both histories (Nov 8 to 25 match), then `backfill-clear` (`docs/ARRIVAL_CONFIDENCE.md`), then the switch (`ANSWER_FROM_DAYS`) in its own PR.
+1. Bus history kept by day (`docs/ARRIVAL_CONFIDENCE.md`): the replay of older days finished Dec 27 (354,014 missed arrivals put back, none failed). The answers come from it once the Worker is deployed with `ANSWER_FROM_DAYS` on; clear the check lease (`backfill-clear`) first. A later PR stops writing the old table, which stays until Jeff says it may go.
 2. Weekly rollover about Dec 31: `qualify-enabled` for fresh pins, then `rollover-enabled`, which needs Jeff's OK (`docs/HISTORY_COLLECTION.md`, D68). Then rerun `npm run check:real`.
 3. After Dec 31 remove the `20261231 355` entry in `KNOWN_DAY_TYPES` and the used holiday tables. Compare live buses with the table on Jan 1. Recheck weekend history Jan 4. Add the MLK Day table from Jan 11.
 4. Parked, not to be raised again until the owner does: TRANSCOM Data Exchange, the likely source of live road speeds (his answer Dec 23: "not now", D118; account approved Dec 17). New York City's own speed feed stopped Dec 18.

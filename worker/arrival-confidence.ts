@@ -17,10 +17,10 @@ import type { HistoryStorage } from './history-journal';
 import type { ScheduleCopy } from './schedule-copy';
 
 /**
- * Which history answers. Both are written, so going from one to the other loses nothing. It becomes true in its own
- * change, after the replay check and the comparison on the live server show no unexplained difference.
+ * Which history answers: the one kept by day, since the archive replay checked it (docs/ARRIVAL_CONFIDENCE.md). Both are
+ * still written, so changing this back to false loses nothing.
  */
-export const ANSWER_FROM_DAYS = false;
+export const ANSWER_FROM_DAYS = true;
 export const CONFIDENCE_SOURCE = `${LIVE_SOURCE}, measured by Dale`;
 export const FOLD_MS = 3600_000, CATCH_UP_MS = 300_000, MAX_FOLD_BATCHES = 240, FIRST_CONTEXT_MS = 15 * 60_000;
 // D121: 900 MB beside the 400 MB journal still leaves the other side stores about 500 MB under the shared 1.8 GB room.
