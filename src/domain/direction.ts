@@ -18,10 +18,6 @@ export type Located = Stop & Coordinates;
 export function hasCoordinates<T extends { lat?: number; lon?: number }>(point: T | undefined): point is T & Coordinates {
   return typeof point?.lat === 'number' && typeof point.lon === 'number';
 }
-/** Meters between two stops, or undefined when either has no coordinates (datasets from printed timetables). */
-function metersBetween(a: Stop, b: Stop): number | undefined {
-  return hasCoordinates(a) && hasCoordinates(b) ? Math.round(distanceM(a, b)) : undefined;
-}
 /** The opposite-direction stop at the same place, when the dataset says which it is (either stop may carry the link). */
 export function twinOf(ds: Dataset, stop: Stop): Stop | undefined {
   return ds.stops.find((s) => s.id === stop.twin || (s.twin !== undefined && s.twin === stop.id));
@@ -39,7 +35,7 @@ export function reaches(ds: Dataset, fromStopId: string, toStopId: string, route
 
 export type DirectionCheck =
   | { ok: true }
-  | { ok: false; reason: 'wrong-side'; useStop: Stop; /** Absent when the stops have no coordinates. */ distanceM?: number }
+  | { ok: false; reason: 'wrong-side'; useStop: Stop }
   | { ok: false; reason: 'not-served' };
 
 /**
@@ -58,7 +54,7 @@ export function checkDirection(
   if (!here) return { ok: false, reason: 'not-served' };
   // A twin the dataset names is the stop across the street; trust it before guessing from distance.
   const twin = twinOf(ds, here);
-  if (twin && reaches(ds, twin.id, toStopId, routeIds)) return { ok: false, reason: 'wrong-side', useStop: twin, distanceM: metersBetween(here, twin) };
+  if (twin && reaches(ds, twin.id, toStopId, routeIds)) return { ok: false, reason: 'wrong-side', useStop: twin };
   if (!hasCoordinates(here)) return { ok: false, reason: 'not-served' };
   const candidates = ds.stops
     .filter((s) => s.id !== stopId && hasCoordinates(s))
@@ -66,7 +62,7 @@ export function checkDirection(
     .filter(({ s, d }) => d <= radiusM && reaches(ds, s.id, toStopId, routeIds))
     .sort((a, b) => a.d - b.d);
   const best = candidates[0];
-  return best ? { ok: false, reason: 'wrong-side', useStop: best.s, distanceM: Math.round(best.d) } : { ok: false, reason: 'not-served' };
+  return best ? { ok: false, reason: 'wrong-side', useStop: best.s } : { ok: false, reason: 'not-served' };
 }
 
 /**

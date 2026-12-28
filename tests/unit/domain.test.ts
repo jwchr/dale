@@ -114,7 +114,6 @@ describe('direction guard', () => {
     expect(r.ok).toBe(false);
     if (!r.ok && r.reason === 'wrong-side') {
       expect(r.useStop.id).toBe('D2');
-      expect(r.distanceM).toBeLessThan(50);
     } else throw new Error('expected wrong-side');
   });
   it('reverses a commute to the home stop\'s twin across the street', () => {
