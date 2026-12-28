@@ -162,6 +162,40 @@ test('says when the list didn’t load, was asked too often or is empty, and tri
   await page.locator('.charge-gear').click();
   await page.getByLabel(s.within).selectOption('25');
   await expect(page.getByText('No fast chargers within 25 miles outside New York City.', { exact: true })).toBeVisible();
+  await page.getByLabel(s.noNycLong).uncheck();
+  await expect(page.getByText('No fast chargers within 25 miles.', { exact: true })).toBeVisible();
+});
+
+test('takes a price you saw, keeps it on this phone only, and lets you change or remove it', async ({ page }) => {
+  const sent: string[] = [];
+  page.on('request', request => sent.push(request.url() + (request.postData() ?? '')));
+  await openCharge(page);
+  const card = cards(page).filter({ hasText: 'Placeholder Electric Vehicle Network' }), field = card.getByLabel(s.priceSeen), button = (name: string) => card.getByRole('button', { name, exact: true });
+  await expect(card).toContainText('Price not listed');
+  await card.locator('summary').click();
+  await card.getByRole('button', { name: 'Enter the price you saw' }).click();
+  await expect(field).toBeFocused();
+  await field.fill('45');
+  await button('Save').click();
+  await expect(card).toContainText('Type it in dollars, like 0.45.');
+  expect((await new AxeBuilder({ page }).include('.charge-list').analyze()).violations).toEqual([]);
+  await field.fill('0.23');
+  await field.press('Enter');
+  await expect(card.locator('summary')).toContainText('$0.23/kWh');
+  await expect(card.locator('summary')).toContainText('You saw this Dec 28');
+  await expect(card).toContainText('Saved on this phone.');
+  expect((await companies(page)).at(-1)).toBe('Placeholder Electric Vehicle Network'); // it stays put, still open
+  await expect(card.getByRole('button', { name: 'Change your price' })).toBeFocused();
+  // The next list puts it where it belongs, and it is still there after Dale opens again.
+  await page.reload();
+  await page.getByRole('navigation', { name: strings.en.journey.compare }).getByRole('button', { name: 'Charge', exact: true }).click();
+  await expect(cards(page).first()).toContainText('Placeholder Electric Vehicle Network');
+  await card.locator('summary').click();
+  await card.getByRole('button', { name: 'Change your price' }).click();
+  await expect(field).toHaveValue('0.23');
+  await button('Remove').click();
+  await expect(card.locator('summary')).toContainText('Price not listed');
+  expect(sent.filter(what => /0\.23|made-up-3/.test(what))).toEqual([]);
 });
 
 test('shows twenty at a time', async ({ page }) => {

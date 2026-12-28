@@ -10,6 +10,9 @@ export const chargeStrings = {
   next: (price: string, time: string) => `${price} from ${time}`, priceFrom: (day: string) => `Price from ${day}`, mayDiffer: 'so it may have changed', old: (months: number) => `Price is ${months} ${months === 1 ? 'month' : 'months'} old`, live: (company: string) => `See today’s price at ${company}`, checked: (day: string) => `Checked ${day}`,
   tesla: 'Price for Tesla owners', closed: 'Closed right now', roadMiles: 'mi', noMiles: 'No miles', someMissing: 'Some road miles didn’t load.', details: 'Details',
   chargers: (n: number) => `${n} ${n === 1 ? 'charger' : 'chargers'}`, power: (kw: number) => `up to ${kw} kW`, nacs: 'NACS plug', ccs: 'CCS plug',
+  enterYours: 'Enter the price you saw', changeYours: 'Change your price', priceSeen: 'Price you saw', perKwhLong: 'per kWh', perMinuteLong: 'per minute', save: 'Save', cancel: 'Cancel', remove: 'Remove',
+  saved: 'Saved on this phone.', removed: 'Removed.', notKept: 'This phone didn’t save that, so it only lasts until you close Dale.', typeLike: 'Type it in dollars, like 0.45.',
+  youSaw: (day: string) => `You saw this ${day}`, sawOn: (price: string, day: string) => `You saw ${price} on ${day}`, listSays: (price: string) => `The list says ${price}`,
   maps: (address: string) => `${address}, in Google Maps`, send: 'Send to Tesla', sendTo: (place: string) => `Send to Tesla: ${place}`,
   read: (time: string) => `List updated ${time}, `, drives: 'Drives © ', osm: 'OpenStreetMap contributors', by: ' (ODbL), some by ', fix: 'Fix the map', logos: 'Logos belong to their companies.',
 };

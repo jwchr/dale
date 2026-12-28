@@ -7,6 +7,8 @@ import { usePhoneFix } from '../ui/usePhoneFix';
 import { askChargers, drivesTo } from './chargeData';
 import { easternClock, HACKENSACK, listed, type Listed, type Spot } from './chargeList';
 import { chargeStrings as s } from './chargeStrings';
+import { PriceForm } from './PriceForm';
+import { keepYourPrice, yourPrices, type Typed, type YourPrice } from './yourPrices';
 import './charge.css';
 
 const KEPT = 'dale.charge.v1', LIMITS = [5, 10, 15, 25], PAGE = 20;
@@ -96,7 +98,7 @@ function useChargers(api: string, start: Spot | undefined, { miles, noNyc, order
   return { found, trouble: ready === key ? trouble : undefined, waiting: ready !== key, retry: () => { setReady(''); setAgain(n => n + 1); } };
 }
 
-function Station({ item: { row, cost, miles }, logo }: { item: Listed; logo?: string }) {
+function Station({ item: { row, cost, miles }, logo, yours, save }: { item: Listed; logo?: string; yours?: YourPrice; save: (price: Typed | undefined) => boolean }) {
   const address = [row.street, row.city].filter(Boolean).join(', ');
   return <li>
     <div className="charge-top">
@@ -116,6 +118,7 @@ function Station({ item: { row, cost, miles }, logo }: { item: Listed; logo?: st
       <p>{[s.chargers(row.stalls), row.kw && s.power(row.kw), row.nacs ? s.nacs : s.ccs].filter(Boolean).join(', ')}</p>
       {cost.more && <p>{cost.more}</p>}
       {pricePage(row) && <a className="charge-live" href={pricePage(row)} target="_blank" rel="noreferrer">{s.live(row.company)}</a>}
+      <PriceForm row={row} yours={yours} save={save} />
     </details>
     <a className="charge-send" href={sendLink(row.id)} target="_blank" rel="noreferrer" aria-label={s.sendTo(`${row.company}, ${row.street}`)}>{s.send}</a>
   </li>;
@@ -132,9 +135,13 @@ export function ChargeTab({ api, now }: { api: string; lang: Lang; now: number }
     setShown(PAGE);
     try { localStorage.setItem(KEPT, JSON.stringify(all)); } catch { /* Not kept: the choice still holds until Dale closes. */ }
   };
+  const [yours, setYours] = useState(yourPrices);
+  const save = (id: string, price: Typed | undefined) => { const { all, kept } = keepYourPrice(id, price && { ...price, at: now }); setYours(all); return kept; };
   const clock = easternClock(now), { miles, order, noNyc } = settings;
   // Prices change on the minute, so the list is worked out again then and not on every tick.
-  const list = useMemo(() => found && listed(found.answer.rows, found.drives, { miles, order }, now), [found, miles, order, clock]);
+  // A price just saved changes its card and not the order, which follows with the next list.
+  const placed = useMemo(() => yours, [found, miles, order]);
+  const list = useMemo(() => found && listed(found.answer.rows, found.drives, { miles, order }, now, yours, placed), [found, miles, order, clock, yours, placed]);
   const status = !start ? s.finding : waiting ? s.measuring : trouble ? undefined : list && (list.length ? s.found(list.length) : s.none(miles, miles === LIMITS.at(-1), noNyc));
   return <div className="charge-tab" lang="en">
     <h1 className="sr-only">{s.title}</h1>
@@ -158,7 +165,7 @@ export function ChargeTab({ api, now }: { api: string; lang: Lang; now: number }
     {trouble && <div className="dash-panel charge-trouble" role="status"><p>{trouble === 'busy' ? s.busy : s.failed}</p><button type="button" onClick={retry}>{s.retry}</button></div>}
     {list && !trouble && <>
       {!waiting && list.some(item => item.miles === undefined) && <div className="dash-panel charge-trouble" role="status"><p>{s.someMissing}</p><button type="button" onClick={retry}>{s.retry}</button></div>}
-      <ul className="charge-list" role="list" inert={waiting}>{list.slice(0, shown).map(item => <Station key={item.row.id} item={item} logo={logos.get(item.row.company)} />)}</ul>
+      <ul className="charge-list" role="list" inert={waiting}>{list.slice(0, shown).map(item => <Station key={item.row.id} item={item} logo={logos.get(item.row.company)} yours={yours[item.row.id]} save={price => save(item.row.id, price)} />)}</ul>
       {list.length > shown && !waiting && <button type="button" className="charge-more" onClick={() => setShown(shown + PAGE)}>{s.more}</button>}
       <p className="dash-panel charge-credits">{s.read(formatTime12(found!.answer.at, 'America/New_York'))}<a href="https://dcfctracker.com" target="_blank" rel="noreferrer">DCFC Tracker</a>. {s.drives}<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">{s.osm}</a>{s.by}<a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noreferrer">FOSSGIS</a>. <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noreferrer">{s.fix}</a>. {s.logos}</p>
     </>}
