@@ -57,6 +57,12 @@ describe('every reporting bus for the map', () => {
     const twoTrips = [seen('7001', 'T1', 5_000), seen('7001', 'T2', 5_000), seen('7002', 'T2', 9_000), seen('7003', 'T3', 9_000)];
     expect(summarizeCorridorBuses(twoTrips, describeTrip, now).map(b => b.trip)).toEqual(['T3@20261222']);
   });
+  it('keeps every bus of a rush hour, and the app reads them all', () => {
+    const rush = Array.from({ length: 600 }, (_, i) => ({ ...seen(`v${i}`, 'T1', 1_000), tripInstanceId: `T1@2026${String(1000 + i)}` }));
+    const buses = summarizeCorridorBuses(rush, describeTrip, now);
+    expect(buses).toHaveLength(600);
+    expect(readCorridorBuses({ v: 1, source: 'NJ Transit', receivedAt: now, buses })?.buses).toEqual(buses);
+  });
   it('counts a report exactly at the age limit and caps a huge list', () => {
     expect(summarizeCorridorBuses([seen('7001', 'T1', LIVE_MAX_AGE_MS)], describeTrip, now)).toHaveLength(1);
     const many = Array.from({ length: CORRIDOR_BUSES_MAX + 50 }, (_, i) => ({ ...seen(`v${i}`, 'T1', 1_000), tripInstanceId: `T1@2026${String(1000 + i)}` }));

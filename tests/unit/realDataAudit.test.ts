@@ -330,7 +330,7 @@ it('retains stops from before UTC midnight for 24 hours and ignores older server
     lastLimit: { job: 'transit-trouble', reason: 'step-limit', at: time },
   });
   expect(limitProblems({ ...health, limits: events(at) }, NOW)).toEqual([
-    'Dale could not index a saved board for ghost-bus counts in the last 24 hours.',
+    'Dale read a terminal’s departure board late, or could not use one, in the last 24 hours, so that day’s missing-bus count may be partial.',
     'Dale has left bus records out of 2 saved polls because a batch was too large, most recently in the last 24 hours.',
     "Earlier buses could not save all its data in the last 24 hours because the day's database writes ran out. It saved data again afterward.",
     'Road times stopped at Dale’s daily request allowance in the last 24 hours.',
