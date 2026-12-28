@@ -45,12 +45,23 @@ it('says a range, a price by the minute, free, unknown and old prices plainly', 
   expect(card({ price: null, perMin: 0.5 })).toEqual(['$0.50/min', '', 'Checked Dec 27']);
   expect(card({ price: null, perMin: 0.5, seen: '2025-06-02T12:00:00Z' })[2]).toBe('Price from Jun 2, 2025, so it may have changed');
   expect(card({ price: 0 })[0]).toBe('Free');
-  expect(card({ price: 0, seen: '2026-05-12T12:00:00Z' }).slice(0, 2)).toEqual(['Free', 'Price from May 12']);
+  expect(card({ price: 0, seen: '2026-05-12T12:00:00Z' }).slice(0, 2)).toEqual(['Free', '']);
   expect(card({ price: 0.45, low: 0 })[0]).toBe('$0.00–$0.45/kWh');
   expect(card({ price: 0.6, perMin: 0.5 })[0]).toBe('$0.60/kWh');
   expect(card({ price: null, seen: '' })).toEqual(['Price not listed', '', '']);
-  expect(card({ price: 0.5, seen: '2025-06-02T12:00:00Z' })).toEqual(['$0.50/kWh', 'Price from Jun 2, 2025', 'Price from Jun 2, 2025, so it may have changed']);
+  expect(card({ price: 0.5, seen: '2025-06-02T12:00:00Z' })).toEqual(['$0.50/kWh', '', 'Price from Jun 2, 2025, so it may have changed']);
   expect(card({ company: 'Tesla', price: 0.4 })[2]).toBe('Price for Tesla owners. Checked Dec 27');
+});
+
+it('marks a price not checked for a month as old, and says how old', () => {
+  const old = (seen: string, patch: Partial<Charger> = {}) => costNow(charger(1, { seen, ...patch }), now).old;
+  expect(old('2026-05-13T12:00:00Z')).toBe('Price is 7 months old');
+  expect(old('2026-11-27T12:00:00Z')).toBe('Price is 1 month old');
+  expect(old('2025-06-02T12:00:00Z')).toBe('Price is 18 months old');
+  expect(old('2026-05-13T12:00:00Z', { price: 0 })).toBe('Price is 7 months old');
+  expect(old('2026-05-13T12:00:00Z', { price: null, perMin: 0.5 })).toBe('Price is 7 months old');
+  expect(old('2026-05-13T12:00:00Z', { price: null })).toBe(''); // no price to doubt
+  expect([old('2026-12-01T12:00:00Z'), old('')]).toEqual(['', '']);
 });
 
 it('orders by price now, then by road miles, and drops a place that is a longer drive than the limit', () => {

@@ -8,14 +8,13 @@ export type Spot = { lat: number; lon: number };
 export const HACKENSACK: Spot = { lat: 40.8871, lon: -74.0411 };
 export const MILE_M = 1609.344;
 const EASTERN = 'America/New_York', DAY = 86_400_000;
-/** A price last checked longer ago than this says its date on the card. */
-const OLD = 30 * DAY;
+/** A price last checked longer ago than this is marked as old on the card, in months. */
+const OLD = 30 * DAY, MONTH = 30.44 * DAY;
 
-export interface Cost { big: string; unit: string; note: string; more: string; /** To sort by: no price, or closed, goes last. */ rank: number }
+export interface Cost { big: string; unit: string; /** "Price is 7 months old", or '' for a recent one. */ old: string; note: string; more: string; /** To sort by: no price, or closed, goes last. */ rank: number }
 
 const money = (n: number) => `$${n.toFixed(2)}`;
 const day = (at: number, year: boolean) => new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(year && { year: 'numeric' }), timeZone: EASTERN });
-const yearOf = (at: number) => new Date(at).toLocaleDateString('en-US', { year: 'numeric', timeZone: EASTERN });
 /** Every station listed is on Eastern time, wherever the phone is: "HH:MM". */
 export function easternClock(now: number) {
   const minutes = Math.floor(now / 60_000 + tzOffsetMinutes(now, EASTERN)) % 1440;
@@ -55,10 +54,9 @@ export function costNow(r: Charger, now: number): Cost {
     if (!tags.some(tag => tag.startsWith('Varies'))) tags.unshift(s.varies);
   }
   if (price === 0) { big = s.free; unit = ''; }
-  if (old && (unit || price === 0)) tags.push(s.priceFrom(day(seen, yearOf(seen) !== yearOf(now))));
   if (r.company === 'Tesla' && price !== null) more.unshift(s.tesla);
   if (seen && (price !== null || unit || more.length)) more.push(old ? `${s.priceFrom(day(seen, true))}, ${s.mayDiffer}` : s.checked(day(seen, false)));
-  return { big, unit, note: tags.join(' · '), more: more.join('. '), rank: r.closed || price === null ? Infinity : price };
+  return { big, unit, old: old && (unit || price === 0) ? s.old(Math.max(1, Math.floor((now - seen) / MONTH))) : '', note: tags.join(' · '), more: more.join('. '), rank: r.closed || price === null ? Infinity : price };
 }
 
 /** `miles` is always by road, and missing when no drive is known: a straight line never stands in for it. */

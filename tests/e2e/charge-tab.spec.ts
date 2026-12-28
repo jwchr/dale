@@ -78,6 +78,22 @@ test('starts from the phone, cheapest right now first, with the drive on every c
   expect(asked).toHaveLength(2);
 });
 
+test('an old price is marked on the card, and only ChargePoint cards link to its own price page', async ({ page }) => {
+  await openCharge(page, { rows: [
+    charger(1, { company: 'ChargePoint', lat: 40.91, lon: -74.05, price: 0.3, tags: ['$0.99 session fee'], seen: '2026-05-13T12:00:00Z' }),
+    charger(2, { company: 'Example Charge', lat: 40.93, lon: -74.05, price: 0.5 }),
+  ] });
+  const old = cards(page).first(), recent = cards(page).nth(1);
+  await expect(old.locator('summary')).toContainText('Price is 7 months old');
+  await expect(recent).not.toContainText('old');
+  await expect(old.getByRole('link', { name: s.live })).toBeHidden(); // under Details, so Send to Tesla stays the one button
+  await old.locator('summary').click();
+  await expect(old.getByRole('link', { name: s.live })).toHaveAttribute('href', 'https://driver.chargepoint.com/mapCenter/40.91/-74.05/18');
+  expect((await old.getByRole('link', { name: s.live }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await recent.locator('summary').click();
+  await expect(recent.getByRole('link')).toHaveCount(2);
+});
+
 test('the gear keeps the distance and New York City, never the place', async ({ page }) => {
   const { asked } = await openCharge(page);
   await expect(cards(page)).toHaveCount(3);
@@ -159,8 +175,9 @@ test('a Charge tab that can’t load leaves Bus, Train and Car working', async (
 });
 
 for (const theme of ['light', 'dark']) test(`fits a narrow phone and enlarged text, and passes axe (${theme})`, async ({ page }) => {
-  await openCharge(page, { theme });
-  await expect(cards(page)).toHaveCount(3);
+  await openCharge(page, { theme, rows: [...named, charger(4, { company: 'ChargePoint', lat: 40.92, lon: -74.05, price: 0.3, seen: '2026-05-13T12:00:00Z' })] });
+  await expect(cards(page)).toHaveCount(4);
+  await cards(page).first().locator('summary').click(); // an old price, with its link open
   await page.locator('.charge-gear').click();
   const { violations } = await new AxeBuilder({ page }).include('.charge-tab').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
   expect(violations.map(v => `${v.id}: ${v.nodes.map(n => n.target.join(' ')).join(' | ')}`)).toEqual([]);
@@ -168,6 +185,6 @@ for (const theme of ['light', 'dark']) test(`fits a narrow phone and enlarged te
     await page.setViewportSize({ width, height: 820 });
     await page.evaluate(size => { document.documentElement.style.fontSize = size; }, size);
     expect(await page.locator('.charge-tab').evaluate(tab => [...tab.querySelectorAll('*')].filter(el => !el.closest('.sr-only') && el.getBoundingClientRect().right > innerWidth + 1).map(el => el.className || el.tagName)), `${width} ${size}`).toEqual([]);
-    for (const button of await page.locator('.charge-tab').locator('button:visible, a.charge-send:visible, a.charge-address:visible, summary:visible').all()) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+    for (const button of await page.locator('.charge-tab').locator('button:visible, a.charge-send:visible, a.charge-address:visible, a.charge-live:visible, summary:visible').all()) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
   }
 });
