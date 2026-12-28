@@ -7,14 +7,15 @@ export const SLOTS = 48;
 /** How far back a forecast looks: weekdays, and Saturdays and Sundays. */
 const SPAN_DAYS = 28;
 export const WEEKEND_SPAN_DAYS = 56;
-const MIN_DATES = 2;
+/** Two dates give a guess, but it takes three to say how much the days differ. */
+const MIN_DATES = 2, RANGE_DATES = 3;
 
 export type DriveDirection = 'ToNY' | 'ToNJ';
 export type CrossingId = 'upper' | 'lower' | 'lincoln' | 'holland';
 export type CrossingKey = `${CrossingId}-${DriveDirection}`;
 /** One date: the middle reading of each half hour, Eastern time. */
 export type HalfHours = Partial<Record<CrossingKey, (number | null)[]>>;
-/** About half of the days fell between `low` and `high` in the check of Dec 8-23, 2026, and two of three weekend days. */
+/** About half of the days fell between `low` and `high` in the check of Dec 8-23, 2026, and two of three weekend days. All three are the same when too few dates are known for a range. */
 export type Guess = [low: number, likely: number, high: number];
 export interface ForecastResponse {
   v: 1; at: number;
@@ -70,7 +71,7 @@ export function forecastFrom(days: ReadonlyMap<string, HalfHours>, today: string
     }
     if (used < MIN_DATES) return null;
     const normal = withoutOddDays(minutes.sort((a, b) => a - b));
-    return [.25, .5, .75].map(part => Math.round(along(normal, part))) as Guess;
+    return (used < RANGE_DATES ? [.5, .5, .5] : [.25, .5, .75]).map(part => Math.round(along(normal, part))) as Guess;
   };
   return {
     v: 1, at: now, from: dates.at(-1) ?? '', to: dates[0] ?? '', dates: dates.length,
