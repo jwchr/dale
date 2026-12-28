@@ -1,3 +1,4 @@
+import { dayGroup } from './dayGroup';
 import { isNjtHoliday } from './holidays';
 import { addDays, weekdayIndex } from './time';
 
@@ -46,10 +47,10 @@ export function smoothed(day: DaySlots): DaySlots {
   })]));
 }
 
-/** A holiday, a day beside one that NJ Transit lists, or a weekend with either anywhere from its Friday to its Monday: none of them looks like an ordinary week. */
+/** A holiday, a day beside one that NJ Transit lists, Christmas week, or a weekend with a holiday anywhere from its Friday to its Monday: none of them looks like an ordinary week. */
 export function isHolidayTime(date: string): boolean {
   const day = weekdayIndex(date);
-  return isNjtHoliday(date) || day > 4 && [4, 5, 6, 7].some(near => isNjtHoliday(addDays(date, near - day)));
+  return dayGroup(date).kind !== 'ordinary' || day > 4 && [4, 5, 6, 7].some(near => isNjtHoliday(addDays(date, near - day)));
 }
 
 /** Is a day near enough the rest to count? One far from them (a crash, a closure) says nothing about a normal day. */
@@ -97,8 +98,11 @@ export function halfHourly({ crossings, ...rest }: ForecastResponse) {
   return { ...rest, v: 1, crossings: Object.fromEntries(Object.entries(crossings).map(([key, week]) => [key, week.map(slots => slots.filter((_, slot) => slot % every === 0))])) };
 }
 
-/** Half of today's difference from usual is still there an hour from now: near what saved days showed (.7 at 30 minutes, .5 at 60, .25 at 120). */
-const HALF_LIFE_MINUTES = 60;
+/**
+ * How long until half of today's difference from usual is gone. A jam clears within hours, but an easy day stays easy:
+ * of the ways tried on the saved days from Nov 26 to Dec 25, 2026, this one came closest, most of all on holidays.
+ */
+const JAM_HALF_LIFE = 60, EASY_HALF_LIFE = 240;
 
 /** One crossing's guesses for a weekday, slot by slot. With `live`, the coming hours lean toward how the crossing is running now. */
 export function dayGuesses(slots: readonly (Guess | null)[] | undefined, live?: { minuteOfDay: number; minutes: number }): (Guess | null)[] {
@@ -107,7 +111,8 @@ export function dayGuesses(slots: readonly (Guess | null)[] | undefined, live?: 
   return slots.map((guess, slot) => {
     const ahead = live ? slot * SLOT_MINUTES - live.minuteOfDay : -1;
     if (!guess || !live || !usual || ahead < 0) return guess;
-    const shift = .5 ** (ahead / HALF_LIFE_MINUTES) * (live.minutes - usual[1]);
-    return guess.map(value => Math.max(fastest, Math.round(value + shift))) as Guess;
+    // An easy day takes a share of the usual time, so a crossing at a third of it at 6:40 stays well under it at the peak.
+    const easy = live.minutes < usual[1], share = (live.minutes / usual[1]) ** (.5 ** (ahead / EASY_HALF_LIFE)), extra = .5 ** (ahead / JAM_HALF_LIFE) * (live.minutes - usual[1]);
+    return guess.map(value => Math.max(fastest, Math.round(easy ? value * share : value + extra))) as Guess;
   });
 }

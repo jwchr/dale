@@ -38,6 +38,12 @@ describe('the usual minutes for a time of day', () => {
     expect(['20270619', '20270620', '20270904', '20270905'].map(isHolidayTime)).toEqual([true, true, true, true]);
     expect(['20270612', '20270613', '20270626', '20270621'].map(isHolidayTime)).toEqual([false, false, false, false]);
   });
+  it('leaves out Christmas week, whose weekday mornings are nearly empty, and nothing after it', () => {
+    // Monday, Dec 28, 2026 at 6:40 AM: 7 minutes on the upper level, where the past Mondays took about 25.
+    expect(['20261224', '20261228', '20261229', '20261230', '20270101'].map(isHolidayTime)).toEqual([true, true, true, true, true]);
+    expect(['20261223', '20270104', '20270105'].map(isHolidayTime)).toEqual([false, false, false]);
+    expect(guessAt({ 20261214: day(24), 20261221: day(26), 20261228: day(7), 20261229: day(7), 20261230: day(7) }, '20270104', 0)).toEqual([25, 25, 25]);
+  });
   it('leaves out an odd day, so one crash does not stretch the range', () => {
     // The upper level at 6 PM, weekdays Nov 30 to Dec 11, 2026: Dec 3 took 109 minutes.
     const usual = { 20261130: day(13), 20261201: day(26), 20261202: day(19), 20261204: day(24), 20261207: day(18), 20261208: day(16), 20261210: day(21), 20261211: day(26) };
@@ -68,11 +74,17 @@ describe('the usual minutes for a time of day', () => {
 
 describe('the rest of the day', () => {
   const slots: (Guess | null)[] = Array.from({ length: SLOTS }, (_, i): Guess | null => i < 12 ? null : [10, 20, 30]), half = (16 * 60 + 30) / 5;
-  it('leans toward how the crossing runs now, half as much each hour, and never below its quickest', () => {
+  it('leans toward how the crossing runs now, a jam half as much each hour, and never below its quickest', () => {
     const now = dayGuesses(slots, { minuteOfDay: 16 * 60 + 30, minutes: 40 });
     expect([0, 12, 24, 36].map(ahead => now[half + ahead]?.[1])).toEqual([40, 30, 25, 23]);
     expect(now[half - 1]).toEqual([10, 20, 30]);
-    expect(dayGuesses(slots, { minuteOfDay: 16 * 60 + 30, minutes: 2 })[half]).toEqual([10, 10, 12]);
+    expect(dayGuesses(slots, { minuteOfDay: 16 * 60 + 30, minutes: 2 })[half]).toEqual([10, 10, 10]);
+  });
+  it('keeps an easy day easy: a share of the usual time, still half as far off four hours later', () => {
+    // Usually 20 minutes at 4:30 PM and 40 four hours later; today 5 at 4:30.
+    const peak = slots.map((guess, i): Guess | null => i === half + 48 ? [36, 40, 48] : guess && [1, 20, 30]);
+    const now = dayGuesses(peak, { minuteOfDay: 16 * 60 + 30, minutes: 5 });
+    expect([now[half]?.[1], now[half + 48]]).toEqual([5, [18, 20, 24]]);
   });
   it('is the plain usual without a live time or a usual to compare it with, and blank where nothing is known', () => {
     expect(dayGuesses(slots)).toEqual(slots);

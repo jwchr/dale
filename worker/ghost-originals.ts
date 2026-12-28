@@ -1,6 +1,5 @@
 import type { ArchiveReader } from './arrival-backfill';
-import { BOARD_TARGET_MS, busDvBoardSightings } from './busdv-archive';
-import { HISTORY_INTERVAL_MS } from './history-journal';
+import { BOARD_GAP_MS, busDvBoardSightings } from './busdv-archive';
 import { BOARD_LOOKBACK_MS, type RebuiltBoardSpan } from './ghost-board-store';
 import { EASTERN, GHOST_AFTER_MS, GHOST_BEFORE_MS, ghostBucket, ghostBusId, type GhostTrips } from './ghost-rollup';
 import { CLOCK_SKEW_MS } from './normalize';
@@ -63,7 +62,7 @@ export function rebuildBoardBundle(rebuild: BoardRebuild, at: number, value: Ori
     return busDvBoardSightings(entries, gap, (stop, received) => {
       for (const origin of origins.get(stop) ?? []) {
         const key = ':' + origin, prior = rebuild.samples[key] ?? rebuild.span.from;
-        if (received - prior > BOARD_TARGET_MS + HISTORY_INTERVAL_MS) note('board-gap');
+        if (received - prior > BOARD_GAP_MS) note('board-gap');
         rebuild.samples[key] = Math.max(prior, received);
       }
     });
@@ -76,7 +75,7 @@ export function rebuildBoardBundle(rebuild: BoardRebuild, at: number, value: Ori
 export function finishBoardRebuild(rebuild: BoardRebuild, origins: Iterable<string>, note: (reason: OriginalError) => void) {
   if (rebuild.span.to - (rebuild.lastAt ?? rebuild.span.from) > MAX_POLL_GAP) note('bundle-gap');
   for (const origin of origins) {
-    if (rebuild.span.to - (rebuild.samples[':' + origin] ?? rebuild.span.from) > BOARD_TARGET_MS + HISTORY_INTERVAL_MS) note('board-gap');
+    if (rebuild.span.to - (rebuild.samples[':' + origin] ?? rebuild.span.from) > BOARD_GAP_MS) note('board-gap');
   }
 }
 

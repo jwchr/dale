@@ -10,7 +10,7 @@ import { GateCollector } from './gate-collector';
 import { NJT_REQUEST_LIMIT, reserveRequests, type RequestBudget } from './request-budget';
 import { RailGtfsrt, newRailGtfsrtState, type RailGtfsrtState } from './rail-gtfsrt';
 import { RailDataArchive, newRailDataState, type RailDataState } from './raildata-archive';
-import { BOARD_TARGET_MS, BusDvArchive, busDvCoverageStatus, newBusDvState, type BusDvState, type PabtBoard } from './busdv-archive';
+import { BOARD_GAP_MS, BusDvArchive, busDvCoverageStatus, newBusDvState, type BusDvState, type PabtBoard } from './busdv-archive';
 import type { DvRow } from './gates';
 import { TrafficArchive, type TrafficState } from './traffic-archive';
 import { ALERTS, WeatherArchive, weatherSourceName, type WeatherState } from './weather-archive';
@@ -868,7 +868,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       if (busDvState) {
         // Position polls and the extra PABT board can continue while the rotation is stalled.
         const sweepStart = busDvState.boardSweepAt ?? busDvState.boardRotationAt ?? busDvState.lastPollAt;
-        if (sweepStart !== undefined && now - sweepStart > BOARD_TARGET_MS + HISTORY_INTERVAL_MS) this.boardGap(sweepStart, now);
+        if (sweepStart !== undefined && now - sweepStart > BOARD_GAP_MS) this.boardGap(sweepStart, now);
         if (!busDvState.locations?.length) this.boardGap(busDvState.lastPollAt ?? now, now);
       }
       const busDvPlan = busDv?.prepare(now);
@@ -1089,7 +1089,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       }
       if (this.ghostBoard && ghostTerminals && busDvState && busDv) {
         this.ghostBoard.sampleTerminals(ghostTerminals, busDvState.locations ?? [], busDv.boardSamples,
-          clock(), BOARD_TARGET_MS + HISTORY_INTERVAL_MS);
+          clock(), BOARD_GAP_MS);
       }
       // Other checkpoints can run during the board request and raw capture. Clear the marker only
       // when this save also carries the raw capture and coverage outcome.
