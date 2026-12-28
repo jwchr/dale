@@ -21,11 +21,11 @@ export function easternClock(now: number) {
   const minutes = Math.floor(now / 60_000 + tzOffsetMinutes(now, EASTERN)) % 1440;
   return [Math.floor(minutes / 60), minutes % 60].map(n => String(n).padStart(2, '0')).join(':');
 }
-/** The next moment it is this time of day ("08:00") in the East, clock changes included. */
+/** The next moment it is this time of day ("08:00") in the East: a time the clocks repeat can come twice, and one they skip not at all that day. */
 function nextAt(time: string, now: number) {
   const [h, m] = time.split(':').map(Number) as [number, number], today = localYmd(now, EASTERN);
-  const on = (ymd: string) => zonedWallTime(...parseYmd(ymd), h, m, EASTERN), at = on(today);
-  return at > now ? at : on(addDays(today, 1));
+  const moments = [today, addDays(today, 1)].flatMap(ymd => (['first', 'second'] as const).map(which => zonedWallTime(...parseYmd(ymd), h, m, EASTERN, which)));
+  return moments.find(at => at > now && easternClock(at) === time) ?? Infinity;
 }
 /** "16:30" as "4:30 PM", "00:00" as "midnight". */
 function hour(time: string) {
