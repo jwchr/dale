@@ -70,6 +70,9 @@ function useEarlierBuses({ ds, stop, routeIds, direction, toStop, now, api }: Ea
   };
 }
 
+/** How long a bus has "just left": long enough to go after it by car. After that the red card comes down; the list of today's buses stays. */
+export const JUST_LEFT_MS = 10 * 60_000;
+
 export function EarlierBuses({ onOpen, onChase, ...data }: EarlierData & {
   onOpen: (selection: EarlierSelection, button: HTMLButtonElement) => void;
   /** Starts following the bus that just left; absent while another bus is locked. */
@@ -91,11 +94,14 @@ export function EarlierBuses({ onOpen, onChase, ...data }: EarlierData & {
   const route = routeLabel(newest.route, t.gateTurnpikeExpress);
   const gps = fromGps(newest.stop) ? newest.stop.evidence! : undefined;
   const at = gps ? gps.at : newest.stop.scheduledAt;
+  // A stop time Dale filled in is never shown, but the time that orders the row still says when the card comes down.
+  const left = at ?? newest.order;
+  const fresh = left === undefined || now - left <= JUST_LEFT_MS;
   const shown = (when: number) => `${gps?.kind === 'gps-estimate' ? '~' : ''}${earlierClock(ds, lang, now, when)}`;
   // Jeff, Dec 22, 2026: the red card says only "Just left 165 · 9:20 AM" with the Chase button; where the time
   // comes from stays in the button's accessible text and on the list it opens.
   return <div className="just-left-block">
-    <div className="just-left-card">
+    {fresh && <div className="just-left-card">
       <button type="button" className="just-left" onClick={e => onOpen(selection, e.currentTarget)}>
         <span className="just-left-line"><strong>{s.justLeft}</strong>{' '}
           <span className="just-left-route">{isTurnpikeExpress(newest.route) ? '165' : newest.route}</span>
@@ -105,7 +111,7 @@ export function EarlierBuses({ onOpen, onChase, ...data }: EarlierData & {
         </span>
       </button>
       {dep && onChase && <button type="button" className="just-left-chase" onClick={() => onChase(dep, newest, selection)}>{s.chase}</button>}
-    </div>
+    </div>}
     <button type="button" className="dash-fullday just-left-all" onClick={e => onOpen(selection, e.currentTarget)}>
       <span>{s.seeAll}</span><span aria-hidden="true">›</span></button>
   </div>;

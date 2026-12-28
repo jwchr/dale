@@ -6,8 +6,10 @@ import type { EarlierAnswer } from '../../src/domain/earlierBuses';
 const API = 'https://dale-live.test.workers.dev';
 test.use({ serviceWorkers: 'block' });
 async function setup(page: Page, lang: 'en' | 'es', state: 'ready' | 'empty' | 'off' | 'mixed' | 'estimate' = 'ready',
-  options: { allRoutes?: boolean; outbound?: boolean; midnight?: boolean; ambiguous?: boolean } = {}) {
-  const initial = options.midnight ? Date.parse('2026-11-04T23:59:40-05:00') : NOW;
+  options: { allRoutes?: boolean; outbound?: boolean; midnight?: boolean; ambiguous?: boolean; at?: string } = {}) {
+  // `at` opens the app at another minute of the same morning; the bus still left at 7:00 and was seen at 7:03.
+  const base = options.at ? Date.parse(`2026-11-04T${options.at}:00-05:00`) : NOW;
+  const initial = options.midnight ? Date.parse('2026-11-04T23:59:40-05:00') : base;
   await page.clock.install({ time: initial });
   await page.setViewportSize({ width: 320, height: 850 });
   await page.addInitScript(({ lang, options }) => {
@@ -24,7 +26,7 @@ async function setup(page: Page, lang: 'en' | 'es', state: 'ready' | 'empty' | '
   await page.route(API + '/v1/schedule', r => r.fulfill({ json: dataset, headers: { 'access-control-allow-origin': '*' } }));
   await page.route(API + '/v1/earlier-buses?**', async r => {
     if (state === 'off') return r.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' } });
-    const q = new URL(r.request().url()).searchParams, generatedAt = options.midnight ? await page.evaluate(() => Date.now()) : NOW;
+    const q = new URL(r.request().url()).searchParams, generatedAt = options.midnight ? await page.evaluate(() => Date.now()) : base;
     const answer: EarlierAnswer = { v: 1, query: { route: q.get('route')!, stop: q.get('stop')!, direction: Number(q.get('direction')) as 0 | 1 },
       generatedAt, coverageStart: generatedAt - 3600_000, through: generatedAt - 30_000, gap: false,
       items: state === 'empty' ? [] : [{ route: q.get('route')!, direction: Number(q.get('direction')) as 0 | 1,
@@ -34,8 +36,10 @@ async function setup(page: Page, lang: 'en' | 'es', state: 'ready' | 'empty' | '
     if (state === 'estimate') {
       const bus = answer.items[0]!;
       bus.stop.evidence = { at: NOW - 17 * 60_000, sourceAt: NOW - 17 * 60_000, kind: 'gps-estimate', minutesLate: 3 };
-      bus.portAuthority!.scheduledAt = NOW - 5 * 60_000;
-      bus.portAuthority!.evidence = { at: NOW - 60_000, sourceAt: NOW - 60_000, kind: 'gps-estimate', minutesLate: 4 };
+      // Never ahead of the minute the app is opened at.
+      const arrived = Math.min(NOW, base) - 60_000;
+      bus.portAuthority!.scheduledAt = arrived - 4 * 60_000;
+      bus.portAuthority!.evidence = { at: arrived, sourceAt: arrived, kind: 'gps-estimate', minutesLate: 4 };
     }
     if (state === 'mixed') {
       const arrived = structuredClone(answer.items[0]!);
@@ -46,11 +50,12 @@ async function setup(page: Page, lang: 'en' | 'es', state: 'ready' | 'empty' | '
     }
     return r.fulfill({ json: answer, headers: { 'access-control-allow-origin': '*' } });
   });
-  await page.goto(options.midnight ? '/?live=1' : '/?live=1&now=2026-11-04T07:20');
+  await page.goto(options.midnight ? '/?live=1' : `/?live=1&now=2026-11-04T${options.at ?? '07:20'}`);
 }
 
 async function openEarlier(page: Page, lang: 'en' | 'es') {
-  const button = page.getByRole('button', { name: lang === 'es' ? /^Acaba de salir/ : /^Just left/ });
+  // The row under the red card: it stays after the card comes down, ten minutes after the bus left.
+  const button = page.getByRole('button', { name: lang === 'es' ? 'Ver todos los que salieron hoy' : 'See all buses that left today' });
   await button.focus();
   await page.keyboard.press('Enter');
   const heading = page.getByRole('heading', { name: lang === 'es' ? 'Autobuses anteriores de hoy' : 'Earlier buses today' });
@@ -75,12 +80,11 @@ for (const lang of ['en', 'es'] as const) test(`all-routes history keeps source 
   const axe = await new AxeBuilder({ page }).include('.earlier-buses').analyze();
   expect(axe.violations).toEqual([]);
   await page.getByRole('button', { name: es ? 'Atrás' : 'Back', exact: true }).click();
-  await expect(page.locator('.just-left')).toBeFocused();
+  await expect(page.locator('.just-left-all')).toBeFocused();
 });
 
 for (const lang of ['en', 'es'] as const) test(`outbound history omits the inapplicable terminal (${lang})`, async ({ page }) => {
   await setup(page, lang, 'ready', { outbound: true });
-  await expect(page.locator('.just-left')).toContainText(lang === 'es' ? 'GPS de NJ Transit' : 'NJ Transit GPS');
   // The arrow after "See all buses that left today" sits at the row's right edge, not in the middle.
   // On a wide screen, and measured from the arrow's start: a stretched arrow box still ends at the edge.
   await page.setViewportSize({ width: 1280, height: 850 });
@@ -91,21 +95,31 @@ for (const lang of ['en', 'es'] as const) test(`outbound history omits the inapp
   await expect(card.locator('dl')).not.toContainText('Port Authority');
 });
 
+for (const lang of ['en', 'es'] as const) for (const state of ['ready', 'estimate', 'empty'] as const) test(`the red Just left card comes down ten minutes after the bus left, and the list stays (${state}, ${lang})`, async ({ page }) => {
+  const es = lang === 'es', card = page.getByRole('button', { name: es ? /^Acaba de salir/ : /^Just left/ });
+  // Seen at the stop at 7:03, or scheduled at 7:00 when there is no GPS: the card is up through 7:13, or 7:10.
+  await setup(page, lang, state, { at: state === 'empty' ? '07:10' : '07:13' });
+  await expect(card).toContainText(state === 'ready' ? '7:03' : state === 'estimate' ? '~7:03' : '7:00');
+  await expect(card).toContainText(state === 'empty' ? (es ? 'hora del horario, sin GPS' : 'schedule time, no GPS') : state === 'estimate' ? (es ? 'Estimado por GPS' : 'GPS estimate') : (es ? 'GPS de NJ Transit' : 'NJ Transit GPS'));
+  await page.goto(`/?live=1&now=2026-11-04T${state === 'empty' ? '07:11' : '07:14'}`);
+  await expect(page.locator('.just-left-all')).toBeVisible();
+  await expect(page.locator('.just-left')).toHaveCount(0);
+  await expect(page.locator('.just-left-chase')).toHaveCount(0);
+});
+
 for (const lang of ['en', 'es'] as const) test(`refreshes history on the first clock update past Eastern midnight (${lang})`, async ({ page }) => {
   const requested: string[] = [];
   page.on('request', r => { if (r.url().includes('/v1/earlier-buses?')) requested.push(r.url()); });
   await setup(page, lang, 'empty', { midnight: true });
   await expect.poll(() => requested.length).toBe(1);
-  await expect(page.locator('.just-left')).toBeVisible();
+  await expect(page.locator('.just-left-all')).toBeVisible();
   await page.clock.runFor(30_000);
   await expect.poll(() => requested.length).toBe(2);
-  await expect(page.locator('.just-left')).toHaveCount(0);
+  await expect(page.locator('.just-left-all')).toHaveCount(0);
 });
 
 for (const lang of ['en', 'es'] as const) for (const state of ['empty', 'off'] as const) test(`schedule remains available when history is ${state} (${lang})`, async ({ page }) => {
   await setup(page, lang, state);
-  const es = lang === 'es';
-  await expect(page.locator('.just-left')).toContainText(es ? 'hora del horario, sin GPS' : 'schedule time, no GPS');
   const card = await openEarlier(page, lang);
   await expect(card.locator('.earlier-row').first()).toContainText(/7:00/);
   await expect(card.getByRole('button', { name: /165.*7:00/ })).toBeVisible();
@@ -114,7 +128,6 @@ for (const lang of ['en', 'es'] as const) for (const state of ['empty', 'off'] a
 for (const lang of ['en', 'es'] as const) test(`ambiguous and unmatched rows stay plain text (${lang})`, async ({ page }) => {
   await setup(page, lang, 'mixed', { ambiguous: true });
   const es = lang === 'es';
-  await expect(page.locator('.just-left')).toContainText(es ? 'GPS de NJ Transit' : 'NJ Transit GPS');
   const card = await openEarlier(page, lang);
   const ambiguous = card.getByRole('listitem').filter({ hasText: /7:03/ });
   await expect(ambiguous).toContainText(es ? '3 min de retraso' : '3 min late');
@@ -131,7 +144,6 @@ for (const lang of ['en', 'es'] as const) test(`GPS estimates show a ~ and their
   const es = lang === 'es';
   await setup(page, lang, 'estimate');
   await page.setViewportSize({ width: 390, height: 850 });
-  await expect(page.locator('.just-left')).toContainText('~7:03');
   const card = await openEarlier(page, lang);
   await expect(card).toContainText(es ? 'Estimado por GPS: ~7:19' : 'GPS estimate: ~7:19');
   await expect(card.locator('.earlier-row').first()).toContainText('~7:03');

@@ -40,8 +40,9 @@ export function CrossingForecast({ api, lang, now, direction, live }: { api: str
   const date = addDays(today, ahead), weekday = weekdayIndex(date);
   const first = ahead ? FIRST_SLOT : Math.floor(minuteOfDay / SLOT_MINUTES);
   const lines = PAIRS[pair].map(id => {
-    const minutes = live[id].minutes;
-    return { id, name: s[id], slots: dayGuesses(data.crossings[`${id}-${direction}` as CrossingKey]?.[weekday], ahead || minutes === undefined ? undefined : { minuteOfDay: first * SLOT_MINUTES, minutes }) };
+    // A crossing that is shut right now has no time today, so today's graph leaves it out and says Closed; another day keeps its usual hours.
+    const { minutes } = live[id], closed = !ahead && live[id].closed;
+    return { id, name: s[id], closed, slots: dayGuesses(closed ? undefined : data.crossings[`${id}-${direction}` as CrossingKey]?.[weekday], ahead || minutes === undefined ? undefined : { minuteOfDay: first * SLOT_MINUTES, minutes }) };
   });
   const dayName = (offset: number, weekdayStyle: 'short' | 'long') => {
     const [y, m, d] = parseYmd(addDays(today, offset));
@@ -61,9 +62,9 @@ export function CrossingForecast({ api, lang, now, direction, live }: { api: str
       aria-label={offset ? dayName(offset, 'long') : s.today}>{offset ? dayName(offset, 'short') : s.today}</button>)}</div>
     <div className="car-days car-pair" role="group" aria-label={s.aheadCrossing}>{(['bridge', 'tunnels'] as const).map(which => <button type="button" key={which} aria-pressed={pair === which} onClick={() => setPair(which)}>
       {which === 'bridge' ? s.bridge : s.tunnels}</button>)}</div>
-    {minutes.length === 0 ? <p className="small muted">{s.aheadNone}</p> : <>
+    {minutes.length === 0 ? <p className="small muted">{lines.every(({ closed }) => closed) ? s.aheadClosed : s.aheadNone}</p> : <>
       {high - low >= 3 && <p className="car-best"><span>{s.quickest(...when(low))} </span><span>{s.slowest(...when(high))}</span></p>}
-      <DayGraph lines={lines} first={first} start={ahead ? MORNING_SLOT : first} clock={clock} words={{ min: s.min, pick: s.aheadPick, earlier: s.earlier, later: s.later, between: s.between, none: s.noGuess }} />
+      <DayGraph lines={lines} first={first} start={ahead ? MORNING_SLOT : first} clock={clock} words={{ min: s.min, pick: s.aheadPick, earlier: s.earlier, later: s.later, between: s.between, none: s.noGuess, closed: s.closed }} />
       <p className="small muted">{lines.some(({ slots }) => slots.slice(first).some(slot => slot && slot[0] < slot[2])) ? s.aheadRange : s.aheadPlain}</p>
       {pair === 'bridge' && direction === 'ToNY' && <p className="small muted">{s.lastMiles}</p>}
       <p className="small muted">{s.aheadNote(monthDay(data.from))}{isHolidayTime(date) && ` ${s.holiday}`}</p>
