@@ -135,7 +135,7 @@ export function ChargeTab({ api, now }: { api: string; lang: Lang; now: number }
   const clock = easternClock(now), { miles, order, noNyc } = settings;
   // Prices change on the minute, so the list is worked out again then and not on every tick.
   const list = useMemo(() => found && listed(found.answer.rows, found.drives, { miles, order }, now), [found, miles, order, clock]);
-  const status = !start ? s.finding : waiting ? s.measuring : trouble ? undefined : list && (list.length ? s.found(list.length) : s.none(miles));
+  const status = !start ? s.finding : waiting ? s.measuring : trouble ? undefined : list && (list.length ? s.found(list.length) : s.none(miles, miles === LIMITS.at(-1), noNyc));
   return <div className="charge-tab" lang="en">
     <h1 className="sr-only">{s.title}</h1>
     <div className="dash-panel charge-bar">

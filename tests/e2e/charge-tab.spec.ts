@@ -157,7 +157,11 @@ test('says when the list didn’t load, was asked too often or is empty, and tri
   await expect(page.getByText(s.busy)).toBeVisible();
   reply.status = 200;
   await page.getByRole('button', { name: s.retry }).click();
-  await expect(page.getByText(s.none(10))).toBeVisible();
+  await expect(page.getByText(s.none(10, false, true))).toBeVisible();
+  // The longest distance there is never offers a longer one, and New York City's being hidden is said.
+  await page.locator('.charge-gear').click();
+  await page.getByLabel(s.within).selectOption('25');
+  await expect(page.getByText('No fast chargers within 25 miles outside New York City.', { exact: true })).toBeVisible();
 });
 
 test('shows twenty at a time', async ({ page }) => {
