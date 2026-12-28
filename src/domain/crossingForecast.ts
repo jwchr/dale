@@ -1,17 +1,21 @@
 import { isNjtHoliday } from './holidays';
 import { addDays, weekdayIndex } from './time';
 
-/** Dale's own guess at a crossing's minutes, from what Port Authority reported in the past four weeks. */
+/** Dale's own guess at a crossing's minutes, from what Port Authority reported in the past weeks. */
 export const FORECAST_PATH = '/v1/crossing-forecast';
 export const SLOTS = 48;
-const SPAN_DAYS = 28, MIN_DATES = 2;
+/** How far back a forecast looks: weekdays, and Saturdays and Sundays. */
+const SPAN_DAYS = 28;
+export const WEEKEND_SPAN_DAYS = 56;
+/** Two dates give a guess, but it takes three to say how much the days differ. */
+const MIN_DATES = 2, RANGE_DATES = 3;
 
 export type DriveDirection = 'ToNY' | 'ToNJ';
 export type CrossingId = 'upper' | 'lower' | 'lincoln' | 'holland';
 export type CrossingKey = `${CrossingId}-${DriveDirection}`;
 /** One date: the middle reading of each half hour, Eastern time. */
 export type HalfHours = Partial<Record<CrossingKey, (number | null)[]>>;
-/** Seven of ten past days fell between `low` and `high` in the check of Dec 8-23, 2026. */
+/** About half of the days fell between `low` and `high` in the check of Dec 8-23, 2026, and two of three weekend days. All three are the same when too few dates are known for a range. */
 export type Guess = [low: number, likely: number, high: number];
 export interface ForecastResponse {
   v: 1; at: number;
@@ -22,32 +26,52 @@ export interface ForecastResponse {
 }
 
 const group = (weekday: number) => Math.max(4, weekday);
-const at = (sorted: number[], part: number) => sorted[Math.round(part * (sorted.length - 1))]!;
+
+/** The value `part` of the way through sorted samples, between two of them when it falls there. */
+function along(sorted: number[], part: number): number {
+  const place = part * (sorted.length - 1), below = Math.floor(place), low = sorted[below]!;
+  return low + ((sorted[below + 1] ?? low) - low) * (place - below);
+}
+
+/** A holiday, a day beside one that NJ Transit lists, or a weekend with either anywhere from its Friday to its Monday: none of them looks like an ordinary week. */
+export function isHolidayTime(date: string): boolean {
+  const day = weekdayIndex(date);
+  return isNjtHoliday(date) || day > 4 && [4, 5, 6, 7].some(near => isNjtHoliday(addDays(date, near - day)));
+}
+
+/** Is a day near enough the rest to count? One far from them (a crash, a closure) says nothing about a normal day. */
+function ordinaryDay(sorted: number[]): (value: number) => boolean {
+  const usual = along(sorted, .5), spread = along(sorted.map(value => Math.abs(value - usual)).sort((a, b) => a - b), .5);
+  // Twice a normal spread (1.48 turns this middle distance into one), but never less than a quarter of the time or 4 minutes.
+  const allowed = Math.max(2 * 1.48 * spread, usual / 4, 4);
+  return value => Math.abs(value - usual) <= allowed;
+}
 
 /**
- * Weekdays are guessed from all recent weekdays, the same weekday counted twice; Saturdays and Sundays each from their own.
- * The half hours on either side count too. On saved days this beat "the same time last week" at every crossing. Holidays
- * are left out with the days beside them that NJ Transit lists, as they look like no ordinary week.
+ * Weekdays are guessed from the last four weeks of weekdays, the same weekday counted twice; Saturdays and Sundays each
+ * from their own, up to eight weeks, as holidays take many of them. Each date gives one number, the average of the half hour
+ * and its neighbors. Odd days are dropped, then the middle half of the rest is the range (Jeff, Dec 27, 2026: "Those ranges
+ * are so broad that they're meaningless ... take out the outliers"). Holidays and holiday weekends are left out.
  */
 export function forecastFrom(days: ReadonlyMap<string, HalfHours>, today: string, now: number): ForecastResponse {
-  const dates = Array.from({ length: SPAN_DAYS }, (_, back) => addDays(today, -back - 1)).filter(date => days.has(date) && !isNjtHoliday(date));
+  const dates = Array.from({ length: WEEKEND_SPAN_DAYS }, (_, back) => addDays(today, -back - 1))
+    .filter((date, back) => (back < SPAN_DAYS || weekdayIndex(date) > 4) && days.has(date) && !isHolidayTime(date));
   const keys = [...new Set(dates.flatMap(date => Object.keys(days.get(date)!)))] as CrossingKey[];
   const guess = (key: CrossingKey, weekday: number, slot: number): Guess | null => {
-    const minutes: number[] = [], used = new Set<string>();
+    const known: { average: number; times: number }[] = [];
     for (const date of dates) {
       const day = weekdayIndex(date);
       if (group(day) !== group(weekday)) continue;
-      for (const near of [slot - 1, slot, slot + 1]) {
-        const value = days.get(date)![key]?.[near];
-        if (typeof value !== 'number') continue;
-        used.add(date);
-        minutes.push(value);
-        if (day === weekday) minutes.push(value);
-      }
+      const near = [slot - 1, slot, slot + 1].flatMap(half => days.get(date)![key]?.[half] ?? []);
+      if (!near.length) continue;
+      known.push({ average: near.reduce((sum, value) => sum + value, 0) / near.length, times: day === weekday ? 2 : 1 });
     }
-    if (used.size < MIN_DATES) return null;
-    minutes.sort((a, b) => a - b);
-    return [at(minutes, .15), at(minutes, .5), at(minutes, .85)];
+    if (known.length < MIN_DATES) return null;
+    const sorted = (list: typeof known) => list.flatMap(({ average, times }) => Array<number>(times).fill(average)).sort((a, b) => a - b);
+    const ordinary = ordinaryDay(sorted(known));
+    // Of two dates, neither can be called the odd one.
+    const normal = known.length < RANGE_DATES ? known : known.filter(({ average }) => ordinary(average)), minutes = sorted(normal);
+    return (normal.length < RANGE_DATES ? [.5, .5, .5] : [.25, .5, .75]).map(part => Math.round(along(minutes, part))) as Guess;
   };
   return {
     v: 1, at: now, from: dates.at(-1) ?? '', to: dates[0] ?? '', dates: dates.length,
