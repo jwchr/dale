@@ -379,6 +379,26 @@ it('keeps the miles and the honest times when the main feed takes over from the 
   expect(miles(tally, start + 90_000)).toBeCloseTo(0.415, 2);
 });
 
+it('gives a stale report no extra driving time after the list', () => {
+  const start = at('08:00:00'), tally = createStatsTally({ now: start });
+  tally.addVehicleRows([bus('1', 0.1)], start);
+  // Two minutes later, after missed answers, the main feed names a report made 5 seconds after the list's: 3 miles is a jump.
+  tally.addVehicleRows([{ ...bus('1', 0.1435), reportedAt: start + 5_000 }], start + 120_000, true);
+  expect(tally.snapshot(start + 120_000).regions.nj?.miles).toBe(0);
+});
+
+it('times places saved from the main feed before they were marked as its own report to report', () => {
+  const start = at('08:00:30'), tally = createStatsTally({ now: start });
+  tally.addVehicleRows([{ ...bus('1', 0.1), reportedAt: start - 25_000 }], start, true);
+  const saved = JSON.parse(tally.serialize());
+  saved.fixes = saved.fixes.map((row: unknown[]) => row.slice(0, 5));
+  const again = createStatsTally({ now: start });
+  expect(again.restore(JSON.stringify(saved))).toBe(true);
+  // 1.4 miles in the 30 seconds between the two reports is a jump, whenever the answers came.
+  again.addVehicleRows([{ ...bus('1', 0.1203), reportedAt: start + 5_000 }], start + 30_000, true);
+  expect(again.snapshot(start + 30_000).regions.nj?.miles).toBe(0);
+});
+
 it('never says a line was last seen before it was first seen, or before its day began', () => {
   const start = at('03:00:30'), tally = createStatsTally({ now: start });
   const reported = (id: string, seenAt: number) => ({ ...bus(id), reportedAt: seenAt });

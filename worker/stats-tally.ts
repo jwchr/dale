@@ -12,6 +12,8 @@ import type { TrainFleet } from './train-fleet';
 const NORTH = new Set(['bergen', 'essex', 'hudson', 'morris', 'passaic', 'sussex', 'union', 'warren']);
 // Poll-time jitter of about 15 s on a 30 s step can inflate highway speeds; real teleports are far above 100 mph.
 const MIN_FIX_GAP = 10_000, MAX_FIX_GAP = 180_000, MAX_MPH = 100;
+/** How far a place on the list can trail its answer: NJ Transit's buses report about every 30 seconds. */
+const LIST_LAG_MS = 30_000;
 /** The fleet's source while the main GPS feed stands in for the list of every bus: true of both. */
 const FLEET_EITHER_SOURCE = 'NJ Transit';
 /** Most whole no-GPS days one rollover records (a month); older ones in a longer outage are left out. */
@@ -223,8 +225,9 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
       // The time between the two places as each was timed: answer to answer for the list, report to report for the
       // main feed. Timing a report by its answer would pass a jump as slow driving (CodeRabbit and Neon on #673).
       // From the list to the main feed it is answer to answer too: the list's place has no report time, and measuring
-      // from its answer to the next report leaves out most of the stretch and dropped its miles.
-      const gap = previous ? (ownTimes && !previous.own ? at : seenAt) - previous.at : 0;
+      // from its answer to the next report leaves out most of the stretch and dropped its miles. At most one answer's
+      // worth is added, so a report that was already old gives a jump no more time (Neon on #685).
+      const gap = previous ? (ownTimes && !previous.own ? Math.min(at, seenAt + LIST_LAG_MS) : seenAt) - previous.at : 0;
       const miles = previous && newer && gap >= MIN_FIX_GAP && gap <= MAX_FIX_GAP ? distanceM(previous, fix) / 1609.344 : 0;
       const accepted = miles * 3600_000 < MAX_MPH * gap ? miles : 0;
       const county = countyAt?.(fix.lon, fix.lat);
@@ -292,6 +295,7 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
       regions = restored; lines = data.lines; pending = days; gaps = data.gaps;
       // A checkpoint from before places were saved has none, so its first answer still marks a miles restart.
       const places: unknown = saved.fixes;
+      // Places saved during the main feed's turn before they were marked count as its own: at worst a few miles go uncounted.
       const restorePlaces = (map: Map<string, Fix>, rows: unknown) => {
         map.clear();
         if (!Array.isArray(rows)) return;
@@ -299,7 +303,7 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
           if (!Array.isArray(row)) continue;
           const [id, lat, lon, seen, route, savedLoad, own] = row, load = readLoad(savedLoad);
           if (typeof id === 'string' && id && Number.isFinite(lat) && Math.abs(lat) <= 90 && Number.isFinite(lon) && Math.abs(lon) <= 180
-            && Number.isSafeInteger(seen) && seen <= data.sourceAt) map.set(id, { lat, lon, at: seen, ...(own === 1 && { own: true }), route: isFleetRoute(route) ? route : undefined, ...(load && { load }) });
+            && Number.isSafeInteger(seen) && seen <= data.sourceAt) map.set(id, { lat, lon, at: seen, ...((own === 1 || saved.fromMain === true) && { own: true }), route: isFleetRoute(route) ? route : undefined, ...(load && { load }) });
         }
       };
       restorePlaces(fixes, places);

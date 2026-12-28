@@ -168,7 +168,12 @@ function itemTime(item: LatestItem): number | undefined {
     const time = /^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([ap]m)?$/i.exec(item.SentTime);
     if (date && time) {
       const hour = time[4] ? Number(time[1]) % 12 + (time[4].toLowerCase() === 'pm' ? 12 : 0) : Number(time[1]);
-      return Date.UTC(Number(date[3]), Number(date[1]) - 1, Number(date[2]), hour, Number(time[2]), Number(time[3] ?? 0));
+      const parts = [Number(date[3]), Number(date[1]) - 1, Number(date[2]), hour, Number(time[2]), Number(time[3] ?? 0)] as const;
+      const at = new Date(Date.UTC(...parts));
+      // A garbled stamp such as 02/31 or 25:00 rolls over into a later time and would pass for the newest item: it has no time.
+      const same = [at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate(), at.getUTCHours(), at.getUTCMinutes(), at.getUTCSeconds()]
+        .every((part, n) => part === parts[n]) && (!time[4] || (Number(time[1]) >= 1 && Number(time[1]) <= 12));
+      return same ? at.getTime() : undefined;
     }
   }
   for (const [key, value] of Object.entries(item)) {

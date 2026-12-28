@@ -224,6 +224,16 @@ describe('Newest readings in memory', () => {
     expect(sources.find(source => source.name === 'crossingAlerts')).toMatchObject({ items: [], omitted: 1 });
   });
 
+  it.each([['99/99/2026', '99:99:99'], ['02/31/2027', '15:47:58'], ['12/18/2026', '25:00:00'], ['12/18/2026', '13:00 PM']])(
+    'never keeps an alert with an impossible stamp (%s %s) as the newest', (SentDate, SentTime) => {
+      const alerts = Array.from({ length: 101 }, (_, n) => ({ Subject: `Notice ${n}`, SentDate: '12/17/2026', SentTime: '10:00:00' }));
+      const latest = new LatestReadings();
+      latest.accept('crossingAlerts', now, JSON.stringify([{ Subject: 'Garbled', SentDate, SentTime }, ...alerts]));
+      const items = (JSON.parse(latest.body(now)) as LatestResponse).sources.find(source => source.name === 'crossingAlerts')!.items;
+      expect(items).toHaveLength(100);
+      expect(JSON.stringify(items)).not.toContain('Garbled');
+    });
+
   it('counts the omitted field against the cap when the answer is just over it', () => {
     // Small old items drop first; the newest feed's filler moves the full size one byte at a time.
     const build = (filler: number) => {
