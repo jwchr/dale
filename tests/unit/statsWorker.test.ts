@@ -679,7 +679,10 @@ it('counts from the main GPS feed while the list of every bus fails, so a slow a
   h.busFails();
   for (let at = start + 30_000; at <= start + 150_000; at += 30_000) { h.time(at); await h.alarm(); h.restart(); }
   expect(await h.json()).toMatchObject({ sourceAt: start + 150_000, gaps: [], regions: { nj: { now: 3, peak: { count: 3 } } }, lines: { 165: { now: 3 } } });
-  expect(readFleet(await (await h.request(FLEET_PATH)).json())?.vehicles).toHaveLength(3);
+  // Each bus shows the age of its own report, never the time of the answer.
+  const fleet = readFleet(await (await h.request(FLEET_PATH)).json())!;
+  expect(fleet.vehicles).toHaveLength(3);
+  expect(fleet.vehicles.map(v => v.at)).toEqual(Array(3).fill(start + 130_000));
   h.busFails(false); h.time(start + 180_000); await h.alarm(); h.restart();
   expect(await h.json()).toMatchObject({ sourceAt: start + 180_000, gaps: [], regions: { nj: { now: 2 } } });
 });

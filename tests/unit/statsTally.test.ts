@@ -322,3 +322,23 @@ it('restores a tally saved a little after the current clock, but not one far ahe
   expect(createStatsTally({ now: start - 10 * 60_000, counties }).restore(tally.serialize())).toBe(true);
   expect(createStatsTally({ now: start - STATS_CLOCK_SKEW_MS - 1, counties }).restore(tally.serialize())).toBe(false);
 });
+
+it('keeps a report\'s own time, and never swaps a place for an older one', () => {
+  const start = at('08:00:00'), tally = createStatsTally({ now: start });
+  const listed = (lon: number) => ({ ...bus('1', lon) }), reported = (lon: number, seenAt: number) => ({ ...bus('1', lon), reportedAt: seenAt });
+  const seen = (now: number) => tally.fleet(now)?.vehicles.map(v => [v.lon, v.at]);
+  tally.addVehicleRows([listed(0.1)], start);
+  // The main feed still names a report from before the list's answer: the bus stays where the list had it.
+  tally.addVehicleRows([reported(0.09, start - 40_000)], start + 30_000);
+  expect(seen(start + 30_000)).toEqual([[0.1, start]]);
+  tally.addVehicleRows([reported(0.105, start + 10_000)], start + 60_000);
+  expect(seen(start + 60_000)).toEqual([[0.105, start + 10_000]]);
+  // It leaves the map two minutes after its own report, not after the answer.
+  expect(seen(start + 115_000)).toEqual([[0.105, start + 10_000]]);
+  expect(seen(start + 131_000)).toEqual([]);
+  // A report time ahead of its answer counts as the answer's own.
+  tally.addVehicleRows([reported(0.11, start + 95_000)], start + 90_000);
+  expect(seen(start + 90_000)).toEqual([[0.11, start + 90_000]]);
+  // 0.01 degree of longitude on the equator, once.
+  expect(tally.snapshot(start + 90_000).regions.nj).toMatchObject({ now: 1, miles: 1 });
+});

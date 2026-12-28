@@ -5,7 +5,7 @@ import { binaryFeed, NOW, vehicle } from '../helpers/liveBus';
 const s = NOW / 1000;
 it('reads the main GPS answer as rows of the list of every bus', () => {
   expect(mainFeedRows(binaryFeed([{ id: 'a', vehicle: vehicle() }], { timestamp: s }), NOW))
-    .toEqual([{ VehicleID: 'bus-A', VehicleLat: '40.89000', VehicleLong: '-74.04000', VehicleRoute: '10' }]);
+    .toEqual([{ VehicleID: 'bus-A', VehicleLat: '40.89000', VehicleLong: '-74.04000', VehicleRoute: '10', reportedAt: NOW - 15_000 }]);
 });
 it('leaves out a bus with an old report, no number or no place', () => {
   const rows = mainFeedRows(binaryFeed([

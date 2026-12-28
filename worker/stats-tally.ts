@@ -193,7 +193,9 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
       if (!isVehicleLocationRow(row)) continue;
       const id = locationVehicleId(row), route = locationRoute(row), fix = locationFix(row);
       if (!id || !fix) continue;
-      const place = { ...fix, at, route: isFleetRoute(route) ? route : undefined };
+      // The list of every bus gives no report time, so its answer's own time stands in; the main GPS feed's rows carry theirs.
+      const seenAt = typeof row.reportedAt === 'number' ? Math.min(row.reportedAt, at) : at;
+      const place = { ...fix, at: seenAt, route: isFleetRoute(route) ? route : undefined };
       if (isRailLocation(route, id)) {
         if (railFixes.get(id)?.at !== at) railFixes.set(id, place);
         continue;
@@ -202,9 +204,12 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
       seen.add(id);
       const previous = fixes.get(id);
       const load = secondFeedLoad(row.VehiclePassengerLoad);
-      fixes.set(id, load ? { ...place, load } : place);
+      // A report no newer than the place already held never replaces it, so the bus is not put back and no distance is counted twice.
+      const newer = !previous || seenAt > previous.at;
+      if (newer) fixes.set(id, load ? { ...place, load } : place);
+      // Distance is still judged by the time between answers, since the list's own places may be older than its answer.
       const gap = previous ? at - previous.at : 0;
-      const miles = previous && gap >= MIN_FIX_GAP && gap <= MAX_FIX_GAP ? distanceM(previous, fix) / 1609.344 : 0;
+      const miles = previous && newer && gap >= MIN_FIX_GAP && gap <= MAX_FIX_GAP ? distanceM(previous, fix) / 1609.344 : 0;
       const accepted = miles * 3600_000 < MAX_MPH * gap ? miles : 0;
       const county = countyAt?.(fix.lon, fix.lat);
       const member = { nj: true, north: !!county && NORTH.has(county), bergen: county === 'bergen', lines: isRoute(route) };
