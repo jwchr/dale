@@ -31,6 +31,18 @@
 .charge-old { grid-column: 1 / -1; justify-self: start; padding: 1px 8px; border-radius: 6px; background: #b34700; color: #fff; font-size: .8rem; font-weight: 750; }
 .charge-cost strong[data-old='true'] { color: var(--muted); }
 .charge-live { display: flex; align-items: center; min-block-size: 44px; font-size: .92rem; font-weight: 700; color: var(--brand-text); }
+/* Typing in a price you saw: a quiet line until it is tapped. */
+.charge-enter { min-block-size: 44px; padding: 0; border: 0; background: none; box-shadow: none; font-size: .92rem; font-weight: 700; color: var(--brand-text); text-align: start; }
+.charge-mine { padding-block: 8px 12px; font-size: .92rem; }
+.charge-mine label { font-weight: 650; }
+.charge-mine label > span { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-block-start: 4px; font-weight: 400; }
+.charge-mine input { inline-size: 6rem; min-block-size: 44px; padding: 4px 10px; border: 1.5px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; font-size: max(16px, 1rem); }
+.charge-mine input[aria-invalid='true'] { border-color: #b34700; }
+.charge-mine div { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 10px; }
+.charge-mine button { flex: 1 1 5rem; min-block-size: 44px; padding: 6px 8px; font-size: .95rem; font-weight: 700; border-radius: 10px; box-shadow: none; }
+.charge-mine .charge-save { background: var(--brand); color: var(--brand-ink); border-color: var(--brand); }
+.charge-list details .charge-told { color: var(--text); font-weight: 650; }
+.charge-list details .charge-told:empty { margin: 0; }
 .charge-open { flex: none; font-weight: 700; color: var(--brand-text); }
 .charge-open::after { content: ''; display: inline-block; inline-size: 7px; block-size: 7px; margin-inline: 7px 2px; border: solid; border-width: 0 2px 2px 0; transform: translateY(-3px) rotate(45deg); }
 .charge-list details[open] .charge-open::after { transform: translateY(1px) rotate(225deg); }

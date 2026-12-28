@@ -2,6 +2,7 @@
 import type { Charger, ChargerOrder } from '../domain/chargers';
 import { clockChangeBetween, tzOffsetMinutes } from '../domain/time';
 import { chargeStrings as s } from './chargeStrings';
+import type { YourPrice, YourPrices } from './yourPrices';
 
 export type Spot = { lat: number; lon: number };
 /** Where distances start when the phone won't say where it is. */
@@ -11,7 +12,7 @@ const EASTERN = 'America/New_York', DAY = 86_400_000;
 /** A price last checked longer ago than this is marked as old on the card, in months. */
 const OLD = 30 * DAY, MONTH = 30.44 * DAY;
 
-export interface Cost { big: string; unit: string; /** "Price is 7 months old", or '' for a recent one. */ old: string; note: string; more: string; /** To sort by: no price, or closed, goes last. */ rank: number }
+export interface Cost { big: string; unit: string; /** "Price is 7 months old", or '' for a recent one. */ old: string; note: string; /** The change it announces in `note`, like "$0.60 from 8 AM", or ''. */ next: string; more: string; /** To sort by: no price, or closed, goes last. */ rank: number }
 
 const money = (n: number) => `$${n.toFixed(2)}`;
 const day = (at: number, year: boolean) => new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(year && { year: 'numeric' }), timeZone: EASTERN });
@@ -36,6 +37,7 @@ function hour(time: string) {
 /** What it costs right now, in the few words a card has room for. The rest goes under Details; no fee is ever dropped. */
 export function costNow(r: Charger, now: number): Cost {
   const times = r.until !== undefined && now < r.until ? r.times : [], seen = Date.parse(r.seen), old = now - seen > OLD;
+  let next = '';
   const tags = [...r.tags], more = r.extras.filter(x => !times.length || !x.startsWith('By time of day'));
   let price = r.price, big = price === null ? s.noPrice : money(price), unit = price === null ? '' : s.kwh;
   const clock = easternClock(now), at = times.findIndex(([from, to]) => from <= clock && clock < to);
@@ -45,7 +47,8 @@ export function costNow(r: Charger, now: number): Cost {
     // Windows next to each other, and across midnight, can cost the same: the next change is the first one that doesn't.
     const change = [...times.slice(at + 1), ...times.slice(0, at)].find(([, , other]) => other !== price), varies = tags.indexOf(s.varies);
     // A change after the times run out is not known, only that the price varies.
-    const says = change && (nextAt(change[0], now) < r.until! ? s.next(money(change[2]), hour(change[0])) : s.varies);
+    if (change && nextAt(change[0], now) < r.until!) next = s.next(money(change[2]), hour(change[0]));
+    const says = change && (next || s.varies);
     if (varies >= 0) tags.splice(varies, 1);
     if (says) tags.splice(Math.max(varies, 0), 0, says);
   } else if (price !== null && ((r.low !== null && r.low < price) || r.top || r.times.length > 0)) {
@@ -56,16 +59,32 @@ export function costNow(r: Charger, now: number): Cost {
   if (price === 0) { big = s.free; unit = ''; }
   if (r.company === 'Tesla' && price !== null) more.unshift(s.tesla);
   if (seen && (price !== null || unit || more.length)) more.push(old ? `${s.priceFrom(day(seen, true))}, ${s.mayDiffer}` : s.checked(day(seen, false)));
-  return { big, unit, old: old && (unit || price === 0) ? s.old(Math.max(1, Math.floor((now - seen) / MONTH))) : '', note: tags.join(' · '), more: more.join('. '), rank: r.closed || price === null ? Infinity : price };
+  return { big, unit, old: old && (unit || price === 0) ? s.old(Math.max(1, Math.floor((now - seen) / MONTH))) : '', note: tags.join(' · '), next, more: more.join('. '), rank: r.closed || price === null ? Infinity : price };
+}
+
+/** The price the rider saw goes first, and the list's moves under Details with every fee. Once theirs is over 30 days old, a newer one from the list takes its place back. */
+export function withYours(cost: Cost, { price, per, at }: YourPrice, { seen, closed }: Charger, now: number): Cost {
+  const age = now - at, big = price === 0 ? s.free : money(price), unit = price === 0 ? '' : per === 'min' ? s.perMinute : s.kwh;
+  const all = (...parts: string[]) => parts.filter(Boolean);
+  const priced = !!cost.unit || cost.big === s.free; // a list with no price has nothing to put in its place
+  if (priced && age > OLD && Date.parse(seen) > at) return { ...cost, more: all(cost.more, s.sawOn(price === 0 ? 'it free' : big + unit, day(at, true))).join('. ') };
+  const listSays = priced ? s.listSays(cost.big[0]!.toLowerCase() + cost.big.slice(1) + cost.unit + (cost.next && `, ${cost.next}`)) : '';
+  return { big, unit, old: age > OLD ? s.old(Math.max(1, Math.floor(age / MONTH))) : '', next: '',
+    // The list's next price says nothing about theirs, only that the price moves.
+    note: all(s.youSaw(day(at, age > OLD)), cost.next ? cost.note.replace(cost.next, s.varies) : cost.note).join(' · '),
+    more: all(listSays, cost.more).join('. '), rank: closed || (per === 'min' && price > 0) ? Infinity : price };
 }
 
 /** `miles` is always by road, and missing when no drive is known: a straight line never stands in for it. */
 export interface Listed { row: Charger; cost: Cost; miles: number | undefined }
 
 /** The stations in order. A longer drive than the limit is left out; one with no known drive goes last, since it may be one. */
-export function listed(rows: readonly Charger[], drives: ReadonlyMap<string, number>, { miles: limit, order }: { miles: number; order: ChargerOrder }, now: number): Listed[] {
-  return rows.map(row => ({ row, cost: costNow(row, now), miles: drives.get(row.id) })).filter(({ miles }) => miles === undefined || miles <= limit)
+export function listed(rows: readonly Charger[], drives: ReadonlyMap<string, number>, { miles: limit, order }: { miles: number; order: ChargerOrder }, now: number,
+  yours: YourPrices = {}, /** The prices the order goes by, so a card stays put under the thumb that just saved one. */ placed = yours): Listed[] {
+  const costs = (row: Charger, mine: YourPrices) => { const cost = costNow(row, now), own = mine[row.id]; return own ? withYours(cost, own, row, now) : cost; };
+  return rows.map(row => ({ row, cost: costs(row, yours), rank: costs(row, placed).rank, miles: drives.get(row.id) })).filter(({ miles }) => miles === undefined || miles <= limit)
     // Two without a price are equal: Infinity minus Infinity is no order at all.
     .sort((a, b) => Number(a.miles === undefined) - Number(b.miles === undefined)
-      || (order === 'cheapest' && a.cost.rank !== b.cost.rank ? a.cost.rank - b.cost.rank : 0) || (a.miles ?? 0) - (b.miles ?? 0));
+      || (order === 'cheapest' && a.rank !== b.rank ? a.rank - b.rank : 0) || (a.miles ?? 0) - (b.miles ?? 0))
+    .map(({ row, cost, miles }) => ({ row, cost, miles }));
 }
