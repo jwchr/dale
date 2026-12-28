@@ -78,7 +78,7 @@ export function FollowMap({ ds, dep, session, lang, now, from, predictionFor, fi
     {!bus && <p className="small muted">{s.mapNoBus}</p>}
     <StreetMap fleet={{ ds, ownTrip: dep.tripInstanceId }} simple chase now={now} path={road3} text={t.maps} stops={mapStops} bus={bus} {...(mapPhone ? { you: mapPhone } : {})} dark={typeof document !== 'undefined' && !!mapIsDark()}
       label={t.live.mapLabel} loadingText={t.progress.mapLoading} failedText={t.progress.mapFailed} under={children} />
-    {bus && last && <p className="small muted">{live ? s.mapBus : s.mapBusOld} · {t.gateReceiptAge(Math.max(0, now - last.observedAt))}{live && drive && drive.metersPerMs > 0 && <> · {s.mapBetween}</>}</p>}
+    {bus && last && <p className="small muted">{live ? s.mapBus : s.mapBusOld} · {t.gateReceiptAge(Math.max(0, now - last.observedAt))}{live && <> · {s.mapBetween}</>}</p>}
     {!carOpen && <div className="follow-map-me">
       <button type="button" onClick={toggleLocation}>{findMe ? s.hideMe : s.showMe}</button>
       {meText && <p className="small warn" role="status">{meText}</p>}

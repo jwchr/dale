@@ -63,7 +63,10 @@ export function startFleetMotion(
       // An answer may repeat a position. Keep its original path and deadline; only its freshness is renewed. A newer
       // answer with the same place holds the vehicle where it is drawn: on live buses, driving on missed by more.
       const again = fix.at > track.fix.at && track.velocity && track.most === undefined;
-      tracks.set(fix.key, { ...track, fix, ...(again && { most: coastMs(now - track.movedAt) }) });
+      const left = again && track.gap ? settleLeft(now - track.gap.startedAt, track.gap.settle) : 0;
+      // What was still being worked in stays too, until the whole estimate eases back to the reported place.
+      const gap = left ? { lat: track.gap!.lat * left, lon: track.gap!.lon * left, startedAt: track.movedAt + FLEET_LIMIT_MS, settle: EASE_BACK_MS } : track.gap;
+      tracks.set(fix.key, { ...track, fix, ...(again && { most: coastMs(now - track.movedAt), gap }) });
       continue;
     }
     // Speed is the distance between two different positions over the time between their first sightings,

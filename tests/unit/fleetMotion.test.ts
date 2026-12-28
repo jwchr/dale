@@ -57,6 +57,17 @@ it('holds a bus where it is drawn once a newer report repeats its place', () => 
   expect(later).toEqual(at);
 });
 
+it('holds it there even while the last report was still being worked in, then eases back to the reported place', () => {
+  // Drawn well ahead of the report, so there is a gap to close when the same place comes again 5 seconds later.
+  const ahead = north(40.909, AT + 30_000), at = AT + 30_000, fix = north(40.903, at);
+  const motion = startFleetMotion(packet([north(40.9, AT)], at), packet([fix], at), at, undefined, [ahead]);
+  const now = at + 5_000, [drawn] = fleetMotion(motion, now), again = { ...fix, at: now };
+  const held = startFleetMotion(packet([fix], now), packet([again], now), now, motion, [drawn!]);
+  for (const s of [0, 5, 20, 60, 114]) expect(fleetMotion(held, now + s * 1000)[0]!.lat).toBeCloseTo(drawn!.lat, 8);
+  const parked = startFleetMotion(packet([again], now), packet([{ ...fix, at: at + 110_000 }], at + 110_000), at + 110_000, held);
+  expect(fleetMotion(parked, at + 123_000)[0]!.lat).toBeCloseTo(fix.lat, 8);
+});
+
 it('continues along the measured heading, at nearly the measured speed', () => {
   const motion = startFleetMotion(previous, newest, SECOND.at);
   const [vehicle] = fleetMotion(motion, SECOND.at + 10_000);

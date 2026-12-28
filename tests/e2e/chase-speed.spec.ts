@@ -71,6 +71,12 @@ test('the bus drives on along its road between two reports, and never backs up f
   await expect(map).toHaveAttribute('data-bus-at', /./);
   await expect(map.locator('canvas.map-bus')).toBeVisible();
   const first = await place();
+  // Every place drawn, those around a new report included: the bus must not hop back between two looks at it.
+  await map.evaluate(node => {
+    const seen: string[] = []; (window as unknown as { busSeen: string[] }).busSeen = seen;
+    new MutationObserver(() => { const v = (node as HTMLElement).dataset.busAt; if (v && seen.at(-1) !== v) seen.push(v); })
+      .observe(node, { attributes: true, attributeFilter: ['data-bus-at'] });
+  });
   let last = first, gone = 0;
   for (let i = 1; i <= 3; i++) {
     bus.meters += 402.3; bus.at += 30_000;
@@ -88,4 +94,14 @@ test('the bus drives on along its road between two reports, and never backs up f
     expect(steps[5]! - steps[0]!).toBeGreaterThan(20);
   }
   expect(metersOn(first, last)).toBeGreaterThan(1_000);
+  const drawn = (await page.evaluate(() => (window as unknown as { busSeen: string[] }).busSeen)).map(v => metersOn(first, v.split(',').map(Number) as [number, number]));
+  expect(drawn.length).toBeGreaterThan(12);
+  drawn.forEach((on, i) => expect(on).toBeGreaterThanOrEqual((drawn[i - 1] ?? 0) - 1));
+  // The same place again: it has stopped, and while it settles there the page still says the place is an estimate.
+  bus.at += 30_000;
+  const answer = page.waitForResponse('**/v1/live?**');
+  await page.clock.fastForward(30_000); await answer;
+  await expect(screen.locator('.follow-map')).toContainText('Dale’s estimate between reports');
+  await page.clock.fastForward(2_000);
+  await expect(screen.locator('.follow-map')).toContainText('Dale’s estimate between reports');
 });
