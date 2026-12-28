@@ -120,6 +120,7 @@ it('puts a price you saw first, and keeps the list\u2019s own price and every fe
   expect(mine({ price: 0.6, top: true }).more).toMatch(/^The list says up to \$0\.60\/kWh\. /);
   expect(mine({ closed: true }).rank).toBe(Infinity);
   expect(mine({ price: null, perMin: 0.3 }, 0.4, now, 'min')).toMatchObject({ big: '$0.40', unit: '/min', rank: Infinity });
+  expect(mine({ price: null, perMin: 0.3 }, 0, now, 'min')).toMatchObject({ big: 'Free', unit: '', rank: 0 });
 });
 
 it('marks a price you saw once it is old, and gives way to a newer one from the list', () => {
@@ -164,6 +165,10 @@ it('keeps the prices you saw on this phone, drops damaged ones, and says when th
     vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => { throw new Error('full'); } });
     expect(keepYourPrice({}, 'a', good)).toEqual({ all: { a: good }, kept: false });
     expect(Object.keys(keepYourPrice({ a: good }, 'b', good).all)).toEqual(['a', 'b']); // both still show until Dale closes
+    // Room to read but not to write: a change or a removal it couldn't keep still holds on screen after the next one.
+    vi.stubGlobal('localStorage', { getItem: () => JSON.stringify({ a: good, b: good }), setItem: () => { throw new Error('full'); } });
+    const changed = keepYourPrice(keepYourPrice({ a: good, b: good }, 'a', { ...good, price: 0.5 }).all, 'b', undefined).all;
+    expect(keepYourPrice(changed, 'c', good).all).toEqual({ a: { ...good, price: 0.5 }, c: good });
     vi.stubGlobal('localStorage', phone);
     store.clear();
     expect(keepYourPrice({ a: good, b: good }, 'c', good)).toEqual({ all: { a: good, b: good, c: good }, kept: true }); // and are kept once the phone can

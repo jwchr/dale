@@ -16,11 +16,11 @@ export function yourPrices(): YourPrices {
   } catch { return {}; } // Private mode, or damaged: as if none were typed.
 }
 
-/** False once the phone has refused to keep one: until it keeps one again, what is on screen counts too. */
+/** False once the phone has refused to keep one: until it keeps one again, what is on screen is what counts. */
 let keeps = true;
 /** All of them with this one put in, or taken out, and whether the phone kept it. What the phone holds is read again first, so what another open Dale added or removed stands. */
 export function keepYourPrice(all: YourPrices, id: string, price: YourPrice | undefined): { all: YourPrices; kept: boolean } {
-  const next = Object.fromEntries(Object.entries(keeps ? yourPrices() : { ...all, ...yourPrices() }).filter(([other]) => other !== id));
+  const next = Object.fromEntries(Object.entries(keeps ? yourPrices() : all).filter(([other]) => other !== id));
   if (price) next[id] = price;
   try { localStorage.setItem(KEPT, JSON.stringify(next)); keeps = true; } catch { keeps = false; }
   return { all: next, kept: keeps };

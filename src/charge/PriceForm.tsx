@@ -20,7 +20,7 @@ export function PriceForm({ row, yours, save }: { row: Charger; yours?: YourPric
     {open ? <form className="charge-mine" onSubmit={submit} noValidate>
       <label>{s.priceSeen}<span><span aria-hidden="true">$</span><input ref={field} type="text" inputMode="decimal" autoComplete="off" maxLength={7} placeholder="0.45" value={text} aria-invalid={wrong} aria-describedby={help} onChange={e => setText(e.target.value)} />{per === 'min' ? s.perMinuteLong : s.perKwhLong}</span></label>
       <div><button type="submit" className="charge-save">{s.save}</button><button type="button" onClick={() => { setSaid(''); setWrong(false); setOpen(false); }}>{s.cancel}</button>{yours && <button type="button" onClick={() => done(undefined)}>{s.remove}</button>}</div>
-    </form> : <button type="button" ref={opener} className="charge-enter" aria-label={`${label}: ${place}`} onClick={() => { setText(yours ? yours.price.toFixed(2) : ''); setSaid(''); setOpen(true); }}>{label}</button>}
+    </form> : <button type="button" ref={opener} className="charge-enter" aria-label={`${label}: ${place}`} onClick={() => { setText(yours?.per === per ? yours.price.toFixed(2) : ''); setSaid(''); setOpen(true); }}>{label}</button>}
     <p id={help} className="charge-told" data-wrong={wrong} role="status">{said}</p>
   </>;
 }

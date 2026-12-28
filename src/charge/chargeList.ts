@@ -72,7 +72,7 @@ export function withYours(cost: Cost, { price, per, at }: YourPrice, { seen, clo
   return { big, unit, old: age > OLD ? s.old(Math.max(1, Math.floor(age / MONTH))) : '', next: '',
     // The list's next price says nothing about theirs, only that the price moves.
     note: all(s.youSaw(day(at, age > OLD)), cost.next ? cost.note.replace(cost.next, s.varies) : cost.note).join(' · '),
-    more: all(listSays, cost.more).join('. '), rank: closed || per === 'min' ? Infinity : price };
+    more: all(listSays, cost.more).join('. '), rank: closed || (per === 'min' && price > 0) ? Infinity : price };
 }
 
 /** `miles` is always by road, and missing when no drive is known: a straight line never stands in for it. */
