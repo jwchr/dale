@@ -4,7 +4,7 @@ import type { MapStop } from './RouteMap';
 import type { MapStrings } from './mapStrings';
 import { progressAlong, OFF_ROUTE_M } from '../domain/rideGuide';
 /** Original stop-order diagram; no geographic or arrival confirmation is inferred from its spacing. */
-export function TransitLineMap({ stops, bus, text }: { stops: MapStop[]; bus?: { lat: number; lon: number; stale?: boolean; offTrip?: boolean }; text: MapStrings }) {
+export function TransitLineMap({ stops, bus, text }: { stops: MapStop[]; bus?: { lat: number; lon: number; stale?: string; offTrip?: boolean }; text: MapStrings }) {
   const projection = bus && !bus.offTrip && stops.length > 1 ? progressAlong(stops, 0, stops.length - 1, bus) : undefined;
   const position = projection && projection.offM <= OFF_ROUTE_M ? projection.progress : undefined;
   const near = position === undefined ? Math.max(0, stops.findIndex(s => s.state === 'next')) : Math.floor(position);
