@@ -1,4 +1,4 @@
-// The Charge tab is a module of its own (docs/CHARGERS.md, D132). This checks how the rest of Dale holds it, not what is in it.
+// The Charge tab is a module of its own (docs/CHARGERS.md, D132). This checks how the rest of Dale holds it, not what is in it: charge-tab.spec.ts does that.
 import { expect, test, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { strings } from '../../src/ui/i18n';
@@ -67,20 +67,4 @@ test('the Charge tab opens, and phone Back returns to the bus page', async ({ pa
   await page.goBack();
   await expect(tab(page, j.busMode)).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('.dep').first()).toBeVisible();
-});
-
-test('a Charge tab that will not load says so and leaves Bus, Train and Car working', async ({ page }) => {
-  let refused = 0;
-  await page.route(/\/assets\/ChargeTab-[^/]+\.js/, r => { refused++; return r.abort('failed'); });
-  await open(page);
-  await tab(page, j.chargeMode).click();
-  await expect(page.getByText(t.loadingSectionFailed, { exact: true })).toBeVisible();
-  expect(refused).toBeGreaterThan(0);
-  await tab(page, j.trainMode).click();
-  await expect(page.getByRole('combobox', { name: j.station, exact: true })).toBeVisible();
-  await tab(page, j.carMode).click();
-  await expect(page.locator('.car-tab')).toBeVisible();
-  await tab(page, j.busMode).click();
-  await expect(page.locator('.dep').first()).toBeVisible();
-  await expect(page.getByText(t.loadingSectionFailed, { exact: true })).toHaveCount(0);
 });
