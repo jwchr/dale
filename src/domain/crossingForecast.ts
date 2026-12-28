@@ -33,10 +33,10 @@ function along(sorted: number[], part: number): number {
   return low + ((sorted[below + 1] ?? low) - low) * (place - below);
 }
 
-/** A holiday, a day beside one that NJ Transit lists, or a weekend that touches either: none of them looks like an ordinary week. */
+/** A holiday, a day beside one that NJ Transit lists, or a weekend with either anywhere from its Friday to its Monday: none of them looks like an ordinary week. */
 export function isHolidayTime(date: string): boolean {
   const day = weekdayIndex(date);
-  return isNjtHoliday(date) || day > 4 && (isNjtHoliday(addDays(date, 4 - day)) || isNjtHoliday(addDays(date, 7 - day)));
+  return isNjtHoliday(date) || day > 4 && [4, 5, 6, 7].some(near => isNjtHoliday(addDays(date, near - day)));
 }
 
 /** Is a day near enough the rest to count? One far from them (a crash, a closure) says nothing about a normal day. */
