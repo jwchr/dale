@@ -87,3 +87,10 @@ export function weatherOf(serviceDate: string, day: WeatherDay | undefined, now:
   if (day.first || now < zonedWallTime(y, m, d, 22, 0, NY)) return 'unknown';
   return day.quarters.includes('0'.repeat(MAX_MISSING_QUARTERS + 1)) ? 'unknown' : 'clear';
 }
+
+/** `today`, the date of `now`, when a storm warning was seen today and the list is still being read (after 10 PM: was until then). */
+export function stormDate(today: string, day: WeatherDay | undefined, now: number): string | undefined {
+  if (!day?.warnings?.length) return;
+  const quarter = weatherQuarter(now)?.quarter ?? WEATHER_QUARTERS - 1;
+  return quarter - day.quarters.lastIndexOf('1') <= MAX_MISSING_QUARTERS ? today : undefined;
+}

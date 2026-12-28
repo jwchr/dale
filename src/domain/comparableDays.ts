@@ -21,6 +21,10 @@ export function checkedWeather(serviceDate: string): DayWeather | undefined {
 export const comparedWith = (serviceDate: string): string => comparableKey(dayGroup(serviceDate));
 export const isOrdinaryDate = (serviceDate: string): boolean => dayGroup(serviceDate).kind === 'ordinary';
 
+/** How many past seasons the counted dates come from. A date in early January belongs to the season before. */
+export const seasonsIn = (serviceDates: Iterable<string>): number =>
+  new Set([...serviceDates].map(date => { const group = dayGroup(date); return group.kind === 'ordinary' ? date.slice(0, 4) : String(group.season); })).size;
+
 /** The dates that count. Without `asked`, or for an ordinary date, those are the ordinary days. */
 export function comparableDates(weatherOn: (serviceDate: string) => DayWeather, asked?: string): DateRule {
   const target = asked === undefined ? undefined : dayGroup(asked);

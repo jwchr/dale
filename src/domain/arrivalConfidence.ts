@@ -15,6 +15,7 @@ import { isServiceActive, tripStopTimes, tripTimeAt } from './schedule';
 import { weekdayType, type WeekdayType } from './time';
 import type { Dataset, Departure, ServiceCalendar, Trip } from './types';
 import { onCorridorLine } from './corridor';
+import { isOrdinaryDate, seasonsIn } from './comparableDays';
 import { dropIndex } from './place';
 
 export type ServiceDayType = WeekdayType;
@@ -293,14 +294,14 @@ function countDays(bitmap: string): number {
 
 /** Counts without the per-trip records: a pooled answer shows totals only, so records are never combined. */
 export type PooledCell = Omit<ConfidenceCell, 'w' | 'b' | 'e'>;
-/** Combine short cells at one stop. Each stored cell counts at most one arrival per service day. */
-export function poolCells(cells: Record<string, ConfidenceCell>, stopId: string): PooledCell | undefined {
+/** Combine short cells at one stop, or `all` of them. Each stored cell counts at most one arrival per service day. */
+export function poolCells(cells: Record<string, ConfidenceCell>, stopId: string, all = false): PooledCell | undefined {
   const suffix = `|${stopId}`;
   let pooled: PooledCell | undefined;
   for (const [id, cell] of Object.entries(cells)) {
     if (!id.endsWith(suffix)) continue;
     const samples = sampleCount(cell);
-    if (samples === 0 || samples >= MIN_CONFIDENCE_SAMPLES) continue;
+    if (samples === 0 || (!all && samples >= MIN_CONFIDENCE_SAMPLES)) continue;
     if (!pooled) {
       pooled = { c: [...cell.c], d: cell.d, f: cell.f, l: cell.l, u: [...cell.u] };
       continue;
@@ -347,9 +348,14 @@ interface ReadyConfidence {
 }
 /** On how many of the scheduled days in a span the stop time was measured (`scheduledDays` in arrivalDays.ts). Dates are YYYY-MM-DD. */
 export interface MeasuredDays { measured: number; scheduled: number; from: string; to: string }
-export type ConfidenceAnswer =
+/**
+ * What the counted days were compared as (`comparedWith` in comparableDays.ts), from how many past seasons for a holiday or
+ * Christmas week, and today's date when a storm warning was in force today. An older server sends none of them.
+ */
+export interface Comparison { compared?: string; pastSeasons?: number; stormDate?: string }
+export type ConfidenceAnswer = Comparison & (
   | { v: 1; state: 'insufficient'; samples: number; minimumSamples: number; query: ConfidenceQueryEcho; scheduledDays?: MeasuredDays }
-  | ReadyConfidence & ({ scope?: 'trip'; scheduledDays?: MeasuredDays; worst: ConfidenceRecord; best: ConfidenceRecord; earliest: ConfidenceRecord } | PooledScope);
+  | ReadyConfidence & ({ scope?: 'trip'; scheduledDays?: MeasuredDays; worst: ConfidenceRecord; best: ConfidenceRecord; earliest: ConfidenceRecord } | PooledScope));
 
 const hhmm = (minute: number) => `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
 export const isoDate = (ymd: string) => `${ymd.slice(0, 4)}-${ymd.slice(4, 6)}-${ymd.slice(6, 8)}`;
@@ -368,6 +374,14 @@ export function summarize(cell: ConfidenceCell | undefined, key: ConfidenceKey, 
   return { ...readyAnswer(pooled, sampleCount(pooled), query, source), scope: 'hour', days, hour: rowId(key).hour };
 }
 
+/** A holiday or a Christmas-week day: every bus of that hour at the stop, on the same days of past seasons. */
+export function summarizeSeasons(cells: Record<string, ConfidenceCell>, key: ConfidenceKey, source: string): ConfidenceAnswer {
+  const query = confidenceKeyEcho(key), pooled = poolCells(cells, key.stopId, true), samples = pooled ? sampleCount(pooled) : 0;
+  const pastSeasons = pooled ? seasonsIn(datesOf(pooled.d)) : 0;
+  if (!pooled || samples < MIN_CONFIDENCE_SAMPLES) return { v: 1, state: 'insufficient', samples, minimumSamples: MIN_CONFIDENCE_SAMPLES, query, pastSeasons };
+  return { ...readyAnswer(pooled, samples, query, source), scope: 'hour', days: countDays(pooled.d), hour: rowId(key).hour, pastSeasons };
+}
+
 function readyAnswer(cell: PooledCell, samples: number, query: ConfidenceQueryEcho, source: string): ReadyConfidence {
   const oneMinute = cell.c.map((count, i): ConfidenceBucket => ({
     fromMinute: i === 0 ? null : EARLY_LIMIT_MINUTES + i - 1, toMinute: i === BUCKET_COUNT - 1 ? null : EARLY_LIMIT_MINUTES + i, count }));
@@ -381,18 +395,23 @@ function readyAnswer(cell: PooledCell, samples: number, query: ConfidenceQueryEc
 }
 
 const QUERY_KEYS = ['route', 'stop', 'dir', 'sched', 'day'];
-/** Strict endpoint input: the five key fields, each once, with optional trailing pool=hour. */
-export function parseConfidenceQuery(params: URLSearchParams, ds: Dataset): (ConfidenceKey & { pool?: true }) | undefined {
+/**
+ * Strict endpoint input: the five key fields, each once, then optionally pool=hour, or the date of a holiday or
+ * Christmas-week day in this schedule (such a day is always answered by the hour).
+ */
+export function parseConfidenceQuery(params: URLSearchParams, ds: Dataset): (ConfidenceKey & { pool?: true; date?: string }) | undefined {
   const keys = [...params.keys()];
   const pool = keys.length === QUERY_KEYS.length + 1 && keys.at(-1) === 'pool' && params.get('pool') === 'hour';
-  if ((!pool && keys.length !== QUERY_KEYS.length) || !QUERY_KEYS.every((k) => params.getAll(k).length === 1)) return;
+  const date = keys.length === QUERY_KEYS.length + 1 && keys.at(-1) === 'date' ? params.get('date')! : undefined;
+  if (date !== undefined && (!validServiceDate(date) || isOrdinaryDate(date) || !Object.values(ds.calendars).some(c => isServiceActive(c, date)))) return;
+  if ((!pool && date === undefined && keys.length !== QUERY_KEYS.length) || !QUERY_KEYS.every((k) => params.getAll(k).length === 1)) return;
   const route = params.get('route')!, stopId = params.get('stop')!, dir = params.get('dir')!, sched = params.get('sched')!, day = params.get('day')!;
   const time = /^([0-4][0-9]):([0-5][0-9])$/.exec(sched);
   if (!onCorridorLine(route) || (dir !== '0' && dir !== '1') || !time || Number(time[1]) >= 48
     || !(DAY_TYPES as readonly string[]).includes(day) || !/^[A-Za-z0-9_.:-]{1,64}$/.test(stopId)) return;
   const direction = Number(dir) as 0 | 1, routeIds = new Set(ds.routes.filter((r) => r.shortName === route).map((r) => r.id));
   if (!ds.patterns.some((p) => routeIds.has(p.routeId) && p.directionId === direction && p.stopIds.includes(stopId))) return;
-  return { route, direction, stopId, schedMinute: Number(time[1]) * 60 + Number(time[2]), dayType: day as ServiceDayType, ...(pool ? { pool: true } : {}) };
+  return { route, direction, stopId, schedMinute: Number(time[1]) * 60 + Number(time[2]), dayType: day as ServiceDayType, ...(pool ? { pool: true } : {}), ...(date !== undefined ? { date } : {}) };
 }
 
 /**

@@ -3,7 +3,7 @@
 // ArrivalConfidence: it reserves the writes, opens the transaction and keeps the counters. No vehicle or trip ID,
 // coordinate or raw sample is stored here. Rows are read, changed and written one at a time to keep memory small.
 import { addArrival, addScheduled, cellFromDays, daysRowId, dayArrivalOf, emptyDaysRow, lineSchedule, linesOn, readSlot, scheduledDays, SCHEDULED_SPAN_DAYS,
-  type DayArrival, type DaysRow, type DayTypeLookup, type SlotMonth } from '../src/domain/arrivalDays';
+  type DateRule, type DayArrival, type DaysRow, type DayTypeLookup, type SlotMonth } from '../src/domain/arrivalDays';
 import { checkArrival, compareHour, type HourRows, type OldNew, type ReplayCheck } from '../src/domain/arrivalDaysCompare';
 import { cellId, isoDate, MAX_LATE_SECONDS, type ArrivalEvent, type ConfidenceCell, type ConfidenceKey, type MeasuredDays, type ServiceDayType } from '../src/domain/arrivalConfidence';
 import { addDays, localYmd } from '../src/domain/time';
@@ -212,17 +212,17 @@ export class ArrivalDays {
    * The cells one card needs, in the old table's shape: the slot's own, or with `pool` every slot of that stop in the hour.
    * SQLite takes the slots out of the rows, so a whole row is never parsed here. Throws for anything it cannot read.
    */
-  cells(key: ConfidenceKey, timeZone: string, pool: boolean): Record<string, ConfidenceCell> {
+  cells(key: ConfidenceKey, timeZone: string, pool: boolean, counts?: DateRule): Record<string, ConfidenceCell> {
     const typeOf = this.dayTypes(), out: Record<string, ConfidenceCell> = {};
     for (const [slot, months] of this.slots(key, pool)) {
-      const cell = cellFromDays(months, { ...key, schedMinute: +slot.slice(0, slot.indexOf('|')) }, typeOf, timeZone);
+      const cell = cellFromDays(months, { ...key, schedMinute: +slot.slice(0, slot.indexOf('|')) }, typeOf, timeZone, counts);
       if (cell === 'unavailable') throw new Error('arrival-days-type-unknown');
       if (cell) out[slot] = cell;
     }
     return out;
   }
   /** "Measured on N of the last M scheduled days" for one slot, up to the last date that ended before `finishedBy`. */
-  scheduled(key: ConfidenceKey, finishedBy: number, since: string | undefined, timeZone: string): MeasuredDays | undefined {
+  scheduled(key: ConfidenceKey, finishedBy: number, since: string | undefined, timeZone: string, counts?: DateRule): MeasuredDays | undefined {
     if (since === undefined) return undefined;
     // An incomplete newest date counts as the last one too, so the span never ends quietly before it.
     const last = this.storage.sql.exec("SELECT MAX(date) AS date FROM dale_arrival_dates WHERE done>0 AND json_extract(body,'$.lastAt')<=?", finishedBy).toArray()[0]?.date;
@@ -233,7 +233,7 @@ export class ArrivalDays {
     const noted = new Set(this.storage.sql.exec('SELECT date FROM dale_arrival_dates WHERE done=1 AND date BETWEEN ? AND ?', start, last).toArray().map(r => String(r.date)));
     const missing: string[] = [];
     for (let date = start; date <= last; date = addDays(date, 1)) if (!noted.has(date)) missing.push(date);
-    const found = scheduledDays(this.slots(key, false).get(cellId(key)) ?? [], key.dayType, this.dayTypes(), { since: first, to: last, missing });
+    const found = scheduledDays(this.slots(key, false).get(cellId(key)) ?? [], key.dayType, this.dayTypes(), { since: first, to: last, missing, ...(counts ? { counts } : {}) });
     return found && found.scheduled > 0 ? { ...found, from: isoDate(found.from), to: isoDate(found.to) } : undefined;
   }
   /** One slot, or every slot of the stop in that hour, month by month. */
