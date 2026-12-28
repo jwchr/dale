@@ -78,20 +78,25 @@ test('starts from the phone, cheapest right now first, with the drive on every c
   expect(asked).toHaveLength(2);
 });
 
-test('an old price is marked on the card, and only ChargePoint cards link to its own price page', async ({ page }) => {
+test('an old price is marked on the card, and ChargePoint and Tesla cards link to the company’s own price page', async ({ page }) => {
   await openCharge(page, { rows: [
     charger(1, { company: 'ChargePoint', lat: 40.91, lon: -74.05, price: 0.3, tags: ['$0.99 session fee'], seen: '2026-05-13T12:00:00Z' }),
     charger(2, { company: 'Example Charge', lat: 40.93, lon: -74.05, price: 0.5 }),
+    charger(3, { company: 'Tesla', lat: 40.870689, lon: -74.004883, price: 0.48 }),
   ] });
+  const live = s.live('ChargePoint');
   const old = cards(page).first(), recent = cards(page).nth(1);
   await expect(old.locator('summary')).toContainText('Price is 7 months old');
   await expect(recent).not.toContainText('old');
-  await expect(old.getByRole('link', { name: s.live })).toBeHidden(); // under Details, so Send to Tesla stays the one button
+  await expect(old.getByRole('link', { name: live })).toBeHidden(); // under Details, so Send to Tesla stays the one button
   await old.locator('summary').click();
-  await expect(old.getByRole('link', { name: s.live })).toHaveAttribute('href', 'https://driver.chargepoint.com/mapCenter/40.91/-74.05/18');
-  expect((await old.getByRole('link', { name: s.live }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await expect(old.getByRole('link', { name: live })).toHaveAttribute('href', 'https://driver.chargepoint.com/mapCenter/40.91/-74.05/18');
+  expect((await old.getByRole('link', { name: live }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await recent.locator('summary').click();
   await expect(recent.getByRole('link')).toHaveCount(2);
+  const tesla = cards(page).filter({ hasText: 'Tesla' }).first();
+  await tesla.locator('summary').click();
+  await expect(tesla.getByRole('link', { name: s.live('Tesla') })).toHaveAttribute('href', 'https://www.tesla.com/findus?bounds=40.8737,-74.0009,40.8677,-74.0089');
 });
 
 test('the gear keeps the distance and New York City, never the place', async ({ page }) => {

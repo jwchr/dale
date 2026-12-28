@@ -27,7 +27,12 @@ const sendLink = (id: string) => `https://drive.jeffchristman.com/my/chargers?id
 const directions = ({ lat, lon }: Spot) => `https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=${lat},${lon}`;
 
 /** ChargePoint's own map, close in on this place: one more tap there shows the price and every fee. */
-const chargePoint = ({ lat, lon }: Spot) => `https://driver.chargepoint.com/mapCenter/${lat}/${lon}/18`;
+// The company's own map, close in on this place: one more tap there shows the price now and every fee.
+// Tesla's shows prices that change with how full the place is, which the list misses.
+const pricePage = ({ company, lat, lon }: Spot & { company: string }) =>
+  company === 'ChargePoint' ? `https://driver.chargepoint.com/mapCenter/${lat}/${lon}/18`
+    : company === 'Tesla' ? `https://www.tesla.com/findus?bounds=${[lat + 0.003, lon + 0.004, lat - 0.003, lon - 0.004].map((n) => n.toFixed(4))}` // north, east, south, west
+      : '';
 
 /** The phone's place once it says, and Hackensack when it won't or hasn't yet. */
 function useStart(now: number) {
@@ -110,7 +115,7 @@ function Station({ item: { row, cost, miles }, logo }: { item: Listed; logo?: st
       </summary>
       <p>{[s.chargers(row.stalls), row.kw && s.power(row.kw), row.nacs ? s.nacs : s.ccs].filter(Boolean).join(', ')}</p>
       {cost.more && <p>{cost.more}</p>}
-      {row.company === 'ChargePoint' && <a className="charge-live" href={chargePoint(row)} target="_blank" rel="noreferrer">{s.live}</a>}
+      {pricePage(row) && <a className="charge-live" href={pricePage(row)} target="_blank" rel="noreferrer">{s.live(row.company)}</a>}
     </details>
     <a className="charge-send" href={sendLink(row.id)} target="_blank" rel="noreferrer" aria-label={s.sendTo(`${row.company}, ${row.street}`)}>{s.send}</a>
   </li>;
