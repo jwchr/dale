@@ -69,6 +69,7 @@ bus feed and that its age is when Dale received it. No new screen or setting.
 - Bus Lock: the rules in `src/domain/lock.ts` are not touched; a position only gains its source mark. Another bus on the trip still asks the rider.
 - Predictions and cancellations come only from trip updates.
 - The arrival history, Stats and private archive do not learn from these positions: their times are less exact.
+  (`2026-12-28-after-midnight-arrivals.md` plans to change this for the arrival history and the earlier-buses list.)
 - `/v1/fleet` and the live map stay as they are.
 
 ## Steps
