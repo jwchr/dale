@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { FORECAST_PATH, hourGuesses, isHolidayTime, type CrossingId, type CrossingKey, type DriveDirection, type ForecastResponse, type HourGuess } from '../domain/crossingForecast';
+import { hourGuesses, isHolidayTime, OLD_FORECAST_PATH, type CrossingId, type CrossingKey, type DriveDirection, type HalfHourResponse, type HourGuess } from '../domain/crossingForecast';
 import type { Crossing } from '../domain/driving';
 import { addDays, localYmd, parseYmd, tzOffsetMinutes, weekdayIndex } from '../domain/time';
 import { carStrings } from './carStrings';
@@ -11,14 +11,14 @@ const FIRST_HOUR = 5;
 const PAIRS = { bridge: ['upper', 'lower'], tunnels: ['lincoln', 'holland'] } as const satisfies Record<string, readonly CrossingId[]>;
 
 function useForecast(api: string) {
-  const [data, setData] = useState<ForecastResponse | null>(), [tries, setTries] = useState(0), [asking, setAsking] = useState(false);
+  const [data, setData] = useState<HalfHourResponse | null>(), [tries, setTries] = useState(0), [asking, setAsking] = useState(false);
   useEffect(() => {
     const stop = new AbortController();
-    fetch(api + FORECAST_PATH, { signal: AbortSignal.any([stop.signal, AbortSignal.timeout(10_000)]) })
+    fetch(api + OLD_FORECAST_PATH, { signal: AbortSignal.any([stop.signal, AbortSignal.timeout(10_000)]) })
       .then(async response => {
         // A server from before the forecast has nothing to say, which is not a failure.
         if (response.status === 404) return;
-        const next = response.ok ? await response.json() as ForecastResponse : null;
+        const next = response.ok ? await response.json() as HalfHourResponse : null;
         setData(next?.v === 1 && next.crossings && typeof next.crossings === 'object' ? next : null);
       }).catch(() => { if (!stop.signal.aborted) setData(null); }).finally(() => { if (!stop.signal.aborted) setAsking(false); });
     return () => stop.abort();

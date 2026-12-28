@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { devices, expect, test, type Page } from '@playwright/test';
-import type { CrossingKey, ForecastResponse, Guess } from '../../src/domain/crossingForecast';
+import type { CrossingKey, Guess, HalfHourResponse } from '../../src/domain/crossingForecast';
 import type { LatestItem, LatestResponse } from '../../src/domain/latestReadings';
 import { carStrings } from '../../src/ui/carStrings';
 import { strings, type Lang } from '../../src/ui/i18n';
@@ -20,7 +20,7 @@ const latest = (upper = 50, backup = false): LatestResponse => {
   ] };
 };
 /** Usually 15 minutes, 40 from 8 to 9 AM on Wednesdays, too few Saturdays for a range, and nothing known about Sundays. */
-const forecast = (): ForecastResponse => {
+const forecast = (): HalfHourResponse => {
   const week = Array.from({ length: 7 }, (_, weekday) => Array.from({ length: 48 }, (_, slot): Guess | null => weekday === 6 ? null : weekday === 5 ? [15, 15, 15] : weekday === 2 && slot === 16 ? [30, 40, 60] : [12, 15, 20]));
   const crossings = Object.fromEntries((['upper', 'lower', 'lincoln', 'holland'] as const).flatMap(id => (['ToNY', 'ToNJ'] as const).map(way => [`${id}-${way}` as CrossingKey, week])));
   return { v: 1, at: now, from: '20261007', to: '20261103', dates: 26, crossings };

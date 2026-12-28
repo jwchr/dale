@@ -1,4 +1,4 @@
-import { forecastFrom, SLOTS, WEEKEND_SPAN_DAYS, type CrossingKey, type ForecastResponse, type HalfHours } from '../src/domain/crossingForecast';
+import { forecastFrom, SLOT_MINUTES, SLOTS, smoothed, WEEKEND_SPAN_DAYS, type CrossingKey, type DaySlots, type ForecastResponse } from '../src/domain/crossingForecast';
 import type { LatestItem } from '../src/domain/latestReadings';
 import { crossingRows } from '../src/domain/stormCenter';
 import { addDays, localYmd, tzOffsetMinutes } from '../src/domain/time';
@@ -9,16 +9,17 @@ const EASTERN = 'America/New_York';
 /** Refused this long, a save is reported. Nothing is lost while this process lives: the next answer saves it all. */
 const REPORT_AFTER_MS = 30 * 60_000;
 
-/** One date: the middle of each half hour so far, and the readings of the one under way, so a restart goes on from there. */
-interface Day { middles: HalfHours; now?: { slot: number; minutes: Partial<Record<CrossingKey, number[]>> }; clocks?: Clocks }
+/** One date: the middle of each five minutes so far, and the readings of the five under way, so a restart goes on from there. */
+interface Day { middles: DaySlots; now?: { slot: number; minutes: Partial<Record<CrossingKey, number[]>> }; clocks?: Clocks }
 /** Each crossing's own clock and when it was first seen. */
 type Clocks = Partial<Record<CrossingKey, { stamp: unknown; since: number }>>;
 const middle = (values: number[]) => values.sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
 
 /**
- * The middle of each half hour's crossing minutes, one small row a date, so the Car tab can say what an hour usually looks
- * like (Jeff, Dec 27, 2026). The day's row is written with each answer, about 1,440 writes a day. Every original answer is
- * in the raw archive too. `earlier` holds the dates from before this table existed, worked out from that archive.
+ * The middle of each five minutes' crossing times, one small row a date, so the Car tab can say what a time of day usually
+ * looks like (Jeff, Dec 27, 2026). The day's row is written with each answer, about 1,440 writes a day. Every original answer is
+ * in the raw archive too. `earlier` holds the dates from before this table kept five minutes: averages (`smoothed`), never
+ * the readings themselves, as the repository is public.
  */
 export class CrossingHistory {
   /** Today, and any earlier date whose last save was refused. */
@@ -29,7 +30,7 @@ export class CrossingHistory {
   private made?: { today: string; body: ForecastResponse };
 
   constructor(private readonly storage: HistoryStorage, private readonly reserve: (units: number, now: number) => boolean,
-    private readonly stopped: (reason: LimitReason, at: number) => void, private readonly earlier: Record<string, HalfHours> = {}) {
+    private readonly stopped: (reason: LimitReason, at: number) => void, private readonly earlier: Record<string, DaySlots> = {}) {
     storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_crossing_days (date TEXT PRIMARY KEY, body TEXT NOT NULL) WITHOUT ROWID');
     const last = storage.sql.exec('SELECT body FROM dale_crossing_days ORDER BY date DESC LIMIT 1').toArray()[0];
     try { if (last) this.clocks = { ...(JSON.parse(String(last.body)) as Day).clocks }; } catch { /* An unreadable row is reported when its day is next needed. */ }
@@ -37,7 +38,7 @@ export class CrossingHistory {
 
   /** One accepted Port Authority answer, about once a minute. Never throws: the raw archive must not wait for this. */
   observe(at: number, items: LatestItem[]): void {
-    const date = localYmd(at, EASTERN), minuteOfDay = (Math.floor(at / 60_000) + tzOffsetMinutes(at, EASTERN) + 1440) % 1440, slot = Math.floor(minuteOfDay / 30);
+    const date = localYmd(at, EASTERN), minuteOfDay = (Math.floor(at / 60_000) + tzOffsetMinutes(at, EASTERN) + 1440) % 1440, slot = Math.floor(minuteOfDay / SLOT_MINUTES);
     const readings = crossingRows({ state: 'current', source: { name: 'crossingTimes', group: 'crossings', agency: '', receivedAt: at, items } }, at, minuteOfDay)
       .flatMap(({ id, direction, item }) => {
         if (!item) return [];
@@ -87,18 +88,20 @@ export class CrossingHistory {
     const open = this.open.get(date);
     if (open) return open;
     const row = this.storage.sql.exec('SELECT body FROM dale_crossing_days WHERE date=?', date).toArray()[0];
-    return row && JSON.parse(String(row.body)) as Day;
+    const day = row && JSON.parse(String(row.body)) as Day;
+    // Rows from Dec 27 and 28, 2026 hold half hours. `earlier` covers them.
+    return day && Object.values(day.middles).some(slots => slots.length !== SLOTS) ? undefined : day;
   }
 
   /** Worked out once a day: only whole past days count. */
   forecast(now: number): ForecastResponse {
     const today = localYmd(now, EASTERN);
     if (this.made?.today === today) return this.made.body;
-    const days = new Map<string, HalfHours>();
+    const days = new Map<string, DaySlots>();
     for (let back = 1; back <= WEEKEND_SPAN_DAYS; back++) {
-      const date = addDays(today, -back), saved = this.day(date)?.middles, earlier = this.earlier[date];
+      const date = addDays(today, -back), own = this.day(date)?.middles, saved = own && smoothed(own), earlier = this.earlier[date];
       if (!saved && !earlier) continue;
-      const day: HalfHours = { ...earlier, ...saved };
+      const day: DaySlots = { ...earlier, ...saved };
       // The first date here is part archive, part live.
       if (saved && earlier) for (const key of Object.keys(saved) as CrossingKey[]) day[key] = saved[key]!.map((value, slot) => value ?? earlier[key]?.[slot] ?? null);
       days.set(date, day);
