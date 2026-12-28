@@ -8,10 +8,10 @@ export type DayWeather = 'clear' | 'left_out' | 'unknown';
 
 /**
  * Checked by hand Dec 27, 2026 in the Iowa State University archive of NWS warnings (mesonet.agron.iastate.edu/vtec), Upton
- * office: the dates with a storm or flood warning for our places (`stormDays.ts`) between 5 AM and 10 PM Eastern. Every
- * other date from the first to the last is clear.
+ * and Mount Holly offices: the dates with a storm or area flood warning for our places (`stormDays.ts`) between 5 AM and
+ * 10 PM Eastern. Every other date from the first to the last is clear. Warnings for one river gauge do not count.
  */
-export const CHECKED_WEATHER = { from: '20261108', to: '20261226', leftOut: ['20261126', '20261224', '20261225', '20261226'] } as const;
+export const CHECKED_WEATHER = { from: '20261108', to: '20261226', leftOut: ['20261126', '20261224', '20261225'] } as const;
 export function checkedWeather(serviceDate: string): DayWeather | undefined {
   if (serviceDate < CHECKED_WEATHER.from || serviceDate > CHECKED_WEATHER.to) return undefined;
   return (CHECKED_WEATHER.leftOut as readonly string[]).includes(serviceDate) ? 'left_out' : 'clear';

@@ -58,8 +58,8 @@ describe('which past days a question is compared with', () => {
   });
 
   it('knows the weather checked by hand, and nothing outside it', () => {
-    expect(CHECKED_WEATHER.leftOut.map(checkedWeather)).toEqual(['left_out', 'left_out', 'left_out', 'left_out']);
-    expect(['20261108', '20261127', '20261223'].map(checkedWeather)).toEqual(['clear', 'clear', 'clear']);
+    expect(CHECKED_WEATHER.leftOut.map(checkedWeather)).toEqual(['left_out', 'left_out', 'left_out']);
+    expect(['20261108', '20261127', '20261223', '20261226'].map(checkedWeather)).toEqual(['clear', 'clear', 'clear', 'clear']);
     expect(['20261107', '20261227'].map(checkedWeather)).toEqual([undefined, undefined]);
   });
 });
