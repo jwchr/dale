@@ -32,8 +32,9 @@ import { briefingSelectionKnown } from '../domain/commuteBriefing';
 import { holdUpdates, reloadWhenSafe } from '../data/appUpdate';
 import { addFavorite, favoriteLeg, isGeneratedFavoriteLabel, loadFavorites, moveFavorite, removeFavorite, renameFavorite, saveFavorites, setLeavePlan, type Favorite } from '../domain/favorites';
 import { ARRIVE_BY_WINDOW_MS, arriveByDeadline, arriveByPick, canWalkTo, earliestArrival, leaveAdvice, MAX_CUSHION_MIN, MAX_WALK_MIN, type LeaveOption, type LeavePlan } from '../domain/leaveBy';
-import { nextExpress } from '../domain/nextExpress';
-import { farDayLabel, nextExpressTime } from './nextExpressTime';
+import { nextExpress, upcomingExpresses } from '../domain/nextExpress';
+import { farDayLabel } from './nextExpressTime';
+import { NextExpressLine } from './NextExpressLine';
 import { onTimeState } from '../domain/onTime';
 import { fareBetween, tripZones } from '../domain/fare';
 import { homeboundReversed } from '../domain/inNewYork';
@@ -1045,7 +1046,9 @@ function Home({ ctx, favorites, count, setFavorites, reversedIds, toggleReversed
   const [editing, setEditing] = useState(false);
   const models = useMemo(() => favorites.map(f => {
     const leg = legFor(ds, f, reversedIds.has(f.id));
-    return { leg, set: leg ? upcomingCandidates(ds, { stopId: leg.fromStopId, toStopId: leg.toStopId, routeIds: leg.routeIds }, now, count) : { ahead: [], candidates: [] } };
+    if (!leg) return { leg, set: { ahead: [], candidates: [] } };
+    const query = { stopId: leg.fromStopId, toStopId: leg.toStopId, routeIds: leg.routeIds };
+    return { leg, set: { ...upcomingCandidates(ds, query, now, count), expresses: upcomingExpresses(ds, query, now) } };
   }), [favorites, reversedIds, ds, now, count]);
   // One browser batch/poll for all cards; the private relay still fetches NJ Transit globally once.
   const requests = upcomingRequests(ds, models, now);
@@ -1183,7 +1186,8 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, updatedAt, evidence
   const evidencePrefix = useId();
   const editToggle = dash && <button className="ghost" onClick={dash.onToggleEdit}>{editing ? t.done : t.edit}</button>;
   const plan = fav.leave?.[rev ? 'back' : 'out'];
-  const express = leg ? nextExpress(ds, { stopId: leg.fromStopId, toStopId: leg.toStopId, routeIds: leg.routeIds }, deps, now, plan?.walkMin) : undefined;
+  const expressLive = (d: Departure) => leg && liveEnabled ? evidence(d, leg.toStopId) : undefined;
+  const express = leg && nextExpress(model.expresses ?? [], deps, now, plan?.walkMin, expressLive);
   const [planning, setPlanning] = useState(false);
   // Your trip repeats what the top of the Dashboard already says, so it stays folded to one link until asked for
   // (Jeff, Dec 22, 2026). A set Leave-by plan keeps it open, since that advice is not shown anywhere else.
@@ -1341,13 +1345,9 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, updatedAt, evidence
   const planBlock = leg && (planning
     ? <LeavePlanForm ctx={ctx} plan={plan} onDone={(p) => { if (p !== 'cancel') onLeavePlan(p); setPlanning(false); }} />
     : plan && <LeaveBy ctx={ctx} plan={plan} options={ahead} onEdit={() => setPlanning(true)} editRef={planButton} />);
+  // One small line under the buses when every one of them is a local (D53, D135).
+  const expressLine = express && leg && <NextExpressLine ctx={ctx} dep={express} live={expressLive(express)} arrives={arrivalAt(ds, express, leg.toStopId)} toCity={isNyTerminal(to?.terminal)} />;
   const extras = <>
-  {express && <p className="next-express" data-testid="next-express">
-    <span>{t.nextExpress}</span><span className="express-mini">165</span><span>{t.gateTurnpikeExpress}</span>
-    <span>{express.estimated && <><span aria-hidden="true">~</span><span className="sr-only">{t.estimatedWord} </span></>}
-      {nextExpressTime(express.departs, now, ctx.tz, ctx.lang)}
-    </span>
-  </p>}
   {soonest && rows[soonest.index] && <p className="small leave-why">{t.leave.arrivesFirstWhy(
     routeLabel(rows[soonest.index]!.d.route.shortName, t.gateTurnpikeExpress),
     `${rows[soonest.index]!.d.estimated ? '~' : ''}${formatTime12(rows[soonest.index]!.d.departs, ctx.tz, ctx.lang)}`, soonest.laterMin, soonest.earlierMin, soonest.estimated)}</p>}
@@ -1392,6 +1392,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, updatedAt, evidence
             </div>
             {!leg ? <p className="warn" role="alert">{t.noReturnStop}</p> : legGone ? <p className="warn" role="alert">{t.returnStopGone}</p> : deps.length === 0 ? <p className="muted">{t.noMoreToday}</p>
               : <ul className="deps dep-boards">{rows.map(boardItem)}</ul>}
+            {!legGone && expressLine}
             {leg && !legGone && <EarlierBuses onOpen={ctx.openEarlier} onChase={ctx.chaseEarlier} ds={ds} stop={leg.fromStopId} toStop={leg.toStopId} routeIds={leg.routeIds} lang={ctx.lang} now={now} api={LIVE_API} />}
             {leg && !legGone && <button type="button" className="dash-fullday" onClick={() => onAllDay(leg, title)}><BusIcon /><span>{d.fullDay}</span><ArrowRight /></button>}
             {/* "Get me home" right under the buses, not deep in Your trip where it went unnoticed (#32 step 3). */}
@@ -1428,6 +1429,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, updatedAt, evidence
               {rows.map(rowItem)}
             </ul>
           )}
+          {!legGone && expressLine}
           {leg && !legGone && <EarlierBuses onOpen={ctx.openEarlier} onChase={ctx.chaseEarlier} ds={ds} stop={leg.fromStopId} toStop={leg.toStopId} routeIds={leg.routeIds} lang={ctx.lang} now={now} api={LIVE_API} />}
           {extras}
           {leg && <div className="row-between card-foot">

@@ -2,13 +2,12 @@ import AxeBuilder from '@axe-core/playwright';
 import { test, expect } from '@playwright/test';
 import { strings } from '../../src/ui/i18n';
 import { expressDataset } from '../helpers/express';
-import { useOpenTrip } from './trip-open';
 
-useOpenTrip();
+// "Your trip" stays folded, as it is when Jeff opens the app: the line sits right under the buses.
 // Keep this intercepted synthetic schedule independent of the production service-worker cache.
 test.use({ serviceWorkers: 'block' });
-for (const lang of ['en', 'es'] as const) test(`compact next165T cue preserves the three local rows, ${lang}`, async ({ page }) => {
-  const ds = expressDataset();
+for (const lang of ['en', 'es'] as const) test(`one small line names the next express and when it reaches the city, ${lang}`, async ({ page }) => {
+    const ds = expressDataset();
   await page.route('**/data/corridor.json', (route) => route.fulfill({ json: ds }));
   await page.addInitScript((lang) => {
     localStorage.setItem('arriba.favorites.v1', JSON.stringify([{ id: 'express-preview', label: 'Demo commute', fromStopId: 'D1', toStopId: 'PABT', routeIds: [] }]));
@@ -18,9 +17,8 @@ for (const lang of ['en', 'es'] as const) test(`compact next165T cue preserves t
   await page.goto('/?printed=1&now=2026-11-04T07:00');
   const card = page.locator('article[data-favorite-id="express-preview"]'), cue = card.getByTestId('next-express');
   await expect(card.locator('.dep .route-badge')).toHaveText(['165', '165', '165']);
-  await expect(cue).toContainText(lang === 'en' ? 'Next' : 'Próximo');
-  await expect(cue).toContainText(strings[lang].gateTurnpikeExpress); await expect(cue).toContainText(lang === 'en' ? '7:40 AM' : '7:40 a. m.');
-  await expect(cue).toContainText(lang === 'en' ? 'in 40 min' : 'en 40 min');
+  await expect(cue).toHaveText(lang === 'en' ? 'Next express 165 7:40 AM, in the city 8:20 AM' : 'Próximo expreso 165 7:40 a. m., en la ciudad 8:20 a. m.');
+  await expect(card.locator('.dep-boards + [data-testid="next-express"]')).toBeVisible();
   await expect(cue).not.toContainText(lang === 'en' ? 'Scheduled only' : 'Solo horario');
   expect(await cue.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeLessThan(await card.locator('.dep-time').first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize)));
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
