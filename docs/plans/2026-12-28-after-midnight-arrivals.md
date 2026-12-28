@@ -37,8 +37,8 @@ rule), once with the main feed alone and once with the stand-ins added. Stop arr
    the estimate scorer) gives the same answers as today.
 3. A position goes into one batch only: it must be newer than the one last saved for that bus on that trip, and newer than the main feed's
    own last saved report of them. One mark for all buses would lose a bus standing still that the main feed drops a poll later than another.
-   The marks cover only the buses filled in at that poll, and are saved in the same transaction as the batch. They name buses and trips, so
-   the public status answer leaves them out.
+   A mark is saved in the same transaction as the batch and lasts two minutes, as long as the position could be offered again, so a poll
+   that fails in between forgets nothing. The marks name buses and trips, so the public status answer leaves them out.
 4. Only three readers use the field, through one shared row check: the arrival fold, the arrival replay (`arrival-backfill.ts`, so a
    recount agrees with the live fold) and the earlier-buses list. `batchSamples`, which the estimate scorer uses, still reads the main
    feed's records alone. They follow a bus by the same trip and bus tag as before, so a trip carries on across midnight. The hourly fold
