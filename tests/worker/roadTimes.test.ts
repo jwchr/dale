@@ -114,8 +114,8 @@ it('serves browser preflight, adds shared CORS headers to success, and calls OSR
 
 it.each([
   ['NaN', () => ({ ...requestBody, origin: { ...NY_ORIGIN, lat: NaN } })],
-  ['outside lat', () => ({ ...requestBody, origin: { ...NY_ORIGIN, lat: 39.4999 } })],
-  ['outside lon', () => ({ ...requestBody, stops: [{ ...roadStop(1), lon: -73.2999 }] })],
+  ['outside lat', () => ({ ...requestBody, origin: { ...NY_ORIGIN, lat: 38.4999 } })],
+  ['outside lon', () => ({ ...requestBody, stops: [{ ...roadStop(1), lon: -71.6999 }] })],
   ['empty', () => ({ ...requestBody, stops: [] })],
   ['exceeds 40', () => ({ ...requestBody, stops: Array.from({ length: 41 }, (_, i) => roadStop(i)) })],
   ['duplicate stop', () => ({ ...requestBody, stops: [roadStop(1), roadStop(1)] })],
@@ -128,6 +128,14 @@ it.each([
   expect(reply.headers.get('vary')).toBe('Origin');
   expect(await reply.json()).toEqual({ error: 'routing_invalid' });
   expect(forward).not.toHaveBeenCalled();
+});
+
+it.each([['Hartford', 41.764, -72.682], ['Philadelphia', 39.952, -75.164], ['Buffalo', 42.886, -78.878]])('answers for a drive around %s, as the Charge tab needs', async (_, lat, lon) => {
+  const { send, forward } = setup(vi.fn<typeof fetch>(async url => good(String(url).includes('routed-car') ? [60] : [], [5000])));
+  const pending = send(JSON.stringify({ ...requestBody, origin: { lat, lon }, stops: [{ ...roadStop(1), lat: lat + 0.01, lon }] }));
+  await vi.advanceTimersByTimeAsync(5000);
+  expect((await pending).status).toBe(200);
+  expect(forward).toHaveBeenCalledTimes(1);
 });
 
 it('rejects missing or wrong origin, GET, and bodies over 8 KB with CORS and fixed error codes', async () => {
