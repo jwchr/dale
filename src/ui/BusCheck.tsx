@@ -183,7 +183,7 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
   const speedOlder = lastSpot && speedAt !== undefined && speedAt !== lastSpot.at && lastSpeeds?.nowMph !== undefined;
   const lastNowLabel = lastSpeeds?.nowMph === 0 ? (speedOlder ? s.stoppedAt(clock(speedAt)) : s.lastStopped) : speedOlder ? s.speedAt(clock(speedAt)) : s.lastSpeed;
   const bus = alive && !otherBus && item?.gps ? { lat: item.gps.lat, lon: item.gps.lon }
-    : lastSpot ? { lat: lastSpot.lat, lon: lastSpot.lon, stale: true } : undefined;
+    : lastSpot ? { lat: lastSpot.lat, lon: lastSpot.lon, stale: `${dep.tripInstanceId}@${lastSpot.at}` } : undefined;
 
   return (
     <section className="bus-check" aria-labelledby="bus-check-heading">

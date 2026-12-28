@@ -82,7 +82,7 @@ export async function follow(page: Page, lang: 'en' | 'es', { accuracy = 12, den
     } });
   });
   await page.goto('/?live=1');
-  await page.locator('.just-left').click();
+  await page.locator('.just-left-all').click();
   await page.getByRole('button', { name: lang === 'es' ? /165 hacia New York.*7:00/ : /165 to New York.*7:00/ }).click();
   const screen = page.locator('.follow-bus');
   await expect(screen.locator('.follow-stop').nth(1)).toContainText(lang === 'es' ? 'Predicción de NJ Transit' : 'NJ Transit prediction');
