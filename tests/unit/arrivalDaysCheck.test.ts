@@ -176,7 +176,7 @@ describe('the check before answers move to the days', () => {
 });
 
 describe('answers from the days', () => {
-  const both = () => { const h = harness(); return { h, days: new ArrivalConfidence(h.storage, ds, 'ctx', undefined, true) }; };
+  const both = () => { const h = harness(); return { h: { ...h, confidence: new ArrivalConfidence(h.storage, ds, 'ctx', undefined, false) }, days: new ArrivalConfidence(h.storage, ds, 'ctx', undefined, true) }; };
   const bare = (answer: unknown) => { const { scheduledDays: _s, ...rest } = answer as Record<string, unknown>; return rest; };
   const events: ArrivalEvent[] = [];
   // Seven of each day type over a month end and a clock change (November 1), early, late and after midnight.
