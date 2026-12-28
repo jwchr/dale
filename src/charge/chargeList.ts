@@ -1,6 +1,6 @@
 // What the Charge tab shows for each station, and in what order. No screen, no network: tests/unit/chargeList.test.ts.
 import type { Charger, ChargerOrder } from '../domain/chargers';
-import { tzOffsetMinutes } from '../domain/time';
+import { addDays, localYmd, parseYmd, tzOffsetMinutes, zonedWallTime } from '../domain/time';
 import { chargeStrings as s } from './chargeStrings';
 
 export type Spot = { lat: number; lon: number };
@@ -21,10 +21,11 @@ export function easternClock(now: number) {
   const minutes = Math.floor(now / 60_000 + tzOffsetMinutes(now, EASTERN)) % 1440;
   return [Math.floor(minutes / 60), minutes % 60].map(n => String(n).padStart(2, '0')).join(':');
 }
-/** From one time of day to the next time it is the other, in milliseconds. */
-function wait(from: string, to: string) {
-  const [a, b] = [from, to].map(time => { const [h, m] = time.split(':').map(Number) as [number, number]; return h * 60 + m; }) as [number, number];
-  return (b - a + 1440) % 1440 * 60_000;
+/** The next moment it is this time of day ("08:00") in the East, clock changes included. */
+function nextAt(time: string, now: number) {
+  const [h, m] = time.split(':').map(Number) as [number, number], today = localYmd(now, EASTERN);
+  const on = (ymd: string) => zonedWallTime(...parseYmd(ymd), h, m, EASTERN), at = on(today);
+  return at > now ? at : on(addDays(today, 1));
 }
 /** "16:30" as "4:30 PM", "00:00" as "midnight". */
 function hour(time: string) {
@@ -45,7 +46,7 @@ export function costNow(r: Charger, now: number): Cost {
     // Windows next to each other, and across midnight, can cost the same: the next change is the first one that doesn't.
     const change = [...times.slice(at + 1), ...times.slice(0, at)].find(([, , other]) => other !== price), varies = tags.indexOf(s.varies);
     // A change after the times run out is not known, only that the price varies.
-    const says = change && (now + wait(clock, change[0]) < r.until! ? s.next(money(change[2]), hour(change[0])) : s.varies);
+    const says = change && (nextAt(change[0], now) < r.until! ? s.next(money(change[2]), hour(change[0])) : s.varies);
     if (varies >= 0) tags.splice(varies, 1);
     if (says) tags.splice(Math.max(varies, 0), 0, says);
   } else if (price !== null && ((r.low !== null && r.low < price) || r.top || r.times.length > 0)) {
