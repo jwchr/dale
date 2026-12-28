@@ -2,13 +2,13 @@ import { ButtonLabel } from './BilingualButtons';
 import type { Ref } from 'react';
 import type { Strings } from './i18n';
 
-export type TravelMode = 'bus' | 'train' | 'car';
+export type TravelMode = 'bus' | 'train' | 'car' | 'charge';
 
 /** Original vehicle silhouettes, not agency logos. Native buttons retain Enter/Space support. */
-export function TravelModeSelector({ mode, onChange, t, trainRef, car = false }: {
+export function TravelModeSelector({ mode, onChange, t, trainRef, live = false }: {
   mode: TravelMode; onChange: (mode: TravelMode) => void; t: Strings; trainRef?: Ref<HTMLButtonElement>;
-  /** The Car tab is all live readings, so it is offered only where Dale's server can be asked. */
-  car?: boolean;
+  /** Car and Charge are all live readings, so they are offered only where Dale's server can be asked. */
+  live?: boolean;
 }) {
   return <nav className="travel-mode" aria-label={t.journey.compare}>
     <button type="button" aria-pressed={mode === 'bus'} onClick={() => onChange('bus')}>
@@ -23,10 +23,14 @@ export function TravelModeSelector({ mode, onChange, t, trainRef, car = false }:
         <path d="m16 23-4 5m20-5 4 5M14 26h20" stroke="currentColor" strokeWidth="2" /></svg>
       <span><ButtonLabel translate={other => other.journey.trainMode}>{t.journey.trainMode}</ButtonLabel></span>
     </button>
-    {car && <button type="button" aria-pressed={mode === 'car'} onClick={() => onChange('car')}>
+    {live && <button type="button" aria-pressed={mode === 'car'} onClick={() => onChange('car')}>
       <svg viewBox="0 0 48 30" aria-hidden="true" focusable="false"><path d="M6 20v-5l4-7h24l5 7h3v5Z" fill="none" stroke="currentColor" strokeWidth="2" />
         <path d="M12 10h9v5h-12Zm12 0h9l3 5H24Z" fill="currentColor" /><circle cx="14" cy="22" r="4" fill="currentColor" /><circle cx="35" cy="22" r="4" fill="currentColor" /></svg>
       <span><ButtonLabel translate={other => other.journey.carMode}>{t.journey.carMode}</ButtonLabel></span>
+    </button>}
+    {live && <button type="button" aria-pressed={mode === 'charge'} onClick={() => onChange('charge')}>
+      <svg viewBox="0 0 48 30" aria-hidden="true" focusable="false"><path d="M27 1 13 17h9l-2 12 15-17h-9Z" fill="currentColor" /></svg>
+      <span><ButtonLabel translate={other => other.journey.chargeMode}>{t.journey.chargeMode}</ButtonLabel></span>
     </button>}
   </nav>;
 }
