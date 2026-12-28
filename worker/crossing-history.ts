@@ -1,4 +1,4 @@
-import { forecastFrom, SLOTS, type CrossingKey, type ForecastResponse, type HalfHours } from '../src/domain/crossingForecast';
+import { forecastFrom, SLOTS, WEEKEND_SPAN_DAYS, type CrossingKey, type ForecastResponse, type HalfHours } from '../src/domain/crossingForecast';
 import type { LatestItem } from '../src/domain/latestReadings';
 import { crossingRows } from '../src/domain/stormCenter';
 import { addDays, localYmd, tzOffsetMinutes } from '../src/domain/time';
@@ -6,8 +6,6 @@ import { TUNNEL_MAX_AGE_MS } from '../src/domain/tripNotices';
 import type { HistoryStorage, LimitReason } from './history-journal';
 
 const EASTERN = 'America/New_York';
-/** The forecast looks back 28 days. */
-const READ_DAYS = 29;
 /** Refused this long, a save is reported. Nothing is lost while this process lives: the next answer saves it all. */
 const REPORT_AFTER_MS = 30 * 60_000;
 
@@ -97,7 +95,7 @@ export class CrossingHistory {
     const today = localYmd(now, EASTERN);
     if (this.made?.today === today) return this.made.body;
     const days = new Map<string, HalfHours>();
-    for (let back = 1; back < READ_DAYS; back++) {
+    for (let back = 1; back <= WEEKEND_SPAN_DAYS; back++) {
       const date = addDays(today, -back), saved = this.day(date)?.middles, earlier = this.earlier[date];
       if (!saved && !earlier) continue;
       const day: HalfHours = { ...earlier, ...saved };

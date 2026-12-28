@@ -13,25 +13,40 @@ const guessAt = (days: Record<string, HalfHours>, today: string, weekday: number
 describe('the usual minutes for a time of day', () => {
   // Dec 14, 2026 is a Monday.
   it('counts the same weekday twice among the weekdays', () => {
-    const days = { 20261207: day(30), 20261208: day(10), 20261209: day(10) };
+    const days = { 20261207: day(30), 20261208: day(26) };
     expect(guessAt(days, '20261214', 0)?.[1]).toBe(30);
-    expect(guessAt(days, '20261214', 1)?.[1]).toBe(10);
+    expect(guessAt(days, '20261214', 1)?.[1]).toBe(26);
   });
   it('keeps Saturday, Sunday and weekdays apart, and says nothing from one date alone', () => {
     const days = { 20261205: day(50), 20261212: day(60), 20261213: day(20), 20261211: day(5), 20261210: day(5) };
-    expect(guessAt(days, '20261214', 5)).toEqual([50, 60, 60]);
+    expect(guessAt(days, '20261214', 5)).toEqual([50, 55, 60]);
     expect(guessAt(days, '20261214', 6)).toBeNull();
     expect(guessAt(days, '20261214', 4)?.[2]).toBe(5);
   });
-  it('leaves out holidays, today, and dates more than four weeks back', () => {
-    const days = { 20261124: day(12), 20261126: day(90), 20261201: day(14), 20261223: day(70), 20261101: day(70) };
+  it('leaves out holidays, today, and weekdays more than four weeks back', () => {
+    const days = { 20261124: day(12), 20261126: day(90), 20261201: day(14), 20261223: day(70), 20261102: day(70) };
     const body = forecastFrom(new Map(Object.entries(days)), '20261222', 7);
     expect(body).toMatchObject({ v: 1, at: 7, from: '20261124', to: '20261201', dates: 2 });
-    expect(body.crossings['upper-ToNY']![1]![FIVE_PM]).toEqual([12, 14, 14]);
+    expect(body.crossings['upper-ToNY']![1]![FIVE_PM]).toEqual([12, 13, 14]);
+  });
+  it('looks back eight weeks for a Saturday or Sunday, without the holiday weekends', () => {
+    const sundays = { 20261025: day(70), 20261108: day(30), 20261206: day(32), 20261129: day(64), 20261220: day(67) };
+    expect(guessAt(sundays, '20261222', 6)).toEqual([30, 31, 32]);
+  });
+  it('leaves out an odd day, so one crash does not stretch the range', () => {
+    // The upper level at 6 PM, weekdays Nov 30 to Dec 11, 2026: Dec 3 took 109 minutes.
+    const usual = { 20261130: day(13), 20261201: day(26), 20261202: day(19), 20261204: day(24), 20261207: day(18), 20261208: day(16), 20261210: day(21), 20261211: day(26) };
+    const withCrash = guessAt({ ...usual, 20261203: day(109) }, '20261214', 3)!;
+    expect(withCrash).toEqual(guessAt(usual, '20261214', 3));
+    expect(withCrash).toEqual([18, 21, 24]);
+  });
+  it('gives each date one say, however many of its half hours were read', () => {
+    const wide = { 'upper-ToNY': Array.from({ length: SLOTS }, (_, i) => i >= 33 && i <= 35 ? [20, 30, 40][i - 33]! : null) };
+    expect(guessAt({ 20261208: wide, 20261209: day(30) }, '20261214', 0)).toEqual([30, 30, 30]);
   });
   it('lets the half hours on either side count, and no others', () => {
     const days = { 20261208: day(10, 33), 20261209: day(20, 35), 20261210: day(90, 36) };
-    expect(guessAt(days, '20261214', 0)).toEqual([10, 20, 20]);
+    expect(guessAt(days, '20261214', 0)).toEqual([13, 15, 18]);
   });
 });
 
@@ -145,7 +160,7 @@ describe('keeping each half hour', () => {
     first.observe(at('17:31'), upper(at('17:31'), 41));
     const history = h.make(), body = history.forecast(at('08:00', '2026-12-15'));
     expect(body).toMatchObject({ from: '20261207', to: '20261214', dates: 2 });
-    expect(body.crossings['upper-ToNY']![0]![FIVE_PM]).toEqual([20, 40, 41]);
+    expect(body.crossings['upper-ToNY']![0]![FIVE_PM]).toEqual([20, 30, 41]);
     expect(history.forecast(at('20:00', '2026-12-15'))).toBe(body);
     history.observe(at('23:59'), upper(at('23:59'), 9));
     expect(history.forecast(at('20:01', '2026-12-15'))).not.toBe(body);
