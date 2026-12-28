@@ -14,7 +14,7 @@ export function glideMeters(a: GlidePoint, b: GlidePoint): number {
 }
 
 /** Milliseconds the glide takes, or 0 for a jump (no move, a gap, a stale bus, or motion turned off). */
-export function glideTime(from: GlidePoint | undefined, to: GlidePoint & { stale?: boolean }, motion: boolean): number {
+export function glideTime(from: GlidePoint | undefined, to: GlidePoint & { stale?: string }, motion: boolean): number {
   if (!from || !motion || to.stale) return 0;
   const meters = glideMeters(from, to);
   return Number.isFinite(meters) && meters >= 1 && meters <= GLIDE_MAX_METERS ? GLIDE_MS : 0;
@@ -26,16 +26,15 @@ export function glideAt(from: GlidePoint, to: GlidePoint, elapsed: number, total
   return k >= 1 ? { lat: to.lat, lon: to.lon } : { lat: from.lat + (to.lat - from.lat) * k, lon: from.lon + (to.lon - from.lon) * k };
 }
 
-/** Where the last few quiet buses were standing, by the report they went quiet on. On this phone, in memory only. */
+/** Where the last few quiet buses were standing, by the bus and the time of the report it went quiet on. On this phone, in memory only. */
 const rests = new Map<string, GlidePoint>();
 const KEEP_RESTS = 20;
 /** Where a bus that stopped reporting stands, in gray: where it was last drawn while driving, so it never jumps back to its
  *  report (Jeff, Dec 28, 2026: no stop-and-race). With nothing drawn, or a drawn place too far to be this drive, its report's own place. */
-export function quietSpot(report: GlidePoint, drawn?: GlidePoint): GlidePoint {
-  const key = `${report.lat},${report.lon}`;
+export function quietSpot(report: GlidePoint, id: string, drawn?: GlidePoint): GlidePoint {
   if (drawn && glideMeters(report, drawn) <= GLIDE_MAX_METERS) {
-    rests.delete(key); rests.set(key, { lat: drawn.lat, lon: drawn.lon });
+    rests.delete(id); rests.set(id, { lat: drawn.lat, lon: drawn.lon });
     if (rests.size > KEEP_RESTS) rests.delete(rests.keys().next().value!);
   }
-  return rests.get(key) ?? { lat: report.lat, lon: report.lon };
+  return rests.get(id) ?? { lat: report.lat, lon: report.lon };
 }

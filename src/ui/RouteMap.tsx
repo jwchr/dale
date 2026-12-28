@@ -30,7 +30,7 @@ const CONTEXT_RESTORE_MS = 5000;
 const COVERS: [number, number, number, number] = [-74.25, 40.7, -73.9, 41.1];
 
 export interface MapStop { id: string; city?: string; lat: number; lon: number; name: string; current?: boolean; state: 'passed' | 'next' | 'alight' | 'ahead' }
-export interface RouteMapProps { stops: MapStop[]; /** stale: GPS went quiet; drawn gray, without the glow, where it was last drawn driving, or else at its last reported spot. */ bus?: { lat: number; lon: number; stale?: boolean; /** Where the bus really is, but not yet on this trip: never placed between its stops. */ offTrip?: boolean; /** Its road, speed and report time: the bus keeps driving between reports (Dale's estimate). */ drive?: Heading }; /** Other reporting buses on Dale's routes, each with its route number. */ others?: OtherBus[]; /** The rider's own phone position, opt-in, never sent. */ you?: { lat: number; lon: number; stale?: boolean }; dark: boolean; label: string; failedText: string; text: MapStrings; presentation?: 'street' | 'transit'; /** Bus check: no view or camera buttons, just the map. */ simple?: boolean; /** The catch screen: stay close on the bus as it drives. */ chase?: boolean; /** The road the trip takes, instead of straight lines from stop to stop. */ path?: Line; /** Dale's clock, for a bus that drives between reports. */ now?: number; /** The roads of Dale's routes, for the other buses. */ roads?: MapRoads }
+export interface RouteMapProps { stops: MapStop[]; /** A stale bus is drawn gray, without the glow, where it was last drawn driving, or else at its last reported spot. */ bus?: { lat: number; lon: number; /** Set once GPS went quiet: the trip and the time of its last report, so the place it stands is never another bus's. */ stale?: string; /** Where the bus really is, but not yet on this trip: never placed between its stops. */ offTrip?: boolean; /** Its road, speed and report time: the bus keeps driving between reports (Dale's estimate). */ drive?: Heading }; /** Other reporting buses on Dale's routes, each with its route number. */ others?: OtherBus[]; /** The rider's own phone position, opt-in, never sent. */ you?: { lat: number; lon: number; stale?: boolean }; dark: boolean; label: string; failedText: string; text: MapStrings; presentation?: 'street' | 'transit'; /** Bus check: no view or camera buttons, just the map. */ simple?: boolean; /** The catch screen: stay close on the bus as it drives. */ chase?: boolean; /** The road the trip takes, instead of straight lines from stop to stop. */ path?: Line; /** Dale's clock, for a bus that drives between reports. */ now?: number; /** The roads of Dale's routes, for the other buses. */ roads?: MapRoads }
 export interface OtherBus { lat: number; lon: number; route: string; /** With these two the dot drives on between reports. */ trip?: string; observedAt?: number }
 /** Close enough to read street names and see the major roads (D98). Turned a little, so the bus shows its side and not only its back. */
 const CHASE_ZOOM = 14.8, CHASE_PITCH = 58, CHASE_TURN = -35;
@@ -308,7 +308,7 @@ export default function RouteMap({ stops, bus, others, you, dark, label, failedT
     }
     if (to?.stale) {
       // Gone quiet: it stands in gray where it rolled to a stop, never back at its last report.
-      const at = { ...quietSpot(to, driving.current && from && !from.stale ? from : undefined), stale: true };
+      const at = { ...quietSpot(to, to.stale, driving.current && from && !from.stale ? from : undefined), stale: to.stale };
       driving.current = undefined;
       drawBus(m, at);
       if (following.current) follow(m, at);
@@ -448,6 +448,6 @@ export function updatePhoneDot(map: Pick<MapLibreMap, 'getSource'>, you: RouteMa
   (map.getSource('you') as GeoJSONSource | undefined)?.setData(busData(you));
 }
 
-function busData(bus?: { lat: number; lon: number; stale?: boolean }): FeatureCollection {
+function busData(bus?: { lat: number; lon: number; stale?: string | boolean }): FeatureCollection {
   return { type: 'FeatureCollection', features: bus ? [{ type: 'Feature', properties: { stale: !!bus.stale }, geometry: { type: 'Point', coordinates: [bus.lon, bus.lat] } }] : [] };
 }
