@@ -129,6 +129,9 @@ it('marks a price you saw once it is old, and gives way to a newer one from the 
   expect(newer).toMatchObject({ big: '$0.50', old: '', rank: 0.5 });
   expect(newer.more).toMatch(/You saw \$0\.45\/kWh on Nov 18, 2026$/);
   expect(mine({ price: 0.5, seen: seen(2) }, 0.45, now - 29 * DAY).big).toBe('$0.45');
+  expect(mine({ price: 0, seen: seen(2) }, 0.45, now - 40 * DAY).big).toBe('Free');
+  // Newer, but with no price: nothing to give way to.
+  expect(mine({ price: null, seen: seen(2) }, 0.45, now - 40 * DAY)).toMatchObject({ big: '$0.45', old: 'Price is 1 month old', rank: 0.45 });
 });
 
 it('leaves the order alone until the next list when a price is saved', () => {

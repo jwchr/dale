@@ -66,8 +66,9 @@ export function costNow(r: Charger, now: number): Cost {
 export function withYours(cost: Cost, { price, per, at }: YourPrice, { seen, closed }: Charger, now: number): Cost {
   const age = now - at, big = price === 0 ? s.free : money(price), unit = price === 0 ? '' : per === 'min' ? s.perMinute : s.kwh;
   const all = (...parts: string[]) => parts.filter(Boolean);
-  if (age > OLD && Date.parse(seen) > at) return { ...cost, more: all(cost.more, s.sawOn(price === 0 ? 'it free' : big + unit, day(at, true))).join('. ') };
-  const listSays = cost.unit || cost.big === s.free ? s.listSays(cost.big[0]!.toLowerCase() + cost.big.slice(1) + cost.unit + (cost.next && `, ${cost.next}`)) : '';
+  const priced = !!cost.unit || cost.big === s.free; // a list with no price has nothing to put in its place
+  if (priced && age > OLD && Date.parse(seen) > at) return { ...cost, more: all(cost.more, s.sawOn(price === 0 ? 'it free' : big + unit, day(at, true))).join('. ') };
+  const listSays = priced ? s.listSays(cost.big[0]!.toLowerCase() + cost.big.slice(1) + cost.unit + (cost.next && `, ${cost.next}`)) : '';
   return { big, unit, old: age > OLD ? s.old(Math.max(1, Math.floor(age / MONTH))) : '', next: '',
     // The list's next price says nothing about theirs, only that the price moves.
     note: all(s.youSaw(day(at, age > OLD)), cost.next ? cost.note.replace(cost.next, s.varies) : cost.note).join(' · '),
