@@ -7,7 +7,7 @@
 import { addToCell, alreadyCounted, cellId, deriveArrivals, emptyRow, rowId, summarize, summarizeSeasons, MIN_CONFIDENCE_SAMPLES,
   type ArrivalEvent, type ConfidenceAnswer, type ConfidenceKey, type ConfidenceRow, type Continuity, type GpsContinuity } from '../src/domain/arrivalConfidence';
 import { comparableDates, comparedWith, isOrdinaryDate, type DayWeather } from '../src/domain/comparableDays';
-import { busTag, validFix } from '../src/domain/gpsArrivals';
+import { busTag, standInPositions, validFix } from '../src/domain/gpsArrivals';
 import type { VehicleObservation } from '../src/domain/lock';
 import { LIVE_SOURCE } from '../src/domain/liveBus';
 import type { Dataset } from '../src/domain/types';
@@ -66,6 +66,10 @@ export function batchSamples(body: unknown): VehicleObservation[] {
   }
   return out;
 }
+
+/** Every position arrivals are worked out from: the main feed's records, then the second feed's. The estimate scorer keeps to `batchSamples`. */
+export const arrivalSamples = (body: unknown): VehicleObservation[] =>
+  [...batchSamples(body), ...batchSamples({ records: standInPositions(body).map(observation => ({ observation })) })];
 
 export class ArrivalConfidence {
   private nextCheckAt = 0;
@@ -284,7 +288,14 @@ export class ArrivalConfidence {
     if (checkpoint === undefined) checkpoint = Number(oldest) - 1;
     else if (Number(oldest) > checkpoint + 45_000) { missed = 1; continuity = {}; gps = {}; }
     const rows = this.storage.sql.exec('SELECT attempt,context_key,body FROM dale_history_batches WHERE attempt>? ORDER BY attempt LIMIT ?', checkpoint, MAX_FOLD_BATCHES);
-    const samples: VehicleObservation[] = [], seedOnly: VehicleObservation[] = [];
+    const samples: VehicleObservation[] = [], seedOnly: VehicleObservation[] = [], newest = new Map<string, number>();
+    // One fold reads up to two hours at once. A time that goes back between the two feeds is left out here, as a replay that
+    // reads one batch after another leaves it out, so both work out the same arrivals.
+    const inOrder = (s: VehicleObservation) => {
+      const bus = JSON.stringify([s.tripInstanceId, s.vehicleId]);
+      if (s.observedAt <= (newest.get(bus) ?? 0)) return false;
+      newest.set(bus, s.observedAt); return true;
+    };
     let count = 0, other = 0, last = checkpoint, contextKey: string | undefined, ds: Dataset | null = this.ds, switched = false;
     // The Worker cursor is iterable. Keep parsed samples so raw bodies are released one row at a time.
     for (const row of rows as typeof rows & Iterable<Record<string, unknown>>) {
@@ -299,7 +310,7 @@ export class ArrivalConfidence {
       } else if (String(row.context_key) !== contextKey) { switched = true; break; }
       count++; last = Number(row.attempt);
       if (!ds) { other++; continue; }
-      const list = batchSamples(JSON.parse(String(row.body)));
+      const list = arrivalSamples(JSON.parse(String(row.body))).filter(inOrder);
       (firstFold && last <= Number(oldest) + FIRST_CONTEXT_MS ? seedOnly : samples).push(...list);
     }
     if (!count) { this.nextCheckAt = now + FOLD_MS; return; }

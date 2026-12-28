@@ -37,9 +37,9 @@ export const at = (date: string, hhmm: string) => Date.parse(`${date.slice(0, 4)
 export const record = (trip: string, observedAt: number, stop?: [number, string]) => ({ source: 'synthetic', route: '165', direction: 0,
   observation: { tripInstanceId: trip, vehicleId: 'SECRET-BUS-4417', observedAt, lat: 40.912345, lon: -74.054321,
     ...(stop ? { stopCall: { status: 'stopped_at', stopIndex: stop[0], stopId: stop[1] } } : {}) } });
-export const body = (contextKey: string, records: unknown[], feedVersion = ds.meta.feedVersion) => ({ v: 1, feedVersion, contextKey, records });
-export function insert(db: DatabaseSync, attempt: number, records: unknown[], contextKey = 'ctx') {
-  const text = JSON.stringify(body(contextKey, records));
+export const body = (contextKey: string, records: unknown[], feedVersion = ds.meta.feedVersion, standIns?: unknown) => ({ v: 1, feedVersion, contextKey, records, standIns });
+export function insert(db: DatabaseSync, attempt: number, records: unknown[], contextKey = 'ctx', standIns?: unknown) {
+  const text = JSON.stringify(body(contextKey, records, undefined, standIns));
   db.prepare('INSERT INTO dale_history_batches(attempt,received_at,feed_version,context_key,bytes,body) VALUES(?,?,?,?,?,?)').run(attempt, attempt, ds.meta.feedVersion, contextKey, text.length, text);
 }
 
@@ -47,8 +47,8 @@ export function insert(db: DatabaseSync, attempt: number, records: unknown[], co
 export function archive() {
   const objects = new Map<string, Uint8Array>();
   const sha = (raw: Uint8Array | string) => createHash('sha256').update(raw).digest('hex');
-  const putBatch = (attempt: number, records: unknown[], contextKey: string, feedVersion = ds.meta.feedVersion) => {
-    const raw = Buffer.from(JSON.stringify(body(contextKey, records, feedVersion)));
+  const putBatch = (attempt: number, records: unknown[], contextKey: string, feedVersion = ds.meta.feedVersion, standIns?: unknown) => {
+    const raw = Buffer.from(JSON.stringify(body(contextKey, records, feedVersion, standIns)));
     const key = `v1/${new Date(attempt).toISOString().slice(0, 10)}/batches/${String(attempt).padStart(13, '0')}-${sha(raw)}.json.gz`;
     objects.set(key, gzipSync(raw)); return key;
   };

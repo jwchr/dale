@@ -796,3 +796,95 @@ describe('polls on the half minute (G8)', () => {
     expect(h.journal.beginAttempt(NOW + 30_000)).toBe(NOW + 30_000);
   });
 });
+
+describe('second-feed positions beside the records', () => {
+  const standIn = (observedAt: number, vehicleId = 'bus-Z') => ({ tripInstanceId: 'T2@20261104', vehicleId, observedAt, lat: 40.9, lon: -74.05, via: 'busdv2' as const, load: 'full' as const });
+  const saved = ({ via, tripInstanceId, vehicleId, observedAt, lat, lon }: ReturnType<typeof standIn>) => ({ tripInstanceId, vehicleId, observedAt, lat, lon, via });
+  const bodies = (h: ReturnType<typeof harness>) => h.db.prepare('SELECT body FROM dale_history_batches ORDER BY attempt').all().map(row => JSON.parse(String(row.body)));
+  const poll = (journal: HistoryJournal, now: number, standIns: ReturnType<typeof standIn>[], input = feed(), updates?: NormalizedFeed) =>
+    journal.complete(journal.beginAttempt(now)!, input, now, updates, false, undefined, standIns);
+
+  it('changes nothing else in the batch, and no other reader sees them', () => {
+    const plain = harness(), h = harness();
+    for (const x of [plain, h]) x.journal.setEnabled(true, NOW);
+    poll(plain.journal, NOW, []); poll(h.journal, NOW, [standIn(NOW - 1000)]);
+    const [without] = bodies(plain), [withField] = bodies(h), { standIns, ...rest } = withField;
+    expect(standIns).toEqual([saved(standIn(NOW - 1000))]);
+    expect(rest).toEqual(without);
+    expect(readBatch(withField, NOW)).toEqual(readBatch(without, NOW));
+    expect(h.journal.status(NOW)).toMatchObject({ observations: 1, reason: 'collecting' });
+  });
+
+  it('saves a position once, also after a restart, and none from the future', () => {
+    const h = harness(); h.journal.setEnabled(true, NOW);
+    poll(h.journal, NOW, [standIn(NOW)]);
+    const again = new HistoryJournal(h.storage, ds, ds.meta.feedVersion), next = NOW + 30_000;
+    poll(again, next, [standIn(NOW), standIn(next, 'bus-Y'), standIn(next + 1, 'bus-X')]);
+    poll(again, next + 30_000, [standIn(next, 'bus-Y')]);
+    expect(bodies(h).map(b => b.standIns)).toEqual([[saved(standIn(NOW))], [saved(standIn(next, 'bus-Y'))], undefined]);
+  });
+
+  it('still saves a standing bus the main feed leaves out after a newer place of another bus was saved', () => {
+    const h = harness(), next = NOW + 30_000; h.journal.setEnabled(true, NOW);
+    poll(h.journal, NOW, [standIn(NOW)]);
+    poll(h.journal, next, [standIn(NOW), standIn(NOW - 5000, 'bus-Y')]);
+    // The same bus on another trip is a new place too.
+    poll(h.journal, next + 30_000, [{ ...standIn(NOW), tripInstanceId: 'T1@20261104' }]);
+    expect(bodies(h).map(b => b.standIns?.map((o: { vehicleId: string; tripInstanceId: string }) => [o.vehicleId, o.tripInstanceId])))
+      .toEqual([[['bus-Z', 'T2@20261104']], [['bus-Y', 'T2@20261104']], [['bus-Z', 'T1@20261104']]]);
+    // The marks name buses and trips, so the public status never carries them.
+    expect(JSON.stringify(h.journal.status(next + 30_000))).not.toMatch(/standIn|bus-[YZ]|T[12]@/);
+    // A poll that offers none, as when the main feed fails, forgets nothing; a mark goes once its place is too old to be offered.
+    poll(h.journal, next + 60_000, []); poll(h.journal, NOW + 120_000, [standIn(NOW)]);
+    expect(bodies(h).slice(3).map(b => b.standIns)).toEqual([undefined, undefined]);
+    poll(h.journal, NOW + 150_000, []);
+    expect(JSON.parse(String(h.db.prepare('SELECT body FROM dale_history_meta').get()!.body))).not.toHaveProperty('standInMarks');
+  });
+
+  it('leaves them out of a full batch, says so, and saves everything else', () => {
+    const plain = harness(), h = harness(), input = feed();
+    for (const x of [plain, h]) x.journal.setEnabled(true, NOW);
+    poll(plain.journal, NOW, [], input);
+    input.presence![0]!.tripId += 'p'.repeat(MAX_BATCH_BYTES - 60 - Buffer.byteLength(JSON.stringify(bodies(plain)[0])));
+    poll(h.journal, NOW, [standIn(NOW)], input);
+    const [batch] = bodies(h);
+    expect(batch).toMatchObject({ standInsOmitted: true, records: [{}], census: [{}] });
+    expect(batch.standIns).toBeUndefined();
+    expect(h.journal.limits(NOW)).toEqual({ lastLimit: { job: 'bus-history', reason: 'payload-limit', at: NOW }, droppedBatches: undefined });
+    // Not marked as saved: the same place still counts at the next poll with room.
+    poll(h.journal, NOW + 30_000, [standIn(NOW)]);
+    expect(bodies(h)[1].standIns).toHaveLength(1);
+  });
+
+  it('gives way to the optional predictions and to the journal\'s own limit, and never costs the batch', () => {
+    const one = { ...prediction, at: NOW + 60_500 }, input = feed(), sized = harness(true), plain = harness(true), h = harness(true);
+    for (const x of [sized, plain, h]) x.journal.setEnabled(true, NOW);
+    poll(sized.journal, NOW, [], input, updatesFeed([{ ...update, predictions: [one] }]));
+    const width = JSON.stringify(one).length + 1, room = MAX_BATCH_BYTES - Buffer.byteLength(JSON.stringify(bodies(sized)[0]));
+    const updates = updatesFeed([{ ...update, predictions: Array.from({ length: 1 + Math.floor(room / width) }, () => one) }]);
+    poll(plain.journal, NOW, [], input, updates); poll(h.journal, NOW, [standIn(NOW)], input, updates);
+    const { standInsOmitted: _mark, ...batch } = bodies(h)[0];
+    expect(batch).toEqual(bodies(plain)[0]);
+    expect(batch.omissionReason).toBeUndefined();
+    // Full to the last bytes of the journal: the main feed's evidence is kept without the mark, and the poll is still good.
+    const tight = harness(); tight.journal.setEnabled(true, NOW);
+    const size = Buffer.byteLength(JSON.stringify((() => { const x = harness(); x.journal.setEnabled(true, NOW); poll(x.journal, NOW, []); return bodies(x)[0]; })()));
+    const meta = JSON.parse(String(tight.db.prepare('SELECT body FROM dale_history_meta').get()!.body));
+    tight.db.prepare('UPDATE dale_history_meta SET body=?').run(JSON.stringify({ ...meta, bytes: 400_000_000 - size - 5 }));
+    poll(tight.journal, NOW, [standIn(NOW)]);
+    expect(bodies(tight)[0]).toMatchObject({ records: [{}] });
+    expect(bodies(tight)[0]).not.toHaveProperty('standInsOmitted');
+    expect(tight.journal.status(NOW)).toMatchObject({ reason: 'collecting', batches: 1 });
+    expect(tight.journal.limits(NOW).lastLimit).toMatchObject({ reason: 'payload-limit' });
+  });
+
+  it('never saves a position older than the main feed\'s last report of the same bus and trip (Neon #661)', () => {
+    const h = harness(); h.journal.setEnabled(true, NOW);
+    const input = feed(), { tripInstanceId, vehicleId, observedAt } = input.observations[0]!, same = (at: number) => ({ ...standIn(at, vehicleId), tripInstanceId });
+    poll(h.journal, NOW, [], input);
+    const empty = { ...input, observations: [], presence: [], feed: { ...input.feed, timestamp: NOW + 30_000 } };
+    poll(h.journal, NOW + 30_000, [same(observedAt), same(observedAt - 1000)], empty);
+    poll(h.journal, NOW + 60_000, [same(observedAt + 1000)], { ...empty, feed: { ...empty.feed, timestamp: NOW + 60_000 } });
+    expect(bodies(h).map(b => b.standIns?.length)).toEqual([undefined, undefined, 1]);
+  });
+});

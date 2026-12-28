@@ -11,7 +11,7 @@ afterEach(() => { for (const db of databases.splice(0)) db.close(); });
 function harness(flag?: string) {
   const db = new DatabaseSync(':memory:'); databases.push(db);
   const values = new Map<string, unknown>(), objects = new Map<string, ArrayBuffer>(), upstream: string[] = [];
-  let alarm: number | null = null, now = NOW, listed = true, lat = 40.80, mainDown = false, other = false;
+  let alarm: number | null = null, now = NOW, listed = true, lat = 40.80, mainDown = false, other = false, moving = true, secondDown = false;
   const storage = {
     sql: { get databaseSize() { return 64_000; }, exec(query: string, ...parameters: (string | number | null)[]) {
       const rows = db.prepare(query).all(...parameters);
@@ -33,6 +33,7 @@ function harness(flag?: string) {
     const method = new URL(String(url)).pathname.split('/').pop()!;
     upstream.push(method);
     if (method === 'authenticateUser') return Response.json({ Authenticated: 'True', UserToken: 'synthetic-token' });
+    if (method === 'getVehicleLocations' && secondDown) return new Response(null, { status: 500 });
     if (method === 'getVehicleLocations') return Response.json((init!.body as FormData).get('mode') === 'BUS'
       ? [{ VehicleID: 'bus-A', VehicleRoute: '165', VehicleInternalTripNumber: 'T1', VehicleLat: String(lat), VehicleLong: '-74.04' }] : []);
     if (method === 'getVehiclePositions') {
@@ -57,13 +58,15 @@ function harness(flag?: string) {
     expect(response.status).toBe(200);
     return response.json();
   };
-  const poll = async (step = 30_000) => { now += step; lat = Math.round((lat + 0.001) * 1000) / 1000; actor = new Feed(ctx, env); await actor.alarm(); };
+  const poll = async (step = 30_000) => { now += step; if (moving) lat = Math.round((lat + 0.001) * 1000) / 1000; actor = new Feed(ctx, env); await actor.alarm(); };
   const restart = (flag?: string) => { env.SECOND_FEED_GPS = flag; actor = new Feed(ctx, env); };
-  return { upstream, poll, restart, values, now: () => now, drop: () => { listed = false; }, addOther: () => { other = true; }, breakMain: () => { mainDown = true; },
+  /** What each history batch saved: the main feed's records, and the second feed's positions beside them. */
+  const batches = () => db.prepare('SELECT body FROM dale_history_batches ORDER BY attempt').all().map(row => JSON.parse(String(row.body)) as { records: unknown[]; census: unknown[]; standIns?: { observedAt: number }[] });
+  return { upstream, poll, restart, values, batches, still: () => { moving = false; }, breakSecond: (down: boolean) => { secondDown = down; }, now: () => now, drop: () => { listed = false; }, addOther: () => { other = true; }, breakMain: () => { mainDown = true; },
     live: async () => parseLiveSnapshot(await json('/v1/live?trip=T1&date=20261104'), ds, 'T1', '20261104', now),
     buses: async () => (await json('/v1/buses')).buses,
     departure: async () => (await json(`/v1/departures?q=${encodeURIComponent(JSON.stringify([{ tripId: 'T1', serviceDate: '20261104', stopIndex: 0, toStopIndex: 2 }]))}`)).items[0],
-    status: () => json('/v1/status') };
+    status: () => json('/v1/status'), collection: () => json('/v1/collection') };
 }
 
 it('keeps a bus on its trip in all three rider answers after the main feed drops it', async () => {
@@ -120,4 +123,42 @@ it('adds no bus once the main feed itself is down', async () => {
   const answer = await h.live();
   expect(answer.vehicles.state).not.toBe('ok');
   expect(answer.observations.filter(o => o.via)).toEqual([]);
+});
+
+it('saves a dropped bus beside the main feed\'s records, once for each new place', async () => {
+  const h = harness('on');
+  await h.poll(); await h.poll();
+  expect(h.batches().map(b => [b.records.length, b.standIns])).toEqual([[1, undefined], [1, undefined]]);
+  h.drop(); await h.poll();
+  const first = { tripInstanceId: 'T1@20261104', vehicleId: 'bus-A', observedAt: h.now(), lat: 40.803, lon: -74.04, via: 'busdv2' };
+  expect(h.batches()[2]).toMatchObject({ records: [], census: [], standIns: [first] });
+  expect(JSON.stringify(await h.collection())).not.toMatch(/standIn|bus-A|T1@/);
+  // Standing still, or an answer that never came, adds nothing; the next new place does.
+  h.still(); await h.poll();
+  h.breakSecond(true); await h.poll();
+  expect(h.batches().slice(3).map(b => b.standIns)).toEqual([undefined, undefined]);
+  expect(h.batches()).toHaveLength(5);
+});
+
+it('saves no second-feed position while the main feed has the bus, is down, or the switch is off', async () => {
+  const listed = harness('on'), down = harness('on'), off = harness();
+  for (const h of [listed, down, off]) await h.poll();
+  down.breakMain(); off.drop();
+  for (const h of [listed, down, off]) for (let i = 0; i < 6; i++) await h.poll();
+  for (const h of [listed, down, off]) {
+    expect(h.batches().length).toBeGreaterThan(5);
+    expect(h.batches().filter(b => b.standIns)).toEqual([]);
+  }
+});
+
+it('forgets the saved positions when the schedule changes, so no old trip is saved under the new one', async () => {
+  const h = harness('on');
+  await h.poll(); h.drop(); h.breakSecond(true);
+  h.values.set('state-v1', { ...h.values.get('state-v1') as object, feedVersion: 'an-older-schedule' });
+  await h.poll();
+  expect(h.batches().filter(b => b.standIns)).toEqual([]);
+  // Without the change of schedule the same place is saved.
+  const same = harness('on');
+  await same.poll(); await same.poll(); same.drop(); await same.poll();
+  expect(same.batches().filter(b => b.standIns)).toHaveLength(1);
 });
