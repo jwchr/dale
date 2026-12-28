@@ -72,7 +72,7 @@ for (const lang of ['en', 'es'] as const) {
     await page.getByRole('button', { name: t.lockBus, exact: true }).click();
     await page.getByRole('button', { name: t.busLock.begin, exact: true }).click();
     await page.getByRole('button', { name: t.back, exact: true }).click();
-    await page.getByRole('button', { name: lang === 'es' ? /^Acaba de salir/ : /^Just left/ }).click();
+    await page.locator('.just-left-all').click();
     const list = page.locator('.earlier-buses');
     await expect(list).toContainText(t.busLock.anotherLock);
     await list.getByRole('button', { name: t.busLock.unlockOther, exact: true }).click();

@@ -25,12 +25,10 @@ for (const lang of ['en', 'es'] as const) {
     await setup(page, lang);
     const es = lang === 'es';
     await expect(page.locator('.demo-banner')).toBeVisible();
-    const justLeft = page.getByRole('button', { name: es ? /^Acaba de salir/ : /^Just left/ });
+    // The 7:00 left 20 minutes ago, so the red Just left card is down; the list of today's buses is still one tap away.
+    const justLeft = page.locator('.just-left-all');
     await expect(justLeft).toHaveCount(1);
-    await expect(justLeft).toContainText(/7:00/);
-    await expect(justLeft).toContainText(es ? 'hora del horario, sin GPS' : 'schedule time, no GPS');
-    // Neon Dec02 a: a schedule-only row still names its source (demo timetable here).
-    await expect(justLeft).toContainText(es ? 'Horario de demostración' : 'Demo timetable');
+    await expect(page.locator('.just-left')).toHaveCount(0);
     if (process.env.CHASE_SHOTS) await page.screenshot({ path: `${process.env.CHASE_SHOTS}/departures-${lang}.png` });
     await justLeft.focus();
     await page.keyboard.press('Enter');
@@ -81,6 +79,21 @@ for (const lang of ['en', 'es'] as const) {
   });
 }
 
+for (const lang of ['en', 'es'] as const) test(`the red Just left card shows for ten minutes after a bus leaves (${lang})`, async ({ page }) => {
+  const es = lang === 'es';
+  await setup(page, lang, false, '07:10');
+  const justLeft = page.getByRole('button', { name: es ? /^Acaba de salir/ : /^Just left/ });
+  await expect(justLeft).toHaveCount(1);
+  await expect(justLeft).toContainText(/7:00/);
+  await expect(justLeft).toContainText(es ? 'hora del horario, sin GPS' : 'schedule time, no GPS');
+  // Neon Dec02 a: a schedule-only row still names its source (demo timetable here).
+  await expect(justLeft).toContainText(es ? 'Horario de demostración' : 'Demo timetable');
+  await setup(page, lang, false, '07:11');
+  await expect(page.locator('.just-left-all')).toBeVisible();
+  await expect(page.locator('.just-left')).toHaveCount(0);
+  await expect(page.locator('.just-left-chase')).toHaveCount(0);
+});
+
 test('hides Just left before the first departure of the day', async ({ page }) => {
   await setup(page, 'en', false, '00:01');
   await expect(page.locator('.dep').first()).toBeVisible();
@@ -109,7 +122,7 @@ test('exact locked trip uses the existing live poll and an official passed repor
     }});
   });
   await setup(page, 'en', true);
-  await page.locator('.just-left').click();
+  await page.locator('.just-left-all').click();
   await page.getByRole('button', { name: /165 to New York.*7:00/ }).click();
   await expect(page.locator('.follow-bus')).toContainText('NJ Transit prediction');
   expect(await savedLock(page)).toBeNull();
