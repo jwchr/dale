@@ -44,5 +44,8 @@ test('a bus that goes quiet stands where it was drawn driving, never back at its
 
 test('a drawn place too far from the report is not this drive, so the bus stands at its report', () => {
   const report = { lat: 40.9001, lon: -74.1001 };
-  expect(quietSpot(report, 'C@1', { lat: report.lat + 0.02, lon: report.lon })).toEqual(report);
+  expect(quietSpot(report, 'C@1', { lat: report.lat + 0.04, lon: report.lon })).toEqual(report); // 4.5 km
+  // A highway bus at 56 mph is drawn about 2.4 km past its last report by the time it goes gray (Codex on #679).
+  const highway = { lat: report.lat + 2437 / 111_320, lon: report.lon };
+  expect(quietSpot(report, 'D@1', highway)).toEqual(highway);
 });
