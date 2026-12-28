@@ -49,6 +49,18 @@ it('routes a distant sole catchable stop under the cap, even if nearer stops exi
   expect(nyNowOptions(departures(ds), nowWindow, withinRoadMiles(road.answer!.stops)).map(row => row.stopId)).toEqual(['stop-78']);
 });
 
+it('sends walk only when the walks are not wanted', async () => {
+  const bodies: Record<string, unknown>[] = [], ask = { api: NY_API, origin: NY_ORIGIN, stops: [roadStop(1)], store: undefined, signal: signal(), now: NY_NOW };
+  const answer: typeof fetch = async (url, init) => { bodies.push(JSON.parse(String(init?.body))); return goodRoads(url, init); };
+  await loadNyRoads({ ...ask, home: false }, answer);
+  await loadNyRoads({ ...ask, home: false, walk: false }, answer);
+  expect(bodies.map(body => 'walk' in body ? body.walk : 'none')).toEqual(['none', false]);
+  // @ts-expect-error A Home copy without walks would be shown for up to 30 days, so the type refuses it.
+  void (() => loadNyRoads({ ...ask, home: true, walk: false }));
+  // @ts-expect-error Get me to New York always wants the walks.
+  void (() => loadNyRoadTimes({ ...ask, stops: [], home: false, walk: false }, () => undefined));
+});
+
 it('without the road map asks about 80 stops, with the three nearest of every line, both batches nearest first', async () => {
   const ds = nyDataset(98, [nyTrip('local', [...Array(98).fill(15), 75]), nyTrip('express', [25, 26, 27, 28, 72], 'express')]);
   ds.patterns[1]!.stopIds = ['stop-90', 'stop-91', 'stop-92', 'stop-93', 'pabt'];

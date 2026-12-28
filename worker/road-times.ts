@@ -17,7 +17,8 @@ const HOUR = 60 * MINUTE;
 export const UPSTREAM_PER_HOUR = 240;
 export const UPSTREAM_PER_DAY = 1000;
 
-type Trip = { origin: Coordinates; stops: RoadStop[] };
+/** `walk: false` asks for drives only: no second FOSSGIS call, which it holds for about 8 s. */
+type Trip = { origin: Coordinates; stops: RoadStop[]; walk?: false };
 const CALLS_KEY = 'upstream-calls';
 export type RoadRefusal = { reason: 'hourly-cap' | 'daily-cap'; at: number };
 type CallState = (number | RoadRefusal)[];
@@ -74,7 +75,7 @@ async function readTrip(request: Request, signal: AbortSignal): Promise<Trip | R
       seen.add(id);
       stops.push({ id, lat, lon });
     }
-    return { origin: { lat: data.origin.lat, lon: data.origin.lon }, stops };
+    return { origin: { lat: data.origin.lat, lon: data.origin.lon }, stops, ...(data.walk === false && { walk: false }) };
   } catch {
     return error(400, 'routing_invalid');
   } finally {
@@ -172,7 +173,7 @@ export class RoutingGate {
       return Response.json({ lastRefusal: this.lastRefusal ?? null });
     }
     // Private binding. The public Worker constructs this body from an allowlist.
-    const { origin, stops, deadline } = await request.json() as Trip & { deadline: number };
+    const { origin, stops, walk, deadline } = await request.json() as Trip & { deadline: number };
     const remaining = deadline - this.clock();
     if (remaining <= 0) return error(504);
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(remaining)]);
@@ -199,8 +200,9 @@ export class RoutingGate {
       const at = this.clock();
       this.calls = this.calls.filter(time => time > at - 24 * HOUR);
       const lastHour = this.calls.filter(time => time > at - HOUR).length;
-      if (lastHour + 2 > UPSTREAM_PER_HOUR || this.calls.length + 2 > UPSTREAM_PER_DAY) {
-        this.lastRefusal = { reason: this.calls.length + 2 > UPSTREAM_PER_DAY ? 'daily-cap' : 'hourly-cap', at };
+      const most = walk === false ? 1 : 2;
+      if (lastHour + most > UPSTREAM_PER_HOUR || this.calls.length + most > UPSTREAM_PER_DAY) {
+        this.lastRefusal = { reason: this.calls.length + most > UPSTREAM_PER_DAY ? 'daily-cap' : 'hourly-cap', at };
         // No work goes upstream on a refusal, so save the event in the existing cap checkpoint here.
         try { await this.state.storage.put(CALLS_KEY, [...this.calls, this.lastRefusal]); }
         catch { console.warn('road_times_cap_store'); }
@@ -216,7 +218,7 @@ export class RoutingGate {
         const time: RoadTime = { id: stop.id, driveMeters, driveMin: Math.ceil(driveSeconds / 60),
           driveMiles: Math.round(driveMeters / 1609.344 * 10) / 10, walkMin: null };
         answer.push(time);
-        if (driveMeters <= WALK_METERS) { walkStops.push(stop); walking.push(time); }
+        if (walk !== false && driveMeters <= WALK_METERS) { walkStops.push(stop); walking.push(time); }
       });
       if (walkStops.length) {
         try {

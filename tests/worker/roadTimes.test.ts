@@ -138,6 +138,44 @@ it.each([['Hartford', 41.764, -72.682], ['Philadelphia', 39.952, -75.164], ['Buf
   expect(forward).toHaveBeenCalledTimes(1);
 });
 
+it('asks for drives only when told walk: false, and for walks with anything else', async () => {
+  const asked: string[] = [];
+  const { send } = setup(async url => {
+    asked.push(String(url).includes('routed-car') ? 'car' : 'foot');
+    return asked.at(-1) === 'car' ? good([60, 60, 60, 60], [900, 5000, 5000, 5000]) : good([600]);
+  });
+  const ask = async (walk?: unknown) => {
+    asked.length = 0;
+    const pending = send(JSON.stringify({ ...requestBody, walk }));
+    await vi.advanceTimersByTimeAsync(5_000);
+    const { stops } = await (await pending).json() as { stops: { driveMeters: number; walkMin: number | null }[] };
+    expect(stops).toHaveLength(4);
+    expect(stops[0]!.driveMeters).toBe(900);
+    return stops[0]!.walkMin;
+  };
+  expect(await ask(false)).toBeNull();
+  expect(asked).toEqual(['car']);
+  for (const walk of [undefined, true, 0, 'false']) {
+    expect(await ask(walk)).toBe(10);
+    expect(asked).toEqual(['car', 'foot']);
+  }
+});
+
+it('a drives-only question may use the last call under the hourly cap, and no more', async () => {
+  const upstream = vi.fn<typeof fetch>(async () => good([60], [900]));
+  const gate = new RoutingGate(gateState(Array(UPSTREAM_PER_HOUR - 1).fill(NY_NOW - 1000)), settings, upstream);
+  const ask = async (walk?: false) => {
+    const pending = gate.fetch(new Request('https://routing-gate.internal/', { method: 'POST',
+      body: JSON.stringify({ origin: NY_ORIGIN, stops: [roadStop(1)], walk, deadline: Date.now() + ROAD_WORKER_DEADLINE }) }));
+    await vi.advanceTimersByTimeAsync(3_000);
+    return (await pending).status;
+  };
+  expect(await ask()).toBe(429);
+  expect(await ask(false)).toBe(200);
+  expect(await ask(false)).toBe(429);
+  expect(upstream).toHaveBeenCalledTimes(1);
+});
+
 it('rejects missing or wrong origin, GET, and bodies over 8 KB with CORS and fixed error codes', async () => {
   const { send, forward } = setup(vi.fn());
   for (const [reply, status, code] of [
