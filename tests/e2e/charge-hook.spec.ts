@@ -47,8 +47,15 @@ test('four tabs and Find a stop fit one row on every phone width', async ({ page
 test('a rider with no saved stop still reads the words Find a stop', async ({ page }) => {
   await open(page, false);
   await expect(find(page)).toBeVisible();
-  expect((await page.locator('.find-stop-words').boundingBox())!.width).toBeGreaterThan(60);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  for (const width of [412, 390, 360, 320]) {
+    await page.setViewportSize({ width, height: 780 });
+    const words = (await page.locator('.find-stop-words').boundingBox())!;
+    expect(words.width, `words at ${width}`).toBeGreaterThan(60);
+    expect(words.height, `one line at ${width}`).toBeLessThan(30);
+    const bus = (await tab(page, j.busMode).boundingBox())!, stop = (await find(page).boundingBox())!;
+    if (width >= 360) expect(Math.abs(bus.y + bus.height / 2 - stop.y - stop.height / 2), `one row at ${width}`).toBeLessThan(2);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
 });
 
 test('the Charge tab opens, and phone Back returns to the bus page', async ({ page }) => {

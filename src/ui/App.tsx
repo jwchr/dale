@@ -722,7 +722,7 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
     lang: settings.lang, now: lockNow, live: liveBus, toStopId: activeLock.leg.toStopId, onChooseStop: chooseStop, onDrive };
 
   // With no saved trip, Find a stop is the way to start, so it keeps its words there.
-  const toolbar = <div className={`home-toolbar${stormApi && favorites.length ? ' four-tabs' : ''}`}><TravelModeSelector
+  const toolbar = <div className={`home-toolbar${!stormApi ? '' : favorites.length ? ' four-tabs' : ' four-tabs-words'}`}><TravelModeSelector
     mode={screen.name === 'penn' ? 'train' : screen.name === 'car' || screen.name === 'charge' ? screen.name : 'bus'} t={t} live={!!stormApi} onChange={(mode) => {
       if (mode === 'train') { journey.selectMode('train'); setScreen({ name: 'penn', railOnly: true }); }
       else if (mode === 'car' || mode === 'charge') setScreen({ name: mode });

@@ -476,6 +476,9 @@ main { flex: 1; padding-bottom: 24px; }
 /* Four tabs and Find a stop share one row: Find a stop is its magnifier there, its words kept for screen readers. On
    narrower phones the tab words stand alone. */
 @media (max-width: 379px) { .home-toolbar .travel-mode svg { display: none; } }
+/* A rider with no saved stop keeps the words Find a stop, so there the tabs are words alone too. */
+.four-tabs-words .travel-mode svg { display: none; }
+.four-tabs-words > .travel-mode, .four-tabs-words > .find-stop { flex: 1 0 auto; }
 .find-stop svg { display: none; }
 .app:not(.bilingual-buttons) .four-tabs > .travel-mode { flex: 1 1 0; }
 .app:not(.bilingual-buttons) .four-tabs > .find-stop { flex: 0 0 44px; min-width: 44px; display: grid; place-items: center; padding: 0; }
