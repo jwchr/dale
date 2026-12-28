@@ -117,7 +117,8 @@ test('exact locked trip uses the existing live poll and an official passed repor
   await page.getByRole('button', { name: /Wait at this stop.*Maple/ }).click();
   await expect.poll(async () => (await savedLock(page))?.session.phase).toBe('waiting');
   expect(requests).toHaveLength(1);
-  await page.clock.runFor(30_000);
+  // One report so far, so it asks again after 10 seconds.
+  await page.clock.runFor(10_000);
   const lock = page.locator('.bus-lock');
   await expect(lock).toContainText('The bus already passed Maple Ave');
   await expect(lock).toContainText('NJ Transit report · 5 sec ago');

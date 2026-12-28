@@ -49,19 +49,33 @@ describe('a bus on its road between reports', () => {
     expect(along(driveSpot(startDrive(heading(3990, AT), AT), AT + 60_000))).toBeCloseTo(4000, 3);
   });
   it('takes a report behind or ahead of the drawn bus without backing up or leaping', () => {
-    for (const next of [360 - 60, 360 + 60]) {
-      const first = startDrive(heading(0, AT), AT), now = AT + 30_000;
-      const second = startDrive(heading(next, now), now, { spot: driveSpot(first, now), drive: first });
+    // At its measured speed it is drawn 283 m on after 30 seconds at 27 mph, and 71 m on at 7 mph.
+    for (const [speed, next, age] of [[HALF_MILE_SPEED, 223, 0], [HALF_MILE_SPEED, 420, 0], [HALF_MILE_SPEED, 100, 15_000], [0.003, 20, 0], [0.003, 0, 12_000]] as const) {
+      const first = startDrive(heading(0, AT, speed), AT), now = AT + 30_000;
+      const second = startDrive(heading(next, now - age, speed), now, { spot: driveSpot(first, now), drive: first });
       let last = along(driveSpot(first, now));
       expect(along(driveSpot(second, now))).toBeCloseTo(last, 3);
-      for (let ms = 250; ms <= 25_000; ms += 250) {
+      for (let ms = 250; ms <= 45_000; ms += 250) {
         const m = along(driveSpot(second, now + ms));
         expect(m).toBeGreaterThanOrEqual(last - 1e-6);
         expect(m - last).toBeLessThan(3 * HALF_MILE_SPEED * 250);
         last = m;
       }
-      expect(last).toBeCloseTo(next + HALF_MILE_SPEED * coastMs(25_000), 3);
+      // The gap is closed, or nearly so for the slow ones.
+      expect(Math.abs(last - (next + speed * coastMs(45_000 + age)))).toBeLessThan(5);
     }
+  });
+  it('slides back when it has stopped, or when a crawl would take too long', () => {
+    for (const [speed, next] of [[0, 200], [0.002, 40]] as const) {
+      const first = startDrive(heading(0, AT), AT), now = AT + 30_000, spot = driveSpot(first, now);
+      const second = startDrive(heading(next, now, speed), now, { spot, drive: first });
+      expect(along(driveSpot(second, now))).toBeCloseTo(along(spot), 3);
+      expect(along(driveSpot(second, now + SETTLE_MAX_MS))).toBeCloseTo(next + speed * coastMs(SETTLE_MAX_MS), 3);
+    }
+  });
+  it('counts a gap past the end of the road from the end', () => {
+    const first = startDrive(heading(3900, AT), AT), now = AT + 30_000;
+    expect(startDrive(heading(3950, now, 0), now, { spot: driveSpot(first, now), drive: first }).gapM).toBeCloseTo(50, 6);
   });
   it('is drawn at once at a report too far away to have been driven', () => {
     const drive = startDrive(heading(3900, AT), AT, { spot: { lat: 40.8, lon: -74 } });

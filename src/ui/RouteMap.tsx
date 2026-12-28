@@ -266,16 +266,16 @@ export default function RouteMap({ stops, bus, others, you, dark, label, failedT
       (map.current?.getSource('others') as GeoJSONSource | undefined)?.setData(othersData(allOthers.current));
     };
     draw();
-    if (!motion || !packet.vehicles.length) return;
+    if (failed || !motion || !packet.vehicles.length) return;
     const step = (t: number) => { if (t - last >= OTHERS_FRAME_MS) { last = t; draw(); } frame = requestAnimationFrame(step); };
     frame = requestAnimationFrame(step);
     return () => cancelAnimationFrame(frame);
-  }, [othersKey, moving]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [othersKey, moving, failed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Keeps the camera on the bus. A zoom or turn the rider is still making is left alone until it ends. */
   function follow(m: MapLibreMap, at: { lat: number; lon: number }) {
     if (!chase) followBus(m, at, latest.current.stops, Math.max(13.5, m.getZoom()));
-    else if (!m.isMoving()) m.jumpTo({ center: [at.lon, at.lat], padding: { top: m.getContainer().clientHeight * 0.12, bottom: 0, left: 0, right: 0 } });
+    else if (!m.isMoving() && !(near(m.getCenter().lat, at.lat) && near(m.getCenter().lng, at.lon))) m.jumpTo({ center: [at.lon, at.lat], padding: { top: m.getContainer().clientHeight * 0.12, bottom: 0, left: 0, right: 0 } });
   }
 
   /** Takes a new report: the bus drives on along its road from wherever it is drawn, or glides to a report with no speed. */
@@ -292,16 +292,18 @@ export default function RouteMap({ stops, bus, others, you, dark, label, failedT
         glide.current = requestAnimationFrame(step);
       };
       const place = () => {
-        const { bearing, ...spot } = driveSpot(drive, appNow());
-        drawBus(m, spot, bearing);
-        if (following.current) follow(m, spot);
+        const { bearing, ...spot } = driveSpot(drive, appNow()), was = shown.current;
+        // A bus standing still is not drawn again; only the catch screen's camera still comes back to it after a zoom.
+        const still = !!was && !was.stale && !!marker.current && near(was.lat, spot.lat) && near(was.lon, spot.lon);
+        if (!still) drawBus(m, spot, bearing);
+        if (following.current && (chase || !still)) follow(m, spot);
       };
       place();
       glide.current = requestAnimationFrame(step);
       return;
     }
     driving.current = undefined;
-    const total = to ? glideTime(from, to, motion) : 0, turned = to && from && glideMeters(from, to) >= 15 ? bearingBetween(from, to) : undefined;
+    const total = to ? glideTime(from, to, motion) : 0, turned = to && !to.stale && from && glideMeters(from, to) >= 15 ? bearingBetween(from, to) : undefined;
     if (to && from && total) {
       // The bus glides in a straight line from the last report to this one and stops there (src/domain/busGlide.ts).
       // The camera follows it while the rider is following the bus.
@@ -344,7 +346,7 @@ export default function RouteMap({ stops, bus, others, you, dark, label, failedT
     if (pin.drawn === key) return;
     pin.drawn = key;
     const ratio = Math.min(3, Math.max(2, window.devicePixelRatio || 1)), context = pin.canvas.getContext('2d');
-    pin.canvas.dataset.quiet = String(quiet);
+    pin.canvas.dataset.quiet = String(quiet); pin.canvas.dataset.turn = String(turn);
     pin.canvas.width = pin.canvas.height = Math.round(BUS_PICTURE_PX * ratio);
     if (context) drawBusPicture(context, turn, lean, quiet, ratio);
   }
@@ -370,6 +372,8 @@ export default function RouteMap({ stops, bus, others, you, dark, label, failedT
   </div>}<div className="map-frame"><section className="route-map" ref={el} aria-label={label} data-camera={view} data-presentation={presentation} data-tilt={tilted ? '3d' : 'flat'} data-map-errors="0" />{chase && bus && view === 'manual' && <button type="button" className="map-back" onClick={back}>{text.close}</button>}</div></>;
 }
 
+/** The same place on the map, to about a centimeter. */
+const near = (a: number, b: number) => Math.abs(a - b) < 1e-7;
 /** Room around the bus and the stop on the tilted map; more at the bottom, where the map credit sits. */
 const TILT_FRAME = { top: 44, bottom: 64, left: 44, right: 44 };
 /** fitBounds sizes the view as if the map were flat, so on a tilted map a point near a close corner can land off the side: zoom out until all are on it. */

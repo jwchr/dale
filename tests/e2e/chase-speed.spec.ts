@@ -105,3 +105,36 @@ test('the bus drives on along its road between two reports, and never backs up f
   await page.clock.fastForward(2_000);
   await expect(screen.locator('.follow-map')).toContainText('Dale’s estimate between reports');
 });
+
+test('asks again after 10 seconds until a second report gives the bus a speed, then every 30', async ({ page }) => {
+  const bus = { meters: 500, at: NOW - 5_000 };
+  let asked = 0;
+  page.on('request', r => { if (r.url().includes('/v1/live?')) asked++; });
+  await follow(page, 'en', { moving: () => bus });
+  expect(asked).toBe(1);
+  bus.meters += 402.3; bus.at += 30_000;
+  const answer = page.waitForResponse('**/v1/live?**');
+  await page.clock.fastForward(26_000); await answer;
+  await expect(page.locator('.bus-check-speed .bus-check-num').first()).toHaveText(/^30\smph/);
+  await page.clock.fastForward(20_000);
+  expect(asked).toBe(2);
+  const next = page.waitForResponse('**/v1/live?**');
+  await page.clock.fastForward(11_000); await next;
+  expect(asked).toBe(3);
+});
+
+test('a bus whose GPS goes quiet turns gray where it was reported, still facing the way it drove', async ({ page }) => {
+  const bus = { meters: 500, at: NOW - 5_000 };
+  const screen = await follow(page, 'en', { moving: () => bus }), pin = screen.locator('canvas.map-bus');
+  await expect(pin).toHaveAttribute('data-quiet', 'false');
+  for (let i = 0; i < 2; i++) {
+    bus.meters += 402.3; bus.at += 30_000;
+    const answer = page.waitForResponse('**/v1/live?**');
+    await page.clock.fastForward(30_000); await answer;
+  }
+  await page.clock.fastForward(5_000);
+  const turn = await pin.getAttribute('data-turn');
+  for (let i = 0; i < 6; i++) await page.clock.fastForward(20_000);
+  await expect(pin).toHaveAttribute('data-quiet', 'true');
+  await expect(pin).toHaveAttribute('data-turn', turn!);
+});

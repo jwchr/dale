@@ -17,8 +17,7 @@ export const coastMs = (ageMs: number) => ageMs > 0 ? COAST_MS * (1 - Math.exp(-
 
 export const SETTLE_MIN_MS = 2_000;
 export const SETTLE_MAX_MS = 20_000;
-/** How long to work in a new report that lies `meters` from where the bus is drawn: slowly enough that a moving bus only
- *  speeds up or slows down, never backs up unless the gap is too big for that. */
+/** How long to work in a new report that lies `meters` from where the bus is drawn. */
 export function settleMs(meters: number, metersPerMs: number): number {
   const pace = Math.max(metersPerMs * 0.6, 0.008);
   return Math.min(SETTLE_MAX_MS, Math.max(SETTLE_MIN_MS, 1.5 * Math.abs(meters) / pace));
@@ -28,6 +27,26 @@ export function settleLeft(elapsedMs: number, totalMs: number): number {
   const k = totalMs > 0 ? Math.min(1, Math.max(0, elapsedMs / totalMs)) : 1;
   return 1 - k * k * (3 - 2 * k);
 }
+
+/**
+ * How a gap between the drawn place and a new report's own estimate is closed. A bus drawn behind catches up over `settle`.
+ * A moving bus drawn ahead slows to a crawl over its next stretch of driving, `from` to `until` in ms at its speed, so it
+ * never backs up (Jeff, Dec 28, 2026). Only when that would take too long, or it has stopped, does it slide back.
+ */
+export interface Closing { startedAt: number; settle: number; from?: number; until?: number }
+const CRAWL = 0.75, CRAWL_MAX_MS = 45_000;
+export function closing(aheadM: number, gapM: number, metersPerMs: number, now: number, travel: number): Closing {
+  const crawl = aheadM > 0 && metersPerMs > 0 ? Math.abs(gapM) / (CRAWL * metersPerMs) : Infinity;
+  return crawl <= CRAWL_MAX_MS ? { startedAt: now, settle: 0, from: travel, until: travel + crawl } : { startedAt: now, settle: settleMs(gapM, metersPerMs) };
+}
+/** The share of the gap still open, from 1 down to 0, after `travel` ms at the bus's speed. */
+export const openShare = ({ startedAt, settle, from, until }: Closing, now: number, travel: number) =>
+  from === undefined || until === undefined ? settleLeft(now - startedAt, settle) : 1 - Math.min(1, Math.max(0, (travel - from) / (until - from)));
+/** How far of a gap across the map lies ahead, the way the bus faces. */
+export const aheadMeters = (gap: Spot, lat: number, bearing: number) => {
+  const turn = bearing * Math.PI / 180;
+  return gap.lat * PER_DEGREE * Math.cos(turn) + gap.lon * PER_DEGREE * Math.cos(lat * Math.PI / 180) * Math.sin(turn);
+};
 
 /** One road or straight line, as [lat, lon, meters along it]. */
 export type Line = readonly (readonly [number, number, number])[];
@@ -47,7 +66,7 @@ export function lineBearing(line: Line, meters: number): number {
   return bearingBetween(spotAt(line, at - 15), spotAt(line, at + 15));
 }
 
-export interface Drive { to: Heading; startedAt: number; settle: number; /** Gap left to close: along the same road, or across the map. */ gapM?: number; gap?: Spot }
+export interface Drive extends Closing { to: Heading; /** Gap left to close: along the same road, or across the map. */ gapM?: number; gap?: Spot }
 const PER_DEGREE = 111_320;
 const metersBetween = (a: Spot, b: Spot) => Math.hypot((b.lat - a.lat) * PER_DEGREE, (b.lon - a.lon) * PER_DEGREE * Math.cos(a.lat * Math.PI / 180));
 const expected = (h: Heading, now: number) => h.meters + h.metersPerMs * coastMs(now - h.at);
@@ -56,22 +75,27 @@ export const JUMP_M = 1_500;
 
 /** Start using a new report, from wherever the bus is drawn right now. */
 export function startDrive(to: Heading, now: number, drawn?: { spot: Spot; drive?: Drive }): Drive {
-  const plain = { to, startedAt: now, settle: 0 };
+  const plain = { to, startedAt: now, settle: 0 }, travel = coastMs(now - to.at);
   if (!drawn) return plain;
   const target = expected(to, now), place = spotAt(to.line, target);
   if (metersBetween(drawn.spot, place) > JUMP_M) return plain;
+  const ahead = (gap: Spot) => aheadMeters(gap, place.lat, lineBearing(to.line, target));
   if (drawn.drive?.to.line === to.line) {
-    const { gap, startedAt, settle } = drawn.drive, gapM = driveMeters(drawn.drive, now) - target, left = settleLeft(now - startedAt, settle);
+    // Past the end of the road it is drawn at the end.
+    const { gap } = drawn.drive, meters = Math.min(to.line[to.line.length - 1]![2], driveMeters(drawn.drive, now)), gapM = meters - target, left = driveShare(drawn.drive, now);
     // What is still open of a gap across the map comes along, so the bus goes on from exactly where it is drawn.
     const still = gap && left ? { lat: gap.lat * left, lon: gap.lon * left } : undefined;
-    return { ...plain, gapM, gap: still, settle: Math.max(settleMs(gapM, to.metersPerMs), still ? settle * left : 0) };
+    const across = still ? metersBetween(place, { lat: place.lat + still.lat, lon: place.lon + still.lon }) : 0;
+    return { to, gapM, gap: still, ...closing(gapM + (still ? ahead(still) : 0), Math.abs(gapM) + across, to.metersPerMs, now, travel) };
   }
-  return { ...plain, gap: { lat: drawn.spot.lat - place.lat, lon: drawn.spot.lon - place.lon }, settle: settleMs(metersBetween(drawn.spot, place), to.metersPerMs) };
+  const gap = { lat: drawn.spot.lat - place.lat, lon: drawn.spot.lon - place.lon };
+  return { to, gap, ...closing(ahead(gap), metersBetween(drawn.spot, place), to.metersPerMs, now, travel) };
 }
-const driveMeters = (d: Drive, now: number) => expected(d.to, now) + (d.gapM ?? 0) * settleLeft(now - d.startedAt, d.settle);
+const driveShare = (d: Drive, now: number) => openShare(d, now, coastMs(now - d.to.at));
+const driveMeters = (d: Drive, now: number) => expected(d.to, now) + (d.gapM ?? 0) * driveShare(d, now);
 
 export function driveSpot(d: Drive, now: number): Spot & { bearing: number } {
-  const meters = driveMeters(d, now), spot = spotAt(d.to.line, meters), left = d.gap ? settleLeft(now - d.startedAt, d.settle) : 0;
+  const meters = driveMeters(d, now), spot = spotAt(d.to.line, meters), left = d.gap ? driveShare(d, now) : 0;
   return { lat: spot.lat + (d.gap?.lat ?? 0) * left, lon: spot.lon + (d.gap?.lon ?? 0) * left, bearing: lineBearing(d.to.line, meters) };
 }
 

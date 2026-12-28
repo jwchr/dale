@@ -48,6 +48,26 @@ it('never hops a moving bus back to its reported place when a report comes in (J
   expect(most).toBeLessThan(0.0001);
 });
 
+it('slows a bus drawn ahead of a new report instead of backing it up, on slow streets too', () => {
+  // About 13 mph, then a report 45 meters short of where it is drawn.
+  const step = 0.0016, fixes = [40.9, 40.9 + step, 40.9 + step * 1.45].map((lat, i) => north(lat, AT + i * 30_000));
+  const one = startFleetMotion(packet([fixes[0]!]), packet([fixes[1]!]), fixes[1]!.at), now = fixes[2]!.at, [drawn] = fleetMotion(one, now);
+  const two = startFleetMotion(packet([fixes[1]!], now), packet([fixes[2]!], now), now, one, [drawn!]);
+  expect(drawn!.lat).toBeGreaterThan(fixes[2]!.lat + 0.0003);
+  let last = drawn!.lat;
+  for (let ms = 250; ms <= 30_000; ms += 250) {
+    const { lat } = fleetMotion(two, now + ms)[0]!;
+    expect(lat).toBeGreaterThanOrEqual(last - 1e-12);
+    last = lat;
+  }
+});
+
+it('pays no heed to a report older than the one it shows', () => {
+  const motion = startFleetMotion(previous, newest, SECOND.at), now = SECOND.at + 10_000;
+  const late = startFleetMotion(newest, packet([FIRST], now), now, motion, fleetMotion(motion, now));
+  expect(fleetMotion(late, now + 5_000)).toEqual(fleetMotion(motion, now + 5_000));
+});
+
 it('holds a bus where it is drawn once a newer report repeats its place', () => {
   const motion = startFleetMotion(previous, newest, SECOND.at);
   const again: FleetVehicle = { ...SECOND, at: SECOND.at + 30_000 };
