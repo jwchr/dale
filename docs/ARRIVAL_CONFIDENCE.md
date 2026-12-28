@@ -69,7 +69,7 @@ Not enough evidence yet:
   "query": { "route": "165T", "direction": 0, "stopId": "1", "scheduled": "07:00", "dayType": "weekday" } }
 ```
 
-Every answer from the history by day also names what it was compared with (next paragraph): `compared` is `ordinary`, or the key of the holiday or Christmas-week group (`named:Black Friday`-style keys, fixed in `src/domain/dayGroup.ts`). `stormDate` is today's date when a storm warning was in force today.
+Every answer from the history by day also names what it was compared with (next paragraph): `compared` is `ordinary`, or the fixed key of the day's group (`named:black-friday`, `christmas-week:weekday`; `src/domain/dayGroup.ts`). `stormDate` is today's date when a storm warning was in force today.
 
 **Like with like (`docs/plans/2026-12-04-unusual-days.md`).** The ordinary question counts only ordinary dates without a storm or flood warning; holidays, Christmas week and storm days are in no count, no record and not in `scheduledDays`. A question with `date` counts every bus of that hour at the stop on the same named or Christmas-week days of past seasons, says how many seasons (`pastSeasons`), and needs 5 buses. A date whose weather is not known, today included until 10 PM, is left out. Nothing is deleted: the rule works when the question is read.
 
