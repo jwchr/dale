@@ -10,7 +10,7 @@ const packed = (value: unknown) => new Response(gzipSync(JSON.stringify(value)))
 const links = { 'ns:getDataResponse': { return: { dataResponse: { links: { link: [
   { ID: 11, Name: 'I-80 East from Exit 60 to Exit 64', Length: 5 },
   { ID: 12, Name: 'I-95 North at the bridge\n::error::made up', Length: 4 },
-  { ID: 13, Name: 'Long Island Expressway', Length: 9 },
+  { ID: 13, Name: 'Long Island Expressway', RoadName: 'Made-up::Turnpike', Length: 9 },
 ] } } } } };
 const times = () => ({ 'ns:getDataResponse': { return: { dataResponse: { linkConditions: { StatusId: 0, linkCondition: [
   { ID: 11, Speed: 87, TravelTime: 101, asOf: soon() }, { ID: 12, Speed: 53, TravelTime: 250, asOf: soon(40) }, { ID: 13, Speed: 50, TravelTime: 506, asOf: soon() },
@@ -31,6 +31,7 @@ describe('the TRANSCOM check', () => {
     expect(code).toBe(0);
     expect(lines).toContain('Road links: 3. With a time from the last 15 minutes: 2.');
     expect(lines).toContain('Links that name a road on the way: 2');
+    expect(lines.slice(lines.indexOf('Roads: 2'), lines.indexOf('Roads: 2') + 3)).toEqual(['Roads: 2', 'Made-up Turnpike: 1 live of 1', 'no name: 1 live of 2']);
     expect(lines).toContain('live  11  I-80 East from Exit 60 to Exit 64');
     expect(lines.find(line => line.includes('  12  '))).toBe('no time  12  I-95 North at the bridge error made up');
     expect(text).not.toMatch(/Long Island|\b87\b|\b101\b/);

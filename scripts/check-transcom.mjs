@@ -79,6 +79,15 @@ export async function checkTranscom({ username, password }, fetchImpl, log, now 
   log(`Road links: ${links.length}. With a time from the last 15 minutes: ${links.filter(({ id }) => isFresh(id)).length}.`);
   log(`Link fields: ${plain(Object.keys(links[0].row).join(', '), 600)}`);
   log(`Time fields: ${plain(Object.keys([...times.values()][0]).join(', '), 600)}`);
+  // Every road by name, so one that goes by another name (a turnpike, a parkway) is not missed.
+  const roads = new Map();
+  for (const { id, row } of links) {
+    const name = plain(row.RoadName ?? 'no name', 60), road = roads.get(name) ?? { links: 0, live: 0 };
+    roads.set(name, { links: road.links + 1, live: road.live + (isFresh(id) ? 1 : 0) });
+  }
+  log(`Roads: ${roads.size}`);
+  for (const [name, { links: all, live }] of [...roads].sort(([a], [b]) => a.localeCompare(b)).slice(0, 300)) log(`${name}: ${live} live of ${all}`);
+  if (roads.size > 300) log(`${roads.size - 300} more roads are not listed.`);
   const ours = links.filter(({ row }) => ROADS.test(words(row)));
   log(`Links that name a road on the way: ${ours.length}`);
   for (const { id, row } of ours.slice(0, 400)) log(`${isFresh(id) ? 'live' : 'no time'}  ${plain(id, 20)}  ${plain(words(row), 220)}`);
