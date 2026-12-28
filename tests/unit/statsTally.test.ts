@@ -337,6 +337,26 @@ it('reads a report time only from rows Dale built itself', () => {
   expect(tally.snapshot(start + 60_000).regions.nj?.now).toBe(0);
 });
 
+it('times main-feed distance report to report, and names the feed the fleet came from', () => {
+  const start = at('08:00:00'), tally = createStatsTally({ now: start });
+  const reported = (lon: number, seenAt: number) => [{ ...bus('1', lon), reportedAt: seenAt }];
+  tally.addVehicleRows([bus('1')], start);
+  expect(tally.fleet(start)?.source).toBe('NJ Transit BUSDV2');
+  tally.addVehicleRows(reported(0.1, start + 20_000), start + 90_000, true);
+  // 1.38 miles between two reports 30 seconds apart is no bus, however late the answers came.
+  tally.addVehicleRows(reported(0.12, start + 50_000), start + 120_000, true);
+  expect(tally.snapshot(start + 120_000).regions.nj?.miles).toBe(0);
+  expect(tally.fleet(start + 120_000)?.source).toBe('NJ Transit');
+  const again = createStatsTally({ now: start + 120_000 });
+  expect(again.restore(tally.serialize())).toBe(true);
+  expect(again.fleet2(start + 120_000)?.sources.bus?.source).toBe('NJ Transit');
+  // 0.69 miles in the next minute is one.
+  again.addVehicleRows(reported(0.13, start + 110_000), start + 150_000, true);
+  expect(again.snapshot(start + 150_000).regions.nj?.miles).toBe(1);
+  again.addVehicleRows([bus('1', 0.13)], start + 180_000);
+  expect(again.fleet(start + 180_000)?.source).toBe('NJ Transit BUSDV2');
+});
+
 it('keeps a light rail car at its newer place, and a bus on its route through a report that names none', () => {
   const start = at('08:00:00'), tally = createStatsTally({ now: start });
   const seen = (now: number) => tally.fleet(now)?.vehicles.map(v => [v.kind, v.route, v.lon, v.at]);
@@ -360,11 +380,11 @@ it('keeps a report\'s own time, and never swaps a place for an older one', () =>
   // The main feed still names a report from before the list's answer: the bus stays where the list had it.
   tally.addVehicleRows([reported(0.09, start - 40_000)], start + 30_000, true);
   expect(seen(start + 30_000)).toEqual([[0.1, start]]);
-  tally.addVehicleRows([reported(0.105, start + 10_000)], start + 60_000, true);
-  expect(seen(start + 60_000)).toEqual([[0.105, start + 10_000]]);
+  tally.addVehicleRows([reported(0.105, start + 40_000)], start + 60_000, true);
+  expect(seen(start + 60_000)).toEqual([[0.105, start + 40_000]]);
   // It leaves the map two minutes after its own report, not after the answer.
-  expect(seen(start + 115_000)).toEqual([[0.105, start + 10_000]]);
-  expect(seen(start + 131_000)).toEqual([]);
+  expect(seen(start + 145_000)).toEqual([[0.105, start + 40_000]]);
+  expect(seen(start + 161_000)).toEqual([]);
   // A report time ahead of its answer counts as the answer's own.
   tally.addVehicleRows([reported(0.11, start + 95_000)], start + 90_000, true);
   expect(seen(start + 90_000)).toEqual([[0.11, start + 90_000]]);

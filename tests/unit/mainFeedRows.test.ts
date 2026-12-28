@@ -15,6 +15,12 @@ it('leaves out a bus with an old report, no number or no place', () => {
   ], { timestamp: s }), NOW);
   expect(rows?.map(r => r.VehicleID)).toEqual(['bus-A']);
 });
+it('keeps the newest report of a bus named twice, in either order', () => {
+  const old = { id: 'a', vehicle: vehicle({ timestamp: s - 90, position: { latitude: 40.8, longitude: -74 } }) }, fresh = { id: 'b', vehicle: vehicle({ timestamp: s - 10 }) };
+  for (const order of [[old, fresh], [fresh, old]]) {
+    expect(mainFeedRows(binaryFeed(order, { timestamp: s }), NOW)).toEqual([expect.objectContaining({ VehicleLat: '40.89000', reportedAt: NOW - 10_000 })]);
+  }
+});
 it('says nothing for an old answer, one with no current bus, or one it cannot read', () => {
   expect(mainFeedRows(binaryFeed([{ id: 'a', vehicle: vehicle() }], { timestamp: s - 121 }), NOW)).toBeUndefined();
   expect(mainFeedRows(binaryFeed([], { timestamp: s }), NOW)).toBeUndefined();

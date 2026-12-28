@@ -18,14 +18,17 @@ export function mainFeedRows(bytes: Uint8Array, receivedAt: number): Record<stri
       return at > 0 && at <= receivedAt + CLOCK_SKEW_MS && receivedAt - at <= LIVE_MAX_AGE_MS;
     };
     if (!current(header.timestamp)) return;
-    const rows = entity.flatMap(({ vehicle }) => {
+    // One row a bus: if the feed names a bus twice, its newest report.
+    const rows = new Map<string, Record<string, unknown> & { reportedAt: number }>();
+    for (const { vehicle } of entity) {
       const id = vehicle?.vehicle?.id, place = vehicle?.position;
-      if (!vehicle || !id?.trim() || !place || !current(vehicle.timestamp)) return [];
+      if (!vehicle || !id?.trim() || !place || !current(vehicle.timestamp)) continue;
       const row = { VehicleID: id, VehicleLat: place.latitude.toFixed(5), VehicleLong: place.longitude.toFixed(5), VehicleRoute: vehicle.trip?.routeId ?? '', reportedAt: Number(vehicle.timestamp) * 1000 };
       // A place the count would refuse (0,0 or off the globe) is no report: an answer of only those must leave the gap showing.
-      return locationFix(row) ? [row] : [];
-    });
+      const held = rows.get(id);
+      if (locationFix(row) && !(held && held.reportedAt >= row.reportedAt)) rows.set(id, row);
+    }
     // An answer with no current bus cannot say the roads are empty.
-    return rows.length ? rows : undefined;
+    return rows.size ? [...rows.values()] : undefined;
   } catch { return; }
 }
