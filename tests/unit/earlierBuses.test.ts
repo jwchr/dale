@@ -260,7 +260,7 @@ it('keeps the buses that already left today through a schedule switch, except tr
   }
 });
 
-it('reads its own polls from before a rollback when the schedule comes back', () => {
+it('says there is a gap when a rollback skipped polls the returning schedule never saved', () => {
   const h = harness(); // 'ctx' is the older schedule
   h.insert(at('07:03'), [sample(0, '07:03')]);
   h.projection.fold(at('07:03'), () => true);
@@ -269,11 +269,11 @@ it('reads its own polls from before a rollback when the schedule comes back', ()
   h.insert(at('07:44'), []);
   const older = new EarlierBuses(h.storage, ds, 'ctx');
   older.fold(at('07:44'), () => true);
-  expect(older.answer(query, at('07:44'))!.items).toEqual([]);
+  expect(older.answer(query, at('07:44'))).toMatchObject({ gap: true, items: [] });
   h.insert(at('07:45'), [], 'new');
   const back = new EarlierBuses(h.storage, ds, 'new');
   back.fold(at('07:45'), () => true);
-  expect(back.answer(query, at('07:45'))).toMatchObject({ coverageStart: at('07:03'), gap: true, items: [{ route: '165' }] });
+  expect(back.answer(query, at('07:45'))).toMatchObject({ coverageStart: at('07:03'), gap: true, items: [] });
 });
 
 it('does not carry a list from another day through a schedule switch', () => {

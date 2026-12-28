@@ -75,17 +75,14 @@ export class EarlierBuses {
     try {
       const own = this.read();
       if (own && localYmd(own.through, this.ds.meta.timezone) === today) this.nextAt = now + INTERVAL;
+      const state = own ?? this.carried(today);
       let next: Checkpoint;
-      let state = own;
       if (state) next = { ...state, trips: structuredClone(state.trips) };
       else {
         const oldest = this.storage.sql.exec('SELECT MIN(attempt) AS a FROM dale_history_batches WHERE context_key=?', this.context).toArray()[0]?.a;
         if (oldest === null || oldest === undefined) return;
-        const start = Number(oldest);
-        state = this.carried(today);
-        // A schedule that comes back after a rollback also reads its own polls from before the rollback.
-        next = state ? { ...state, trips: structuredClone(state.trips), checkpoint: Math.min(state.checkpoint, start - 1) }
-          : { v: 1, context: this.context, checkpoint: start - 1, coverageStart: start, through: start, gap: false, trips: {} };
+        next = { v: 1, context: this.context, checkpoint: Number(oldest) - 1,
+          coverageStart: Number(oldest), through: Number(oldest), gap: false, trips: {} };
       }
       const rows = this.storage.sql.exec('SELECT attempt,context_key,body FROM dale_history_batches WHERE attempt>? ORDER BY attempt LIMIT ?', next.checkpoint, EARLIER_BATCHES).toArray();
       if (!rows.length) return;
