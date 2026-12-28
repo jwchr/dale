@@ -19,9 +19,9 @@ const latest = (upper = 50, backup = false): LatestResponse => {
       description: 'NJ DOT - STMC: Delays on I-95 local lanes northbound North of Exit 69 - I-80 (Teaneck Twp) to George Washington Bridge (Fort Lee) all lanes open to traffic 3 mile delay due to volume' }] : []), source('activeConstruction', []), source('crossingAlerts', []),
   ] };
 };
-/** Usually 15 minutes, 40 from 8 to 9 AM on Wednesdays, and nothing known about Sundays. */
+/** Usually 15 minutes, 40 from 8 to 9 AM on Wednesdays, too few Saturdays for a range, and nothing known about Sundays. */
 const forecast = (): ForecastResponse => {
-  const week = Array.from({ length: 7 }, (_, weekday) => Array.from({ length: 48 }, (_, slot): Guess | null => weekday === 6 ? null : weekday === 2 && slot === 16 ? [30, 40, 60] : [12, 15, 20]));
+  const week = Array.from({ length: 7 }, (_, weekday) => Array.from({ length: 48 }, (_, slot): Guess | null => weekday === 6 ? null : weekday === 5 ? [15, 15, 15] : weekday === 2 && slot === 16 ? [30, 40, 60] : [12, 15, 20]));
   const crossings = Object.fromEntries((['upper', 'lower', 'lincoln', 'holland'] as const).flatMap(id => (['ToNY', 'ToNJ'] as const).map(way => [`${id}-${way}` as CrossingKey, week])));
   return { v: 1, at: now, from: '20261007', to: '20261103', dates: 26, crossings };
 };
@@ -96,6 +96,11 @@ test('another day shows its usual hours, and a day with nothing saved says so', 
   await expect(hours(page)).toHaveCount(19);
   await expect(hours(page).first()).toContainText('5 AM');
   await expect(hours(page).first().locator('td').first()).toHaveText('15 12–20');
+  await expect(page.getByText(carStrings.en.aheadRange)).toBeVisible();
+  await page.getByRole('button', { name: 'Saturday', exact: true }).click();
+  await expect(hours(page).first().locator('td').first()).toHaveText('15');
+  await expect(page.getByText(carStrings.en.aheadRange)).toHaveCount(0);
+  await expect(page.getByText(carStrings.en.aheadPlain)).toBeVisible();
   await page.getByRole('button', { name: 'Tunnels', exact: true }).click();
   await expect(page.locator('.car-hours thead')).toContainText('Lincoln Tunnel');
   await page.getByRole('button', { name: 'Sunday', exact: true }).click();
