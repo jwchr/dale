@@ -16,11 +16,14 @@ export function yourPrices(): YourPrices {
   } catch { return {}; } // Private mode, or damaged: as if none were typed.
 }
 
-/** All of them with this one put in, or taken out, and whether the phone kept it. Read again first, so another open Dale loses nothing. */
+/** False once the phone has refused to keep one: until it keeps one again, what is on screen counts too. */
+let keeps = true;
+/** All of them with this one put in, or taken out, and whether the phone kept it. What the phone holds is read again first, so what another open Dale added or removed stands. */
 export function keepYourPrice(all: YourPrices, id: string, price: YourPrice | undefined): { all: YourPrices; kept: boolean } {
-  const next = Object.fromEntries(Object.entries({ ...all, ...yourPrices() }).filter(([other]) => other !== id));
+  const next = Object.fromEntries(Object.entries(keeps ? yourPrices() : { ...all, ...yourPrices() }).filter(([other]) => other !== id));
   if (price) next[id] = price;
-  try { localStorage.setItem(KEPT, JSON.stringify(next)); return { all: next, kept: true }; } catch { return { all: next, kept: false }; }
+  try { localStorage.setItem(KEPT, JSON.stringify(next)); keeps = true; } catch { keeps = false; }
+  return { all: next, kept: keeps };
 }
 
 /** What someone typed, in dollars and whole cents. Over $5 is cents typed as dollars, or a whole bill, so it is asked for again. */

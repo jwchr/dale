@@ -112,8 +112,11 @@ const mine = (patch: Partial<Charger>, price = 0.45, at = now, per: 'kWh' | 'min
 
 it('puts a price you saw first, and keeps the list\u2019s own price and every fee', () => {
   expect(mine({ price: 0.5, tags: ['$0.99 session fee'], extras: ['Plus $0.99 session fee'] })).toEqual({ big: '$0.45', unit: '/kWh', old: '', rank: 0.45,
-    note: 'You saw this Dec 28 · $0.99 session fee', more: 'The list says $0.50/kWh. Plus $0.99 session fee. Checked Dec 27' });
-  expect(mine({ price: null, seen: '' }, 0)).toEqual({ big: 'Free', unit: '', old: '', rank: 0, note: 'You saw this Dec 28', more: '' });
+    note: 'You saw this Dec 28 · $0.99 session fee', next: '', more: 'The list says $0.50/kWh. Plus $0.99 session fee. Checked Dec 27' });
+  expect(mine({ price: null, seen: '' }, 0)).toEqual({ big: 'Free', unit: '', old: '', rank: 0, note: 'You saw this Dec 28', next: '', more: '' });
+  // The list's next price goes under Details with the list's own: beside theirs it would promise a change to it.
+  expect(mine({ price: 0.6, times: night, until: now + 1e9, tags: ['Varies by time', 'Idle fee'] })).toMatchObject({ big: '$0.45', unit: '/kWh',
+    note: 'You saw this Dec 28 · Varies by time · Idle fee', more: 'The list says $0.30/kWh now, $0.60 from 8 AM. Checked Dec 27' });
   expect(mine({ price: 0.6, top: true }).more).toMatch(/^The list says up to \$0\.60\/kWh\. /);
   expect(mine({ closed: true }).rank).toBe(Infinity);
   expect(mine({ price: null, perMin: 0.3 }, 0.4, now, 'min')).toMatchObject({ big: '$0.40', unit: '/min', rank: Infinity });
@@ -150,10 +153,16 @@ it('keeps the prices you saw on this phone, drops damaged ones, and says when th
     store.set(key, JSON.stringify({ a: good, b: { ...good, price: 0.3 } })); // saved by another open Dale
     expect(Object.keys(keepYourPrice({ a: good }, 'c', good).all).sort()).toEqual(['a', 'b', 'c']);
     expect(Object.keys(keepYourPrice(yourPrices(), 'a', undefined).all).sort()).toEqual(['b', 'c']);
+    store.delete(key); // another open Dale removed them all
+    expect(Object.keys(keepYourPrice({ a: good, b: good }, 'c', good).all)).toEqual(['c']);
     store.set(key, JSON.stringify({ a: good, b: { ...good, price: '0.3' }, c: { ...good, price: 9 }, d: null, e: { ...good, at: 1e99 }, f: { ...good, per: 'mile' } }));
     expect(yourPrices()).toEqual({ a: good });
     for (const damaged of ['{', 'null', '5']) { store.set(key, damaged); expect(yourPrices()).toEqual({}); }
     vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => { throw new Error('full'); } });
     expect(keepYourPrice({}, 'a', good)).toEqual({ all: { a: good }, kept: false });
+    expect(Object.keys(keepYourPrice({ a: good }, 'b', good).all)).toEqual(['a', 'b']); // both still show until Dale closes
+    vi.stubGlobal('localStorage', phone);
+    store.clear();
+    expect(keepYourPrice({ a: good, b: good }, 'c', good)).toEqual({ all: { a: good, b: good, c: good }, kept: true }); // and are kept once the phone can
   } finally { vi.unstubAllGlobals(); }
 });
