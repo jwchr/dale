@@ -1,5 +1,6 @@
 import { ArrivalConfidence, CATCH_UP_MS, MAX_CONFIDENCE_BYTES } from '../../worker/arrival-confidence';
 import { A_LIMIT, B_LIMIT } from '../../worker/history-archive';
+import type { HistoryStorage } from '../../worker/history-journal';
 import { scheduleCopies } from '../../worker/schedule-copy';
 import { DatabaseSync } from 'node:sqlite';
 import { gzipSync } from 'node:zlib';
@@ -8,7 +9,7 @@ import { FOLD_MS } from '../../worker/arrival-confidence';
 import { parseBackfillLease } from '../../src/domain/backfillLease';
 import { ArrivalBackfill } from '../../worker/arrival-backfill';
 import { createFeedClass, createRouter } from '../../worker/service';
-import { addToCell, cellId, rowId, type ConfidenceCell, type ConfidenceKey } from '../../src/domain/arrivalConfidence';
+import { cellId, type ArrivalEvent, type ConfidenceCell, type ConfidenceKey } from '../../src/domain/arrivalConfidence';
 import * as arrivalDomain from '../../src/domain/arrivalConfidence';
 import { archive, at, body, databases, harness, insert, record } from '../helpers/arrivalHistory';
 import { liveDataset as ds, NOW } from '../helpers/liveBus';
@@ -24,18 +25,13 @@ const morning = (db: DatabaseSync, date: string, late = '07:03') => {
 };
 const PRIVATE = /SECRET|40\.91|74\.05|T1@|vehicle|"lat"|"lon"|tripInstance|v1\/20/;
 
-function seedPool(db: DatabaseSync) {
-  const makeCell = (k: ConfidenceKey, dates: string[]) => dates.reduce<ConfidenceCell | undefined>((cell, serviceDate) =>
-    addToCell(cell, { key: k, serviceDate, arrivedAt: at(serviceDate, '07:03') + (k.schedMinute - key.schedMinute) * 60_000, delaySeconds: 180 }), undefined)!;
-  const neighbor = { ...key, schedMinute: 435 }, otherStop = { ...neighbor, stopId: '3' };
-  const readySibling = { ...key, schedMinute: 450 };
-  const cells = { [cellId(key)]: makeCell(key, WEEKDAYS.slice(0, 3)), [cellId(neighbor)]: makeCell(neighbor, WEEKDAYS.slice(2, 5)),
-    [cellId(otherStop)]: makeCell(otherStop, WEEKDAYS), [cellId(readySibling)]: makeCell(readySibling, WEEKDAYS) };
-  const { route, direction, dayType, hour } = rowId(key);
-  const insert = db.prepare('INSERT INTO dale_arrival_rows(route,direction,day_type,hour,body) VALUES(?,?,?,?,?)');
-  insert.run(route, direction, dayType, hour, JSON.stringify({ v: 1, cells }));
-  const outsideHour = { ...key, schedMinute: 480 };
-  insert.run(route, direction, dayType, hour + 1, JSON.stringify({ v: 1, cells: { [cellId(outsideHour)]: makeCell(outsideHour, WEEKDAYS) } }));
+/** The same arrivals in both histories, the way a fold saves them. */
+function seedPool(storage: HistoryStorage) {
+  const arrivals = (k: ConfidenceKey, dates: string[]) => dates.map((serviceDate): ArrivalEvent => ({ key: k, serviceDate, delaySeconds: 180, serviceId: 'WK', schedSecond: 0,
+    how: 'stop-call', arrivedAt: at(serviceDate, '07:03') + (k.schedMinute - key.schedMinute) * 60_000 }));
+  const neighbor = { ...key, schedMinute: 435 };
+  expect(new ArrivalConfidence(storage, ds, 'ctx').apply([...arrivals(key, WEEKDAYS.slice(0, 3)), ...arrivals(neighbor, WEEKDAYS.slice(2, 5)), ...arrivals({ ...neighbor, stopId: '3' }, WEEKDAYS),
+    ...arrivals({ ...key, schedMinute: 450 }, WEEKDAYS), ...arrivals({ ...key, schedMinute: 480 }, WEEKDAYS)], NOW, () => true)).not.toBe(false);
 }
 
 describe('live fold inside the collector', () => {
@@ -193,12 +189,22 @@ describe('live fold inside the collector', () => {
 
 describe('public arrival confidence endpoint', () => {
   const query = 'route=165&stop=1&dir=0&sched=07:00&day=weekday';
-  it('answers from exactly one row and performs no write with or without pooling', () => {
+  it('answers from the history by day alone and performs no write with or without pooling', () => {
     const h = harness();
-    seedPool(h.db);
+    seedPool(h.storage);
     const sql = vi.spyOn(h.storage.sql, 'exec');
     expect(h.confidence.answer(key)).toMatchObject({ state: 'insufficient', samples: 3 });
     expect(h.confidence.answer(key, true)).toMatchObject({ state: 'ready', scope: 'hour', hour: 7, samples: 6, days: 5 });
+    const asked = sql.mock.calls.map(([q]) => q);
+    expect(asked.some(q => q.includes('dale_arrival_days'))).toBe(true);
+    for (const q of asked) { expect(q).toMatch(/^SELECT /); expect(q).not.toContain('dale_arrival_rows'); }
+  });
+  it('can go back to the old table, which still holds the same arrivals', () => {
+    const h = harness();
+    seedPool(h.storage);
+    const old = new ArrivalConfidence(h.storage, ds, 'ctx', undefined, false), sql = vi.spyOn(h.storage.sql, 'exec');
+    expect(old.answer(key)).toMatchObject({ state: 'insufficient', samples: 3 });
+    expect(old.answer(key, true)).toMatchObject({ state: 'ready', scope: 'hour', hour: 7, samples: 6, days: 5 });
     expect(sql.mock.calls).toEqual(Array.from({ length: 2 }, () => [
       'SELECT body FROM dale_arrival_rows WHERE route=? AND direction=? AND day_type=? AND hour=?', '165', 0, 'weekday', 7,
     ]));
@@ -250,7 +256,7 @@ describe('public arrival confidence endpoint', () => {
     expect(await answer.json()).toEqual({ v: 1, state: 'insufficient', samples: 0, minimumSamples: 5,
       query: { route: '165', direction: 0, stopId: '1', scheduled: '07:00', dayType: 'weekday' } });
     expect((await object.fetch(new Request('https://do.test/v1/arrival-confidence?route=165'))).status).toBe(400);
-    seedPool(db);
+    seedPool(storage);
     const router = createRouter(ds);
     const env = { ARRIVAL_CONFIDENCE: 'public', FEED: { idFromName: () => 'one', get: () => object } };
     const sql = vi.spyOn(storage.sql, 'exec');
@@ -262,7 +268,7 @@ describe('public arrival confidence endpoint', () => {
     expect(JSON.parse(pooledBody)).toMatchObject({ state: 'ready', scope: 'hour', hour: 7, samples: 6, days: 5 });
     expect(pooledBody).not.toMatch(/"(?:worst|best|earliest|trips|arrivedAt)"/);
     expect(pooledBody).not.toMatch(PRIVATE);
-    expect(sql.mock.calls.map(([q]) => q)).toEqual(Array(2).fill('SELECT body FROM dale_arrival_rows WHERE route=? AND direction=? AND day_type=? AND hour=?'));
+    for (const [q] of sql.mock.calls) { expect(q).toMatch(/^SELECT /); expect(q).not.toContain('dale_arrival_rows'); }
     const health = await (await object.fetch(new Request('https://do.test/v1/collection'))).json() as { arrivalConfidence: Record<string, unknown> };
     expect(health.arrivalConfidence).toMatchObject({ available: true, minimumSamples: 5, backfill: { configured: false } });
     expect(health.arrivalConfidence).not.toHaveProperty('continuity');
