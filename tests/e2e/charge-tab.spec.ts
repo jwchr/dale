@@ -51,7 +51,15 @@ test('starts from the phone, cheapest right now first, with the drive on every c
   await expect(cards(page).first()).toContainText('$0.31/kWh now');
   await expect(cards(page).first()).toContainText('$0.52 from 4 PM');
   await expect(cards(page).nth(1)).toContainText('$0.45–$0.60/kWh');
-  await expect(cards(page).nth(1)).toContainText('mi by car');
+  await expect(cards(page).nth(1).locator('summary')).toContainText(/\d\.\d mi/);
+  // The price, the miles and Details share one line, even with a price range.
+  for (const card of await cards(page).all()) {
+    const parts = await Promise.all(['strong', 'b', '.charge-open'].map(async part => (await card.locator('summary').locator(part).boundingBox())!));
+    const middle = parts.map(({ y, height }) => y + height / 2);
+    expect(Math.max(...middle) - Math.min(...middle)).toBeLessThan(6);
+    expect(parts[0]!.x + parts[0]!.width).toBeLessThan(parts[1]!.x);
+    expect(parts[1]!.x + parts[1]!.width).toBeLessThan(parts[2]!.x);
+  }
   await expect(page.locator('.charge-ccs')).toHaveCount(2);
   await expect(page.locator('.charge-said')).toHaveCount(0); // nothing to say when all is well
   await expect(page.getByText('List updated 1:00 AM')).toBeVisible();
@@ -97,7 +105,7 @@ test('shows road miles or none, never a straight line, and measures again on a t
   await expect(cards(page).first()).toContainText(s.noMiles);
   reply.roads = 200;
   await page.getByRole('button', { name: s.retry }).click();
-  await expect(cards(page).first()).toContainText(/\d\.\d mi by car/);
+  await expect(cards(page).first()).toContainText(/\d\.\d mi/);
   await expect(page.getByText(s.someMissing)).toHaveCount(0);
 });
 
