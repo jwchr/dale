@@ -46,7 +46,8 @@ weekday schedule, so they are mixed with ordinary weekdays, holidays with ordina
 - **Ordinary question** (no date sent, so every app already installed asks this one): counts dates whose group is ordinary and whose weather
   verdict is clear. Everything else is left out.
 - **Unusual day:** the app sends `date=YYYYMMDD` to `/v1/arrival-confidence` only when `dayGroup` of the card's service date is a named or
-  Christmas-week day. The Worker works out the group itself and counts only `isPastSeasonMatch` dates. A date that is ordinary, malformed or
+  Christmas-week day. The Worker works out the group itself and counts only `isPastSeasonMatch` dates whose weather verdict is clear, like the
+  ordinary question. (Thanksgiving 2026 had a flood warning, so the first Thanksgiving that can be compared with is 2027's, in 2028.) A date that is ordinary, malformed or
   outside the schedule's dates is a 400. The day type still has to match, so a Sunday schedule is never mixed with a weekday one.
 - The answer names what it was compared with (`compared`: `ordinary`, or the group's fixed key). The app shows an answer to a dated question
   only if that key is the one it asked for. A Worker that does not know `date` yet refuses it, and the card then says it has no answer.
@@ -75,15 +76,22 @@ weekday schedule, so they are mixed with ordinary weekdays, holidays with ordina
   in the Iowa State University archive of NWS warnings (all warnings from the NWS Upton office, which covers
   all five counties). It shows none of these warnings for those places Nov 8 to 25. The result is kept in the
   repo as a fixed list with its source; nothing calls that archive at run time.
-- Dates from Nov 26 to the day this ships are worked out once, on the Mac, from Dale's own saved alerts, and kept in the repository as a
-  fixed list (date, verdict, warning names; NWS data is public). The list is checked against the expected case: a Coastal Flood Warning from
-  7 AM Nov 26 to 4:16 AM Nov 27, so Nov 26 (Thanksgiving) is left out and Nov 27 counts.
+- The same archive was read again on Dec 27, 2026 for Nov 8 to Dec 27 (its JSON list for the Upton office, filtered to our zones, counties
+  and warning types). Four dates are left out: Nov 26 (Coastal Flood Warning, 7 AM Nov 26 to 4:16 AM Nov 27, so Nov 27 counts), and Dec 24, 25
+  and 26 (Flash Flood and Flood Warnings; the last, for rivers in Bergen and Passaic, ended 6:58 AM Dec 26). All four are holidays or
+  Christmas-week days already. The fixed list in the repository covers every date up to the day the Worker starts its own rows, read the same
+  way, and one left-out and one clear date are compared with Dale's own saved alerts.
+- A river Flood Warning can last for days while the roads are fine, so it can leave out more days than riders would call stormy. The number
+  of left-out dates is on `/v1/collection`; if ordinary days start to go missing this way, that goes to Jeff with the count.
 - No guessing on gaps: when Dale's saved alerts have a gap longer than one hour between 5 AM and 10 PM, the date is held: left out of the
   answers and counted on `/v1/collection` (`heldDates`), and the daily real-data check lists it. It is settled by adding the date to the
   fixed list, from the raw archive, in a normal reviewed PR. No admin action is needed.
 - From then on the Worker keeps one small row per service date (`dale_weather_days`): the qualifying messages (ID, type, times, places) and
   the longest gap between alert saves. It is updated when the alerts are saved, at most once a minute and only when something changed or 15
   minutes passed, so about 100 writes a day. The verdict comes from that row with `weatherVerdict`, when it is read.
+- Handover: the fixed list ends the day before the Worker starts its rows, and wins for the dates it covers. On the starting date the rows miss
+  the morning, so the one-hour gap rule holds that date by itself, also when a warning came and went before the start. It stays left out until
+  the list is extended by that one date in the next PR. No date is ever clear because nobody looked.
 - A date whose 10 PM has not passed counts as "not known yet" and is left out. Its arrivals are saved as always and count from the next
   morning. So one warning late in the day never has to undo anything.
 - `/v1/collection` shows only the number of left-out and held dates.
@@ -118,7 +126,7 @@ not shown. A real screenshot goes to Jeff once it is built (D108).
   Manhattan-only counts; a zone outside the list does not.
 - Reading: planted arrivals on Black Friday, Dec 28 and a storm day change nothing in an ordinary answer, in the counts, records, N or M; a
   dated question counts past seasons only and never the same season; a date still under way is left out until its 10 PM has passed; a held
-  date is left out and reported; an answer for another group is refused by the app; with no unusual dates the answers equal today's.
+  date is left out and reported; the date the Worker starts its rows is held, with a warning that ended before the start planted in the archive; an answer for another group is refused by the app; with no unusual dates the answers equal today's.
 - Banner: shown for a warning from 2 PM today and, at 3 PM, for one that ended at noon; a 1 AM trip uses the previous service date; the card reads one row, never a scan of saved alerts; a warning cancelled before its onset, or an Update that drops our counties before 5 AM, leaves no line; not for one that ended at 4:59 AM, not when saved alerts
   are over an hour old.
 - Sensitivity: break the group priority and the cancel rule on purpose and confirm the tests fail.
