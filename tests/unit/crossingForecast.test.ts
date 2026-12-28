@@ -113,6 +113,10 @@ describe('keeping each half hour', () => {
     const h = harness(), history = h.make(), stuck = upper(at('17:15'), 40);
     for (let minute = 0; minute < 3 * 1440; minute++) history.observe(at('17:15') + minute * 60_000, stuck);
     expect(Object.keys(h.saved())).toEqual(['20261214']);
+    // A restart in the few minutes when that clock time looks new again remembers it too.
+    const restarted = h.make();
+    restarted.observe(at('17:16', '2026-12-17'), stuck);
+    expect(Object.keys(h.saved())).toEqual(['20261214']);
     history.observe(at('17:20', '2026-12-17'), upper(at('17:20', '2026-12-17'), 25));
     expect(h.saved()['20261217']!['upper-ToNY']![34]).toBe(25);
   });
@@ -143,6 +147,8 @@ describe('keeping each half hour', () => {
     expect(body).toMatchObject({ from: '20261207', to: '20261214', dates: 2 });
     expect(body.crossings['upper-ToNY']![0]![FIVE_PM]).toEqual([20, 40, 41]);
     expect(history.forecast(at('20:00', '2026-12-15'))).toBe(body);
+    history.observe(at('23:59'), upper(at('23:59'), 9));
+    expect(history.forecast(at('20:01', '2026-12-15'))).not.toBe(body);
     expect(history.forecast(at('08:00', '2026-12-16'))).not.toBe(body);
   });
 });

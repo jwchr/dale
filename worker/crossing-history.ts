@@ -12,7 +12,9 @@ const READ_DAYS = 29;
 const REPORT_AFTER_MS = 30 * 60_000;
 
 /** One date: the middle of each half hour so far, and the readings of the one under way, so a restart goes on from there. */
-interface Day { middles: HalfHours; now?: { slot: number; minutes: Partial<Record<CrossingKey, number[]>> } }
+interface Day { middles: HalfHours; now?: { slot: number; minutes: Partial<Record<CrossingKey, number[]>> }; clocks?: Clocks }
+/** Each crossing's own clock and when it was first seen. */
+type Clocks = Partial<Record<CrossingKey, { stamp: unknown; since: number }>>;
 const middle = (values: number[]) => values.sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
 
 /**
@@ -24,13 +26,15 @@ export class CrossingHistory {
   /** Today, and any earlier date whose last save was refused. */
   private readonly open = new Map<string, Day>();
   private refusedSince?: number;
-  /** When each crossing's own clock was first seen. It gives no date, so a feed stuck since yesterday would look new for a few minutes today. */
-  private readonly clocks = new Map<CrossingKey, { stamp: unknown; since: number }>();
+  /** The crossings' clocks give no date, so a feed stuck since yesterday would look new for a few minutes today. Saved with each row, for a restart. */
+  private readonly clocks: Clocks = {};
   private made?: { today: string; body: ForecastResponse };
 
   constructor(private readonly storage: HistoryStorage, private readonly reserve: (units: number, now: number) => boolean,
     private readonly stopped: (reason: LimitReason, at: number) => void, private readonly earlier: Record<string, HalfHours> = {}) {
     storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_crossing_days (date TEXT PRIMARY KEY, body TEXT NOT NULL) WITHOUT ROWID');
+    const last = storage.sql.exec('SELECT body FROM dale_crossing_days ORDER BY date DESC LIMIT 1').toArray()[0];
+    try { if (last) this.clocks = { ...(JSON.parse(String(last.body)) as Day).clocks }; } catch { /* An unreadable row is reported when its day is next needed. */ }
   }
 
   /** One accepted Port Authority answer, about once a minute. Never throws: the raw archive must not wait for this. */
@@ -40,14 +44,17 @@ export class CrossingHistory {
       .flatMap(({ id, direction, item }) => {
         if (!item) return [];
         const minutes = Number(item.routeTravelTime), key = `${id}-${direction}` as CrossingKey;
-        if (this.clocks.get(key)?.stamp !== item.timeStamp) this.clocks.set(key, { stamp: item.timeStamp, since: at });
-        const stuck = at - this.clocks.get(key)!.since > TUNNEL_MAX_AGE_MS;
+        if (this.clocks[key]?.stamp !== item.timeStamp) this.clocks[key] = { stamp: item.timeStamp, since: at };
+        const stuck = at - this.clocks[key]!.since > TUNNEL_MAX_AGE_MS;
         return !stuck && item.isCrossingClosed !== true && Number.isFinite(minutes) && minutes > 0 ? [{ key, minutes }] : [];
       });
     if (readings.length) {
       let day: Day;
       try { day = this.day(date) ?? { middles: {} }; } catch { this.stopped('read-failed', at); return; }
       this.open.set(date, day);
+      day.clocks = this.clocks;
+      // An answer fetched just before midnight can land after it, when yesterday already counts.
+      if (this.made && date < this.made.today) this.made = undefined;
       if (day.now?.slot !== slot) day.now = { slot, minutes: {} };
       for (const { key, minutes } of readings) {
         const samples = day.now.minutes[key] ??= [];
