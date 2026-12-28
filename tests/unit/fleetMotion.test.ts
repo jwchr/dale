@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import type { FleetPacket, FleetVehicle } from '../../src/domain/fleet';
+import { coastMs } from '../../src/domain/deadReckon';
 import { fleetFreshness, fleetMotion, startFleetMotion } from '../../src/domain/fleetMotion';
 
 const AT = Date.parse('2026-12-22T23:58:00Z');
@@ -10,33 +11,70 @@ const packet = (vehicles: FleetVehicle[], sourceAt = Math.max(AT, ...vehicles.ma
   ({ v: 1, source: 'NJ Transit', sourceAt, receivedAt: sourceAt, vehicles });
 const previous = packet([FIRST]), newest = packet([SECOND]);
 
-it('starts a two-second glide at the position already drawn, including when it is an estimate', () => {
+/** How far on from SECOND after `ms`, in reports' worth of its 20-second step. */
+const on = (ms: number) => coastMs(ms) / 20_000;
+const north = (lat: number, at: number): FleetVehicle => ({ ...FIRST, lat, at });
+
+it('starts from the position already drawn, including when it is an estimate, and works the new report in', () => {
   const current = startFleetMotion(previous, newest, SECOND.at);
   const drawn = fleetMotion(current, THIRD.at - 50);
   expect(drawn[0]!.lon).not.toBe(SECOND.lon);
   const next = startFleetMotion(newest, packet([THIRD]), THIRD.at, current, drawn);
   const [start] = fleetMotion(next, THIRD.at);
-  expect(start).toEqual({ ...THIRD, lat: drawn[0]!.lat, lon: drawn[0]!.lon });
-  const [mid] = fleetMotion(next, THIRD.at + 1000);
-  expect(mid!.lat).toBeCloseTo((drawn[0]!.lat + THIRD.lat) / 2, 8);
-  expect(mid!.lon).toBeCloseTo((drawn[0]!.lon + THIRD.lon) / 2, 8);
-  expect(fleetMotion(next, THIRD.at + 2000)).toEqual([THIRD]);
-  expect(fleetMotion(next, THIRD.at + 4000)[0]!.lat).toBeCloseTo(40.8998, 8);
+  expect(start!.lat).toBeCloseTo(drawn[0]!.lat, 10);
+  expect(start!.lon).toBeCloseTo(drawn[0]!.lon, 10);
+  // Once worked in, it is where the new report's own speed puts it, with nothing left of the old place.
+  const [later] = fleetMotion(next, THIRD.at + 20_000);
+  expect(later!.lat).toBeCloseTo(THIRD.lat - 0.002 * on(20_000), 8);
+  expect(later!.lon).toBeCloseTo(THIRD.lon + 0.006 * on(20_000), 8);
 });
 
-it('continues along the measured heading at the measured speed', () => {
+it('never hops a moving bus back to its reported place when a report comes in (Jeff, Dec 28, 2026)', () => {
+  // A bus going steadily north, each report arriving 12 seconds after it was measured, and the last one short of the estimate.
+  const fixes = [40.9, 40.903, 40.906, 40.9085].map((lat, i) => north(lat, AT + i * 30_000));
+  let motion = startFleetMotion(undefined, packet([fixes[0]!]), fixes[0]!.at + 12_000), last = 0, prior = fixes[0]!, most = 0;
+  for (const fix of fixes.slice(1)) {
+    const now = fix.at + 12_000;
+    motion = startFleetMotion(packet([prior], now), packet([fix], now), now, motion, fleetMotion(motion, now));
+    prior = fix;
+    for (let ms = 0; ms < 30_000; ms += 250) {
+      const { lat } = fleetMotion(motion, now + ms)[0]!;
+      expect(lat).toBeGreaterThanOrEqual(last);
+      if (last) most = Math.max(most, lat - last);
+      last = lat;
+    }
+  }
+  // And it never leaps: a quarter second is at most about three times its 0.0001-degree-a-second pace.
+  expect(most).toBeLessThan(0.0001);
+});
+
+it('holds a bus where it is drawn once a newer report repeats its place', () => {
+  const motion = startFleetMotion(previous, newest, SECOND.at);
+  const again: FleetVehicle = { ...SECOND, at: SECOND.at + 30_000 };
+  const held = startFleetMotion(newest, packet([again]), again.at, motion, fleetMotion(motion, again.at));
+  const [at] = fleetMotion(held, again.at), [later] = fleetMotion(held, again.at + 40_000);
+  expect(at!.lat).toBeCloseTo(SECOND.lat + 0.002 * on(30_000), 8);
+  expect(later).toEqual(at);
+});
+
+it('continues along the measured heading, at nearly the measured speed', () => {
   const motion = startFleetMotion(previous, newest, SECOND.at);
   const [vehicle] = fleetMotion(motion, SECOND.at + 10_000);
-  expect(vehicle!.lat).toBeCloseTo(40.903, 8);
-  expect(vehicle!.lon).toBeCloseTo(-74.064, 8);
+  expect(vehicle!.lat).toBeCloseTo(SECOND.lat + 0.002 * on(10_000), 8);
+  expect(vehicle!.lon).toBeCloseTo(SECOND.lon + 0.004 * on(10_000), 8);
+  expect(on(10_000)).toBeGreaterThan(0.45);
+  expect(on(10_000)).toBeLessThan(0.5);
 });
 
-it('holds the one-minute position until its report expires', () => {
+it('never goes further than a minute at its measured speed', () => {
   const motion = startFleetMotion(previous, newest, SECOND.at);
-  const capped = fleetMotion(motion, SECOND.at + 60_000);
-  expect(capped[0]!.lat).toBeCloseTo(40.908, 8);
-  expect(capped[0]!.lon).toBeCloseTo(-74.054, 8);
-  expect(fleetMotion(motion, SECOND.at + 90_000)).toEqual(capped);
+  let last = SECOND.lat;
+  for (const s of [30, 60, 90, 120]) {
+    const { lat } = fleetMotion(motion, SECOND.at + s * 1000)[0]!;
+    expect(lat).toBeGreaterThan(last);
+    expect(lat).toBeLessThan(SECOND.lat + 0.006);
+    last = lat;
+  }
 });
 
 it('drops each dot once its report is more than two minutes old', () => {
@@ -68,7 +106,7 @@ it('lets a train move at 100 mph but holds it past 130 mph', () => {
   for (const [step, moves] of [[0.008, true], [0.013, false]] as const) {
     const next = { ...start, lat: start.lat + step, at: AT + 20_000 };
     const motion = startFleetMotion(v2([start], AT), v2([next], next.at), next.at, undefined, [start as never]);
-    expect(fleetMotion(motion, next.at + 10_000)[0]!.lat > next.lat).toBe(moves);
+    expect(fleetMotion(motion, next.at + 25_000)[0]!.lat > next.lat).toBe(moves);
   }
   // The same 100 mph step is still a bad report for a bus.
   const bus = { ...SECOND, lat: FIRST.lat + 0.008, lon: FIRST.lon };
@@ -80,9 +118,8 @@ it('keeps a train up to five minutes after its report, at its reported place onc
   const start = { key: 'mock-t', kind: 'train', route: 'NEC', lat: 40.9, lon: -74.07, at: AT };
   const next = { ...start, lat: start.lat + 0.004, at: AT + 20_000 };
   const motion = startFleetMotion(v2([start], AT), v2([next], next.at), next.at, undefined, [start as never]);
-  const held = fleetMotion(motion, next.at + 60_000);
+  const held = fleetMotion(motion, next.at + 120_000);
   expect(held[0]!.lat).toBeGreaterThan(next.lat);
-  expect(fleetMotion(motion, next.at + 120_000)).toEqual(held);
   // Past two minutes the train is still shown, but where NJ Transit reported it: it eases back from the estimate in two seconds.
   const easing = fleetMotion(motion, next.at + 121_000)[0]!.lat;
   expect(easing).toBeLessThan(held[0]!.lat);
@@ -132,15 +169,15 @@ it('measures speed from when a position was first seen, not from the answer that
   const waiting = startFleetMotion(packet([FIRST]), packet([held]), held.at, first, fleetMotion(first, held.at));
   expect(fleetMotion(waiting, held.at + 10_000)).toEqual([held]);
   const going = startFleetMotion(packet([held]), packet([moved]), moved.at, waiting);
-  // 0.004 degrees in 40 seconds, so 10 seconds on is 0.001 further, not the 0.002 a 20-second gap would give.
-  expect(fleetMotion(going, moved.at + 10_000)[0]!.lat).toBeCloseTo(40.905, 8);
+  // 0.004 degrees in 40 seconds, not the double speed a 20-second gap would give.
+  expect(fleetMotion(going, moved.at + 10_000)[0]!.lat).toBeCloseTo(40.904 + 0.0001 * coastMs(10_000) / 1000, 8);
 });
 
-it('keeps a repeated position on its first one-minute window', () => {
+it('gives a repeated position no new window', () => {
   const motion = startFleetMotion(previous, newest, SECOND.at);
   const again: FleetVehicle = { ...SECOND, at: SECOND.at + 50_000 };
   const next = startFleetMotion(newest, packet([again]), again.at, motion);
-  const end = fleetMotion(motion, SECOND.at + 60_000)[0]!;
+  const end = fleetMotion(motion, again.at)[0]!;
   expect(fleetMotion(next, again.at + 40_000)[0]).toMatchObject({ lat: end.lat, lon: end.lon });
 });
 
@@ -155,9 +192,10 @@ it('draws a report that arrives already minutes old where it was reported, never
   expect(fleetMotion(motion, now + 30_000)).toEqual([old]);
   // Already on the map: it still glides to the reported place, then stays there.
   const glided = startFleetMotion(first, second, now, startFleetMotion(undefined, first, now), [older]);
-  const [mid] = fleetMotion(glided, now + 1000);
-  expect(mid!.lat).toBeCloseTo((older.lat + old.lat) / 2, 8);
-  expect(fleetMotion(glided, now + 2000)).toEqual([old]);
+  const [mid] = fleetMotion(glided, now + 5000);
+  expect(mid!.lat).toBeGreaterThan(older.lat);
+  expect(mid!.lat).toBeLessThan(old.lat);
+  expect(fleetMotion(glided, now + 20_000)).toEqual([old]);
   expect(fleetMotion(glided, now + 60_000)).toEqual([old]);
 });
 

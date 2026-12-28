@@ -16,7 +16,7 @@ for (const lang of ['en', 'es'] as const) {
     await expect(screen.locator('.follow-map-me')).toContainText(es ? 'Parada más cercana' : 'Closest stop ahead');
     expect(traffic.filter(r => /roads\.(dat|worker-)/.test(r.url))).toHaveLength(0);
 
-    const start = screen.getByRole('button', { name: es ? 'Alcanzarlo en auto' : 'Catch it by car', exact: true });
+    const start = screen.getByRole('button', { name: es ? 'Interceptar' : 'Intercept', exact: true });
     const fetched = page.waitForResponse(response => roadRequest.test(response.url()) && response.ok());
     await start.click();
     await fetched;
@@ -96,7 +96,7 @@ for (const lang of ['en', 'es'] as const) {
 for (const denied of [true, false]) {
   test(`${denied ? 'denied location' : 'accuracy worse than 100 meters'} keeps bus stops usable`, async ({ page }) => {
     const screen = await follow(page, 'en', { accuracy: 101, denied });
-    await screen.getByRole('button', { name: 'Catch it by car' }).click();
+    await screen.getByRole('button', { name: 'Intercept', exact: true }).click();
     await expect(screen.locator('.chase-card')).toContainText(denied
       ? 'Location is off for Dale in your phone settings.' : "Your location isn't exact enough yet.");
     await expect(screen.locator('.chase-stop-toggle')).toHaveCount(0);
@@ -105,7 +105,7 @@ for (const denied of [true, false]) {
       await expect.poll(() => page.evaluate(() => Reflect.get(window, 'chaseTest').watches)).toBe(2);
       await screen.getByRole('button', { name: 'Close', exact: true }).click();
       await expect(screen.locator('.chase-card')).toHaveCount(0);
-      await screen.getByRole('button', { name: 'Catch it by car' }).click();
+      await screen.getByRole('button', { name: 'Intercept', exact: true }).click();
     }
     await screen.locator('.follow-stop').nth(1).getByRole('button', { name: /Intercept/ }).click();
     await expect(screen.getByRole('link', { name: 'Open in Google Maps' })).toBeVisible();
@@ -116,7 +116,7 @@ test('retries a failed road download and removes recommendations as the fix ages
   let downloads = 0;
   await page.route(roadRequest, route => ++downloads === 1 ? route.fulfill({ status: 503 }) : route.continue());
   const screen = await follow(page, 'en');
-  await screen.getByRole('button', { name: 'Catch it by car' }).click();
+  await screen.getByRole('button', { name: 'Intercept', exact: true }).click();
   const card = screen.locator('.chase-card');
   await expect(card).toContainText("Couldn't load driving times.");
   await card.getByRole('button', { name: 'Try again' }).click();
@@ -142,7 +142,7 @@ test('a new phone fix after the map settles does not ask for more map tiles', as
   const tile = page.waitForResponse(response => response.url().endsWith('.pmtiles') && response.status() === 206);
   const screen = await follow(page, 'en');
   await tile;
-  await expect(screen.locator('.route-map canvas')).toBeVisible();
+  await expect(screen.locator('.route-map .maplibregl-canvas')).toBeVisible();
   await screen.getByRole('button', { name: 'Show me and how soon it reaches me' }).click();
   await expect(screen.locator('.follow-map-me')).toContainText('Oak St');
   await expect.poll(() => pending === 0 && Date.now() - lastTileActivity >= 500).toBe(true);

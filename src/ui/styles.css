@@ -453,7 +453,12 @@ main { flex: 1; padding-bottom: 24px; }
 .route-map { height: 260px; border-radius: 12px; overflow: hidden; margin: 8px 0 4px; box-shadow: inset 0 0 0 1px #24262c; background: #0b0c10; }
 /* The tilted map (D110) needs height to show the skyline and the route ahead, as in the approved picture. */
 .route-map[data-tilt="3d"] { height: min(58vh, 480px); }
+/* On the catch screen the Intercept button under the map shows without scrolling. */
+.follow-map .route-map[data-tilt="3d"] { height: clamp(260px, 43vh, 480px); }
 .route-map .maplibregl-ctrl-attrib { font-size: 11px; }
+.map-frame { position: relative; }
+.map-bus { pointer-events: none; }
+.map-back { position: absolute; inset-block-start: 10px; inset-inline-start: 10px; min-block-size: 44px; box-shadow: 0 1px 4px rgb(0 0 0 / 35%); }
 
 /* Estimates remain obvious without relying on colour; shared by waiting and full-screen ride views. */
 .signal-warning { border: 3px solid #ffca60; background: #241b0c; color: #fff5df; padding: 1rem; margin: 1rem 0; border-radius: .6rem; }
@@ -965,9 +970,11 @@ main { flex: 1; padding-bottom: 24px; }
 .ontime-early { color: #1a0b2e; background: #c9a7ff; }
 @media (forced-colors: active) { .ontime, .load-full { border: 1px solid CanvasText; background: Canvas; color: CanvasText; } }
 .follow-map { margin: 12px 0; }
+/* The title and its button share a line, so the map starts higher; in large text the button drops below. */
+.follow-bus .lock-heading h1 { flex: 1 1 11rem; min-inline-size: 0; }
+.follow-bus .lock-heading .ghost { flex: 0 0 auto; max-inline-size: min-content; padding-inline: 0; text-align: end; overflow-wrap: normal; word-break: normal; }
 .follow-map h2 { margin: 0 0 6px; font-size: 1rem; }
 .follow-map-me { margin: 8px 0 0; }
-.follow-map .bus-check-speed + p { margin: 6px 0 0; }
 
 .chase-controls { margin-block: 12px; }
 .chase-controls button, .chase-stop-toggle, .intercept-toggle, .intercept-panel button, .intercept-maps {

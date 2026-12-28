@@ -1,8 +1,9 @@
+import { COAST_MS, coastMs, settleLeft, settleMs } from './deadReckon';
 import { distanceM } from './direction';
 import { FLEET_LIMIT_MS, fleetLimitMs, readAnyFleet, type FleetKind, type FleetPacket2, type FleetVehicle2 } from './fleet';
 
-const GLIDE_MS = 2_000;
-const MAX_TRAVEL_MS = 60_000;
+/** How long an old report's estimate takes to ease back to the reported place. */
+const EASE_BACK_MS = 2_000;
 const MAX_FIX_GAP_MS = 180_000;
 const MPH = 1609.344 / 3_600_000;
 /** Faster than this between two reports is a bad report, not motion. Trains reach 125 mph on the Northeast Corridor. */
@@ -14,7 +15,10 @@ interface Track {
   /** When this position was first seen. Answers repeat a position until the bus reports a new one. */
   movedAt: number;
   velocity?: Point;
-  glide?: { from: Point; startedAt: number };
+  /** The most travel to draw, once NJ Transit has sent the same place again: it has likely stopped. */
+  most?: number;
+  /** What was left between the drawn place and this report's estimate when it arrived, worked in over `settle`. */
+  gap?: Point & { startedAt: number; settle: number };
 }
 export type FleetMotion = ReadonlyMap<string, Track>;
 
@@ -52,8 +56,10 @@ export function startFleetMotion(
     const track = current?.get(fix.key);
     const prior = previousByKey.get(fix.key);
     if (track && track.fix.lat === fix.lat && track.fix.lon === fix.lon) {
-      // An answer may repeat a position. Keep its original path and deadline; only its freshness is renewed.
-      tracks.set(fix.key, { ...track, fix });
+      // An answer may repeat a position. Keep its original path and deadline; only its freshness is renewed. A newer
+      // answer with the same place holds the vehicle where it is drawn: on live buses, driving on missed by more.
+      const again = fix.at > track.fix.at && track.velocity && track.most === undefined;
+      tracks.set(fix.key, { ...track, fix, ...(again && { most: coastMs(now - track.movedAt) }) });
       continue;
     }
     // Speed is the distance between two different positions over the time between their first sightings,
@@ -69,44 +75,38 @@ export function startFleetMotion(
       continue;
     }
     const from = drawnByKey.get(fix.key);
-    tracks.set(fix.key, {
-      fix, movedAt: fix.at,
-      // A report already past its prediction window is drawn where it was reported, never ahead of it.
-      velocity: now - fix.at > MAX_TRAVEL_MS ? undefined : { lat: (fix.lat - last.lat) / gap, lon: (fix.lon - last.lon) / gap },
-      glide: from && isFreshFleetFix(from.at, now, from.kind) ? { from, startedAt: now } : undefined,
-    });
+    // A report already past its prediction window is drawn where it was reported, never ahead of it.
+    const velocity = now - fix.at > COAST_MS ? undefined : { lat: (fix.lat - last.lat) / gap, lon: (fix.lon - last.lon) / gap };
+    const moving: Track = { fix, movedAt: fix.at, velocity };
+    // The bus is usually drawn a little ahead of or behind this report's own estimate. It works the difference in as it
+    // drives, so it never hops back to the reported place and starts again (Jeff, Dec 28, 2026).
+    if (from && isFreshFleetFix(from.at, now, from.kind)) {
+      const place = expected(moving, now);
+      moving.gap = { lat: from.lat - place.lat, lon: from.lon - place.lon, startedAt: now, settle: settleMs(distanceM(from, place), distanceM(last, fix) / gap) };
+    }
+    tracks.set(fix.key, moving);
   }
   return tracks;
 }
 
+/** Where the last report says the vehicle should be by now: on at its measured speed, for at most a minute's worth (D114). */
+function expected({ fix, movedAt, velocity, most = COAST_MS }: Track, now: number): Point {
+  if (!velocity) return fix;
+  // A place first reported over two minutes ago is shown where NJ Transit reported it, not at an estimate: it eases
+  // back instead of jumping. Counted from the first sighting, so a repeat of the same place with a newer time never
+  // brings the estimate back. A train outlives two minutes (D118); so does a parked bus.
+  const travel = Math.min(most, coastMs(now - movedAt)) * settleLeft(now - movedAt - FLEET_LIMIT_MS, EASE_BACK_MS);
+  return travel === 0 ? fix : { lat: fix.lat + velocity.lat * travel, lon: fix.lon + velocity.lon * travel };
+}
+
 export function fleetMotion(tracks: FleetMotion, now: number, reducedMotion = false): FleetVehicle2[] {
   const vehicles: FleetVehicle2[] = [];
-  for (const { fix, movedAt, velocity, glide } of tracks.values()) {
+  for (const track of tracks.values()) {
+    const { fix, gap } = track;
     if (!isFreshFleetFix(fix.at, now, fix.kind)) continue;
-    if (reducedMotion || (!velocity && !glide)) {
-      vehicles.push(fix);
-      continue;
-    }
-    const glideEnd = glide ? glide.startedAt + GLIDE_MS : movedAt;
-    if (glide && now < glideEnd) {
-      const progress = Math.max(0, (now - glide.startedAt) / GLIDE_MS);
-      const eased = progress * progress * (3 - 2 * progress);
-      vehicles.push({ ...fix, lat: glide.from.lat + (fix.lat - glide.from.lat) * eased,
-        lon: glide.from.lon + (fix.lon - glide.from.lon) * eased });
-      continue;
-    }
-    if (!velocity) {
-      vehicles.push(fix);
-      continue;
-    }
-    // The glide uses some of the position's one-minute prediction window. A repeated position never starts a new window.
-    const travel = Math.max(0, Math.min(now, movedAt + MAX_TRAVEL_MS) - Math.max(movedAt, glideEnd));
-    // A place first reported over two minutes ago is shown where NJ Transit reported it, not at an estimate: it eases
-    // back over the glide time instead of jumping. Counted from the first sighting, so a repeat of the same place
-    // with a newer time never brings the estimate back. A train outlives two minutes (D118); so does a parked bus.
-    const settle = Math.min(1, Math.max(0, (now - movedAt - FLEET_LIMIT_MS) / GLIDE_MS));
-    const keep = travel * (1 - settle * settle * (3 - 2 * settle));
-    vehicles.push(keep === 0 ? fix : { ...fix, lat: fix.lat + velocity.lat * keep, lon: fix.lon + velocity.lon * keep });
+    const place = reducedMotion ? fix : expected(track, now);
+    const left = gap && !reducedMotion ? settleLeft(now - gap.startedAt, gap.settle) : 0;
+    vehicles.push(place === fix && !left ? fix : { ...fix, lat: place.lat + (gap?.lat ?? 0) * left, lon: place.lon + (gap?.lon ?? 0) * left });
   }
   return vehicles;
 }

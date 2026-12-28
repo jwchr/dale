@@ -9,13 +9,18 @@ import { leadPadding } from './leadPadding';
 // ODbL), the fonts (Noto, OFL) and icons (MIT); no tile company sees what the rider looks at.
 // Loaded on demand (it is large), and only where stops have coordinates.
 import { layers, namedFlavor } from '@protomaps/basemaps';
-import { Map as MapLibreMap, NavigationControl, type GeoJSONSource, type LayerSpecification } from 'maplibre-gl';
+import { Map as MapLibreMap, Marker, NavigationControl, type GeoJSONSource, type LayerSpecification } from 'maplibre-gl';
 // The map draws in a background worker; Vite builds it as its own module file next to the app.
 import type { Feature, FeatureCollection } from 'geojson';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { useEffect, useRef, useState } from 'react';
-import { glideAt, glideTime } from '../domain/busGlide';
-import { TILT_MAX_PITCH, TILT_PITCH, TILT_ZOOM, onMap, tiltStart, tripBearing } from '../domain/mapTilt';
+import { liveNow, serverNow } from '../data/appClock';
+import { glideAt, glideMeters, glideTime } from '../domain/busGlide';
+import { driveSpot, startDrive, type Drive, type Heading, type Line } from '../domain/deadReckon';
+import { fleetMotion, startFleetMotion, type FleetMotion } from '../domain/fleetMotion';
+import { FLEET_MAX_AGE_MS, type FleetPacket2, type FleetVehicle2 } from '../domain/fleet';
+import { TILT_MAX_PITCH, TILT_PITCH, TILT_ZOOM, bearingBetween, onMap, tiltStart, tripBearing } from '../domain/mapTilt';
+import { BUS_PICTURE_PX, drawBusPicture } from './busPicture';
 
 /** What the file covers; the map cannot be panned far outside it. */
 /** How long Android gets to give the map's graphics back before the map says it cannot load. */
@@ -23,7 +28,11 @@ const CONTEXT_RESTORE_MS = 5000;
 const COVERS: [number, number, number, number] = [-74.25, 40.7, -73.9, 41.1];
 
 export interface MapStop { id: string; city?: string; lat: number; lon: number; name: string; current?: boolean; state: 'passed' | 'next' | 'alight' | 'ahead' }
-export interface RouteMapProps { stops: MapStop[]; /** stale: GPS went quiet; drawn gray, without the glow, at its last reported spot. */ bus?: { lat: number; lon: number; stale?: boolean; /** Where the bus really is, but not yet on this trip: never placed between its stops. */ offTrip?: boolean }; /** Other reporting buses on Dale's routes, each with its route number. */ others?: { lat: number; lon: number; route: string }[]; /** The rider's own phone position, opt-in, never sent. */ you?: { lat: number; lon: number; stale?: boolean }; dark: boolean; label: string; failedText: string; text: MapStrings; presentation?: 'street' | 'transit'; /** Bus check: no view or camera buttons, just the map. */ simple?: boolean }
+export interface RouteMapProps { stops: MapStop[]; /** stale: GPS went quiet; drawn gray, without the glow, at its last reported spot. */ bus?: { lat: number; lon: number; stale?: boolean; /** Where the bus really is, but not yet on this trip: never placed between its stops. */ offTrip?: boolean; /** Its road, speed and report time: the bus keeps driving between reports (Dale's estimate). */ drive?: Heading }; /** Other reporting buses on Dale's routes, each with its route number. */ others?: OtherBus[]; /** The rider's own phone position, opt-in, never sent. */ you?: { lat: number; lon: number; stale?: boolean }; dark: boolean; label: string; failedText: string; text: MapStrings; presentation?: 'street' | 'transit'; /** Bus check: no view or camera buttons, just the map. */ simple?: boolean; /** The catch screen: stay close on the bus as it drives. */ chase?: boolean; /** The road the trip takes, instead of straight lines from stop to stop. */ path?: Line; /** Dale's clock, for a bus that drives between reports. */ now?: number }
+export interface OtherBus { lat: number; lon: number; route: string; /** With these two the dot drives on between reports. */ trip?: string; observedAt?: number }
+/** Close enough to read street names and see the major roads (D98). Turned a little, so the bus shows its side and not only its back. */
+const CHASE_ZOOM = 14.8, CHASE_PITCH = 58, CHASE_TURN = -35;
+const FRAME_MS = 30, OTHERS_FRAME_MS = 100;
 
 
 /** Following the bus (owner, #155): the dot sits off-centre, away from where the route goes next, so more of the
@@ -37,26 +46,37 @@ function followBus(m: MapLibreMap, bus: { lat: number; lon: number }, stops: Map
   m.jumpTo({ center: [bus.lon, bus.lat], zoom, padding });
 }
 
-export default function RouteMap({ stops, bus, others, you, dark, label, failedText, text, presentation = 'street', simple = false }: RouteMapProps) {
+export default function RouteMap({ stops, bus, others, you, dark, label, failedText, text, presentation = 'street', simple = false, chase = false, path, now }: RouteMapProps) {
   const [failed, setFailed] = useState(false);
   useEffect(() => { if (failed) resetMapProtocol(); }, [failed]);
   /** The tilted view with standing buildings (D110): the street map. The plain transit map stays flat. */
   const tilted = presentation === 'street';
-  const [view, setView] = useState<'bus' | 'route' | 'manual'>(bus && !simple ? 'bus' : tilted && !simple ? 'manual' : 'route');
-  const following = useRef(!simple);
+  const [view, setView] = useState<'bus' | 'route' | 'manual'>(bus && (!simple || chase) ? 'bus' : tilted && !simple ? 'manual' : 'route');
+  const following = useRef(!simple || chase);
   /** Bus check: frame the bus and the rider's stop once, when GPS first arrives, unless the rider has moved the map. */
   const framedBus = useRef(!!bus);
   const drawn = useRef({ stops: '', bus: '' });
   /** Where the bus dot is drawn right now, and the running glide between two reports. */
   const shown = useRef<RouteMapProps['bus']>(undefined);
   const glide = useRef(0);
+  const driving = useRef<Drive>(undefined);
+  const marker = useRef<{ pin: Marker; canvas: HTMLCanvasElement; drawn: string }>(undefined);
+  const heading = useRef<number>(undefined);
+  const clock = useRef(now);
+  clock.current = now;
+  const appNow = () => clock.current === undefined ? serverNow(Date.now()) : liveNow(clock.current);
   const stopGlide = () => { if (glide.current && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(glide.current); glide.current = 0; };
   useEffect(() => stopGlide, []); // eslint-disable-line react-hooks/exhaustive-deps
   const camera = useRef<{ center: [number, number]; zoom: number; tilt?: { pitch: number; bearing: number } } | undefined>(undefined);
   const el = useRef<HTMLElement>(null);
   const map = useRef<MapLibreMap | undefined>(undefined);
-  const latest = useRef({ stops, bus, you, others });
-  latest.current = { stops, bus, you, others };
+  /** The map whose style, and so its own layers, are ready. */
+  const loaded = useRef<MapLibreMap | undefined>(undefined);
+  const tracks = useRef<FleetMotion>(new Map());
+  const drawnOthers = useRef<FleetVehicle2[]>([]);
+  const allOthers = useRef<readonly OtherBus[]>([]);
+  const latest = useRef({ stops, bus, you, path });
+  latest.current = { stops, bus, you, path };
 
   useEffect(() => {
     if (failed || !el.current) return;
@@ -74,6 +94,7 @@ export default function RouteMap({ stops, bus, others, you, dark, label, failedT
     const saved = camera.current;
     const start = saved ? { center: saved.center, zoom: saved.zoom, ...(tilted ? saved.tilt ?? { pitch: TILT_PITCH, bearing: tripBearing(stops) } : {}) }
       // Tilted: start close on the bus, or on the rider's stop while no bus reports. Bus check frames bus and stop instead.
+      : chase && tilted && bus ? { center: [bus.lon, bus.lat] as [number, number], zoom: CHASE_ZOOM, pitch: CHASE_PITCH, bearing: tripBearing(stops) + CHASE_TURN }
       : tilted && !(simple && bus && mine) ? tiltStart(stops, bus) : undefined;
     const framed = simple && bus && mine ? [bus, mine] : stops;
     const lons = framed.map((s) => s.lon), lats = framed.map((s) => s.lat);
@@ -140,21 +161,18 @@ export default function RouteMap({ stops, bus, others, you, dark, label, failedT
     let touched = false; // the rider moved the map: never reframe over their gesture, even one made before the style loaded
     const userMoved = () => { touched = true; following.current = false; framedBus.current = true; setView('manual'); };
     m.on('dragstart', userMoved);
-    m.on('zoomstart', e => { if (e.originalEvent) userMoved(); });
-    m.on('rotatestart', e => { if (e.originalEvent) userMoved(); });
-    m.on('pitchstart', e => { if (e.originalEvent) userMoved(); });
+    // On the catch screen a zoom or a turn keeps the bus in the middle; only dragging the map away lets it go.
+    if (!chase) for (const kind of ['zoomstart', 'rotatestart', 'pitchstart'] as const) m.on(kind, e => { if (e.originalEvent) userMoved(); });
+    m.on('move', () => paintBus(m));
     m.on('style.load', () => {
       styleLoaded = true;
-      if (following.current && latest.current.bus) { followBus(m, latest.current.bus, latest.current.stops, Math.max(13.5, m.getZoom())); setView('bus'); }
       if (simple && tilted && !start && bus && mine && !touched) keepInView(m, [bus, mine]);
-      if (simple) frameBusAndStop(m);
-      m.addSource('route', { type: 'geojson', data: routeData(latest.current.stops) });
+      if (simple && !chase) frameBusAndStop(m);
+      m.addSource('route', { type: 'geojson', data: routeData(latest.current.stops, latest.current.path) });
       m.addSource('stops', { type: 'geojson', data: stopData(latest.current.stops) });
-      m.addSource('bus', { type: 'geojson', data: busData(latest.current.bus) });
-      shown.current = latest.current.bus; noteBus(latest.current.bus);
       m.addSource('you', { type: 'geojson', data: busData(latest.current.you) });
-      m.addSource('others', { type: 'geojson', data: othersData(latest.current.others) });
-      drawn.current = { stops: JSON.stringify(latest.current.stops), bus: JSON.stringify(latest.current.bus) ?? '' };
+      m.addSource('others', { type: 'geojson', data: othersData(allOthers.current) });
+      drawn.current = { stops: stopKeyOf(latest.current.stops, latest.current.path), bus: busKeyOf(latest.current.bus) };
       m.addLayer({ id: 'route-casing', type: 'line', source: 'route', paint: { 'line-color': '#000000', 'line-width': 9, 'line-opacity': 0.55 }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
       m.addLayer({ id: 'route', type: 'line', source: 'route', paint: { 'line-color': presentation === 'transit' ? '#007e93' : '#ffb02e', 'line-width': 5 }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
       m.addLayer({
@@ -182,11 +200,12 @@ export default function RouteMap({ stops, bus, others, you, dark, label, failedT
         paint: { 'text-color': inkDark ? '#f2f4f7' : '#111827', 'text-halo-color': inkDark ? '#000000' : '#ffffff', 'text-halo-width': 2.2 } });
       // The rider's phone: a blue dot with a white ring, the usual "you are here" mark, under the bus.
       m.addLayer({ id: 'you', type: 'circle', source: 'you', paint: { 'circle-radius': 7, 'circle-color': ['case', ['==', ['get', 'stale'], true], '#9ca3af', '#1a73e8'], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 3 } });
-      m.addLayer({ id: 'bus-glow', type: 'circle', source: 'bus', paint: { 'circle-radius': 16, 'circle-color': '#ffb02e', 'circle-opacity': ['case', ['==', ['get', 'stale'], true], 0, 0.3], 'circle-blur': 0.6 } });
-      m.addLayer({ id: 'bus', type: 'circle', source: 'bus', paint: { 'circle-radius': 7, 'circle-color': ['case', ['==', ['get', 'stale'], true], '#9ca3af', '#ffd36e'], 'circle-stroke-color': '#111111', 'circle-stroke-width': 3 } });
+      loaded.current = m;
+      moveBus(m, latest.current.bus);
+      if (following.current && latest.current.bus) setView('bus');
     });
     map.current = m;
-    return () => { window.clearTimeout(lostTimer); document.removeEventListener('visibilitychange', armDeadline); const c = m.getCenter(); camera.current = { center: [c.lng, c.lat], zoom: m.getZoom(), tilt: tilted ? { pitch: m.getPitch(), bearing: m.getBearing() } : camera.current?.tilt }; glyphs.dispose(); m.remove(); map.current = undefined; };
+    return () => { stopGlide(); marker.current?.pin.remove(); marker.current = undefined; loaded.current = undefined; window.clearTimeout(lostTimer); document.removeEventListener('visibilitychange', armDeadline); const c = m.getCenter(); camera.current = { center: [c.lng, c.lat], zoom: m.getZoom(), tilt: tilted ? { pitch: m.getPitch(), bearing: m.getBearing() } : camera.current?.tilt }; glyphs.dispose(); m.remove(); map.current = undefined; };
   }, [dark, failed, presentation]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A failed map tries again by itself when the rider comes back to Dale (a phone often frees graphics then).
@@ -208,42 +227,117 @@ export default function RouteMap({ stops, bus, others, you, dark, label, failedT
   useEffect(() => {
     const m = map.current;
     // Basemap tiles/glyphs may still be loading after our overlay sources exist.
-    if (!m || !['route', 'stops', 'bus'].every(id => m.getSource(id))) return;
-    const stopKey = JSON.stringify(stops), busKey = JSON.stringify(bus) ?? '';
+    if (!m || loaded.current !== m) return;
+    const stopKey = stopKeyOf(stops, path), busKey = busKeyOf(bus);
     const stopsChanged = drawn.current.stops !== stopKey, busChanged = drawn.current.bus !== busKey;
     if (stopsChanged) {
       (m.getSource('stops') as GeoJSONSource | undefined)?.setData(stopData(stops));
-      (m.getSource('route') as GeoJSONSource | undefined)?.setData(routeData(stops));
+      (m.getSource('route') as GeoJSONSource | undefined)?.setData(routeData(stops, path));
       drawn.current.stops = stopKey;
     }
     if (busChanged) {
-      const from = shown.current, total = bus ? glideTime(from, bus, motionOn()) : 0;
-      stopGlide();
       drawn.current.bus = busKey;
-      if (bus && from && total) {
-        // The dot glides in a straight line from the last report to this one and stops there (src/domain/busGlide.ts).
-        // The camera follows the dot while the rider is following the bus.
-        const start = performance.now(), to = bus;
-        const step = (t: number) => {
-          if (map.current !== m) return;
-          const at = { ...glideAt(from, to, t - start, total), stale: to.stale }, done = t - start >= total;
-          drawBus(m, at);
-          if (following.current) followBus(m, at, latest.current.stops, Math.max(13.5, m.getZoom()));
-          if (!done) glide.current = requestAnimationFrame(step);
-        };
-        glide.current = requestAnimationFrame(step);
-      } else drawBus(m, bus);
+      moveBus(m, bus);
     }
     // Passing a stop changes which stops lie ahead, so re-aim the lead even if the bus has not moved.
-    if ((stopsChanged || busChanged) && following.current && bus) { followBus(m, shown.current ?? bus, stops, Math.max(13.5, m.getZoom())); setView('bus'); }
-    if (simple && busChanged) frameBusAndStop(m);
-  }, [stops, bus]); // eslint-disable-line react-hooks/exhaustive-deps
-  const othersKey = JSON.stringify(others) ?? '';
-  useEffect(() => { (map.current?.getSource('others') as GeoJSONSource | undefined)?.setData(othersData(others)); if (el.current) el.current.dataset.others = String(others?.length ?? 0); }, [othersKey]); // eslint-disable-line react-hooks/exhaustive-deps
+    if ((stopsChanged || busChanged) && following.current && bus) { follow(m, shown.current ?? bus); setView('bus'); }
+    if (simple && !chase && busChanged) frameBusAndStop(m);
+  }, [stops, bus, path]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /** Draws the bus dot and records where it is, for the next glide and for tests (a bus position, nothing personal). */
-  function drawBus(m: MapLibreMap, at: RouteMapProps['bus']) {
-    (m.getSource('bus') as GeoJSONSource | undefined)?.setData(busData(at)); shown.current = at; noteBus(at);
+  // The other buses drive on between their reports too, a few pictures a second: they are small.
+  const othersKey = JSON.stringify(others) ?? '';
+  useEffect(() => {
+    if (el.current) el.current.dataset.others = String(others?.length ?? 0);
+    const at = appNow(), { packet, still } = othersPacket(others, at), motion = motionOn();
+    tracks.current = startFleetMotion(undefined, packet, at, tracks.current, drawnOthers.current);
+    let frame = 0, last = -Infinity;
+    const draw = () => {
+      drawnOthers.current = fleetMotion(tracks.current, appNow(), !motion);
+      allOthers.current = [...still, ...drawnOthers.current];
+      (map.current?.getSource('others') as GeoJSONSource | undefined)?.setData(othersData(allOthers.current));
+    };
+    draw();
+    if (!motion || !packet.vehicles.length) return;
+    const step = (t: number) => { if (t - last >= OTHERS_FRAME_MS) { last = t; draw(); } frame = requestAnimationFrame(step); };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [othersKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** Keeps the camera on the bus. A zoom or turn the rider is still making is left alone until it ends. */
+  function follow(m: MapLibreMap, at: { lat: number; lon: number }) {
+    if (!chase) followBus(m, at, latest.current.stops, Math.max(13.5, m.getZoom()));
+    else if (!m.isMoving()) m.jumpTo({ center: [at.lon, at.lat], padding: { top: m.getContainer().clientHeight * 0.12, bottom: 0, left: 0, right: 0 } });
+  }
+
+  /** Takes a new report: the bus drives on along its road from wherever it is drawn, or glides to a report with no speed. */
+  function moveBus(m: MapLibreMap, to: RouteMapProps['bus']) {
+    const from = shown.current, motion = motionOn();
+    stopGlide();
+    if (to?.drive && motion && !to.stale) {
+      const drive = startDrive(to.drive, appNow(), from && !from.stale ? { spot: from, drive: driving.current } : undefined);
+      driving.current = drive;
+      let last = -Infinity;
+      const step = (t: number) => {
+        if (map.current !== m) return;
+        if (t - last >= FRAME_MS) { last = t; place(); }
+        glide.current = requestAnimationFrame(step);
+      };
+      const place = () => {
+        const { bearing, ...spot } = driveSpot(drive, appNow());
+        drawBus(m, spot, bearing);
+        if (following.current) follow(m, spot);
+      };
+      place();
+      glide.current = requestAnimationFrame(step);
+      return;
+    }
+    driving.current = undefined;
+    const total = to ? glideTime(from, to, motion) : 0, turned = to && from && glideMeters(from, to) >= 15 ? bearingBetween(from, to) : undefined;
+    if (to && from && total) {
+      // The bus glides in a straight line from the last report to this one and stops there (src/domain/busGlide.ts).
+      // The camera follows it while the rider is following the bus.
+      const start = performance.now();
+      const step = (t: number) => {
+        if (map.current !== m) return;
+        const at = { ...glideAt(from, to, t - start, total), stale: to.stale }, done = t - start >= total;
+        drawBus(m, at, turned);
+        if (following.current) follow(m, at);
+        if (!done) glide.current = requestAnimationFrame(step);
+      };
+      glide.current = requestAnimationFrame(step);
+    } else {
+      drawBus(m, to, turned);
+      if (to && following.current) follow(m, to);
+    }
+  }
+
+  /** Draws the bus and records where it is, for the next move and for tests (a bus position, nothing personal). */
+  function drawBus(m: MapLibreMap, at: RouteMapProps['bus'], bearing?: number) {
+    shown.current = at && { lat: at.lat, lon: at.lon, stale: at.stale }; noteBus(at);
+    if (!at) { marker.current?.pin.remove(); marker.current = undefined; heading.current = undefined; return; }
+    const { stops: list } = latest.current, ahead = list.find(s => s.state === 'next') ?? list.find(s => s.state !== 'passed');
+    // With no movement measured yet, the bus faces the stop it is heading for.
+    heading.current = bearing ?? heading.current ?? (ahead ? bearingBetween(at, ahead) : tripBearing(list));
+    if (!marker.current) {
+      const canvas = document.createElement('canvas');
+      canvas.className = 'map-bus'; canvas.setAttribute('aria-hidden', 'true');
+      canvas.style.width = canvas.style.height = `${BUS_PICTURE_PX}px`;
+      marker.current = { canvas, drawn: '', pin: new Marker({ element: canvas, subpixelPositioning: true }).setLngLat([at.lon, at.lat]).addTo(m) };
+    } else marker.current.pin.setLngLat([at.lon, at.lat]);
+    paintBus(m);
+  }
+  /** Repaints the bus only when it, or the map under it, has turned or leaned enough to see. */
+  function paintBus(m: MapLibreMap) {
+    const pin = marker.current;
+    if (!pin || heading.current === undefined) return;
+    const turn = Math.round((((heading.current - m.getBearing()) % 360 + 360) % 360) / 2) * 2, lean = Math.round(m.getPitch() / 2) * 2, quiet = !!shown.current?.stale;
+    const key = `${turn}/${lean}/${quiet}`;
+    if (pin.drawn === key) return;
+    pin.drawn = key;
+    const ratio = Math.min(3, Math.max(2, window.devicePixelRatio || 1)), context = pin.canvas.getContext('2d');
+    pin.canvas.dataset.quiet = String(quiet);
+    pin.canvas.width = pin.canvas.height = Math.round(BUS_PICTURE_PX * ratio);
+    if (context) drawBusPicture(context, turn, lean, quiet, ratio);
   }
   function noteBus(at: RouteMapProps['bus']) {
     if (!el.current) return;
@@ -258,12 +352,13 @@ export default function RouteMap({ stops, bus, others, you, dark, label, failedT
     if (tilted) keepInView(m, [b, mine]);
   }
 
+  const back = () => { const m = map.current, at = shown.current; if (!m || !at) return; following.current = true; setView('bus'); m.stop(); follow(m, at); };
   // A labelled region, not an image: it holds the zoom buttons and the attribution link.
   if (failed) return <div className="map-failed"><p className="warn small" role="note">{failedText}</p><button type="button" className="ghost" onClick={() => setFailed(false)}>{text.retry}</button></div>;
   return <>{!simple && <div className="choice-list map-camera-controls">
     <button type="button" className="chip" disabled={!bus} aria-pressed={view === 'bus'} onClick={() => { if (!map.current || !bus) return; following.current = true; setView('bus'); followBus(map.current, bus, stops, tilted ? TILT_ZOOM : 13.5, tilted ? { pitch: TILT_PITCH, bearing: tripBearing(stops) } : undefined); }}>{text.close}</button>
     <button type="button" className="chip" aria-pressed={view === 'route'} onClick={() => { if (!map.current || !stops.length) return; following.current = false; setView('route'); map.current.fitBounds([[Math.min(...stops.map(s => s.lon)), Math.min(...stops.map(s => s.lat))], [Math.max(...stops.map(s => s.lon)), Math.max(...stops.map(s => s.lat))]], { padding: 36, maxZoom: 14, duration: 0, absolutePadding: true, pitch: 0, bearing: 0 }); }}>{text.route}</button>
-  </div>}<section className="route-map" ref={el} aria-label={label} data-camera={view} data-presentation={presentation} data-tilt={tilted ? '3d' : 'flat'} data-map-errors="0" /></>;
+  </div>}<div className="map-frame"><section className="route-map" ref={el} aria-label={label} data-camera={view} data-presentation={presentation} data-tilt={tilted ? '3d' : 'flat'} data-map-errors="0" />{chase && bus && view === 'manual' && <button type="button" className="map-back" onClick={back}>{text.close}</button>}</div></>;
 }
 
 /** Room around the bus and the stop on the tilted map; more at the bottom, where the map credit sits. */
@@ -288,8 +383,21 @@ const BUILDINGS_3D: LayerSpecification = {
   },
 };
 
-function routeData(stops: MapStop[]): Feature {
-  return { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: stops.map((s) => [s.lon, s.lat]) } };
+function routeData(stops: MapStop[], path?: Line): Feature {
+  return { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: path?.length ? path.map(p => [p[1], p[0]]) : stops.map((s) => [s.lon, s.lat]) } };
+}
+const stopKeyOf = (stops: MapStop[], path?: Line) => `${path?.length ?? 0}/${JSON.stringify(stops)}`;
+/** The road itself is left out: it is long, and it changes only with the trip. */
+const busKeyOf = (bus: RouteMapProps['bus']) => bus ? JSON.stringify({ ...bus, drive: bus.drive && [bus.drive.at, bus.drive.meters, bus.drive.metersPerMs, bus.drive.line.length] }) : '';
+/** Splits off the buses that can drive on between reports: those with a trip to tell them apart and a recent report time. */
+function othersPacket(others: OtherBus[] | undefined, now: number): { packet: FleetPacket2; still: OtherBus[] } {
+  const moving = new Map<string, FleetVehicle2>(), still: OtherBus[] = [];
+  for (const bus of others ?? []) {
+    const { trip, observedAt, route, lat, lon } = bus;
+    if (trip && observedAt && !moving.has(trip) && now - observedAt <= FLEET_MAX_AGE_MS) moving.set(trip, { key: trip, kind: 'bus', route, lat, lon, at: Math.min(observedAt, now) });
+    else still.push(bus);
+  }
+  return { packet: { v: 2, receivedAt: now, sources: { bus: { source: 'NJ Transit', sourceAt: now } }, vehicles: [...moving.values()] }, still };
 }
 function stopData(stops: MapStop[]): FeatureCollection {
   return { type: 'FeatureCollection', features: stops.map((s) => ({ type: 'Feature', properties: { name: bundledStopLabel(s.name, s.city), state: s.state, current: !!s.current }, geometry: { type: 'Point', coordinates: [s.lon, s.lat] } })) };
@@ -299,7 +407,7 @@ function motionOn(): boolean {
   if (typeof requestAnimationFrame !== 'function' || typeof matchMedia !== 'function') return false;
   return document.documentElement?.dataset?.liveMotion !== 'off' && !matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
-function othersData(others?: { lat: number; lon: number; route: string }[]): FeatureCollection {
+function othersData(others?: readonly { lat: number; lon: number; route: string }[]): FeatureCollection {
   return { type: 'FeatureCollection', features: (others ?? []).map(b => ({ type: 'Feature', properties: { route: b.route }, geometry: { type: 'Point', coordinates: [b.lon, b.lat] } })) };
 }
 export function updatePhoneDot(map: Pick<MapLibreMap, 'getSource'>, you: RouteMapProps['you']) {

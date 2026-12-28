@@ -45,11 +45,13 @@ for (const lang of ['en', 'es'] as const) {
     await page.keyboard.press('Enter');
     await expect(page.getByRole('heading', { name: es ? '165 hacia New York' : '165 to New York' })).toBeFocused();
     const follow = page.locator('.follow-bus');
-    await expect(follow).toContainText(/Demo Terminal.*7:00/);
+    // The rider knows it left: the title goes straight to the map (Jeff, Dec 28, 2026).
+    await expect(follow).not.toContainText(es ? /Salió de|Programado para haber salido/ : /Left .* at|Scheduled to have left/);
     await expect(follow.getByRole('heading', { name: es ? 'Próximas paradas' : 'Next stops' })).toBeVisible();
     await expect(follow.getByRole('listitem')).toHaveCount(4);
     // The map is always open on the follow screen, and the phone location stays opt-in (Jeff, Dec 21).
-    await expect(follow.getByRole('heading', { name: es ? 'Dónde está el autobús' : 'Where the bus is' })).toBeVisible();
+    await expect(follow.getByRole('heading', { name: es ? 'Dónde está el autobús' : 'Where the bus is' })).toBeAttached();
+    await expect(follow.locator('.route-map')).toBeVisible();
     await expect(follow.getByRole('button', { name: es ? 'Mostrarme y cuándo llega a mí' : 'Show me and how soon it reaches me' })).toBeVisible();
     const intercept = follow.getByRole('button', { name: es ? /^Interceptar.*Maple/ : /^Intercept.*Maple/ });
     await intercept.focus();
@@ -117,7 +119,7 @@ test('exact locked trip uses the existing live poll and an official passed repor
   const lock = page.locator('.bus-lock');
   await expect(lock).toContainText('The bus already passed Maple Ave');
   await expect(lock).toContainText('NJ Transit report · 5 sec ago');
-  await expect(lock.getByRole('button', { name: 'Catch it by car' })).toBeVisible();
+  await expect(lock.getByRole('button', { name: 'Intercept', exact: true })).toBeVisible();
   await expect(lock.getByRole('heading', { name: 'Backup buses' })).toBeVisible();
   await expect(lock.getByRole('button', { name: 'Just follow', exact: true })).toBeVisible();
   await expect(lock.getByRole('button', { name: 'I boarded', exact: true })).toBeVisible();
@@ -135,7 +137,7 @@ test('exact locked trip uses the existing live poll and an official passed repor
 
   await lock.getByRole('button', { name: 'Just follow', exact: true }).click();
   await expect.poll(() => savedLock(page)).toBeNull();
-  await page.clock.runFor(30_000);
+  await page.clock.fastForward(30_000);
   await expect(page.locator('.follow-bus')).toContainText('Bus not reporting');
   await expect(page.locator('.follow-bus')).not.toContainText('NJ Transit prediction');
   await page.getByRole('button', { name: 'Back', exact: true }).click();

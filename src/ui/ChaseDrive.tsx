@@ -6,14 +6,14 @@ import { localVoice, primeSpeech, speak, stopSpeech } from './stopAlertOutputs';
 import { useScreenWakeLock } from './useScreenWakeLock';
 import { versionPill } from './versionPill';
 
-export function ChaseDrive({ lang, now, name, margin, message, busNews, laterStops, bus, busSource, drive, mapDate, phoneSource,
+export function ChaseDrive({ lang, now, name, margin, message, busNews, laterStops, bus, busSource, drive, phoneSource,
   onDrive, triggerId, fallbackId, onBack, timezone, demo }: {
   lang: Lang; now: number; name: string; margin?: ChaseMargin;
   /** What stands in for the number. It is a state of the bus, why the number is missing, or the drive still being worked out. */
   message: { title: string; detail?: string };
   /** News of the bus that ends the chase for this stop, so it is spoken even when no number was showing. */
   busNews?: string; laterStops: boolean;
-  bus?: string; busSource?: string; drive?: string; mapDate?: string; phoneSource?: string;
+  bus?: string; busSource?: string; drive?: string; phoneSource?: string;
   onDrive: (close?: () => void) => void; triggerId: string; fallbackId: string;
   onBack: () => void; timezone: string; demo: boolean;
 }) {
@@ -90,7 +90,7 @@ export function ChaseDrive({ lang, now, name, margin, message, busNews, laterSto
         </p>}
         <p className="sr-only" role="status">{status}</p>
         {(bus || busSource) && <p className="chase-drive-bus">{bus}{busSource && <small className="muted">{busSource}</small>}</p>}
-        {drive && <p className="chase-drive-time">{drive}{mapDate && <small>{s.trafficOut(mapDate)}</small>}<small className="muted">{phoneSource}</small></p>}
+        {drive && <p className="chase-drive-time">{drive}<small className="muted">{phoneSource}</small></p>}
       </div>
     </div>
     <div className="chase-drive-actions">

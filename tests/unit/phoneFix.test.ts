@@ -76,6 +76,26 @@ describe('phone fixes after the phone clock is set back (Codex review of #455)',
     expect(now - fixOnAppClock(fix, now, 2_000, fast, true).at).toBe(301_000);
   });
 
+  it('uses a quick rough position only until the exact one arrives, and not when the page comes back (Jeff, Dec 28, 2026)', () => {
+    const quick: PositionCallback[] = [], exact: PositionCallback[] = [], seen: (number | undefined)[] = [], listeners: (() => void)[] = [];
+    const doc = { visibilityState: 'visible' as DocumentVisibilityState, addEventListener: (_: string, f: () => void) => { listeners.push(f); }, removeEventListener: () => {} };
+    const geo = {
+      getCurrentPosition: (ok: PositionCallback, _bad?: PositionErrorCallback | null, opts?: PositionOptions) => { expect(opts?.enableHighAccuracy).toBe(false); quick.push(ok); },
+      watchPosition: (ok: PositionCallback) => exact.push(ok), clearWatch: () => {},
+    };
+    const at = (accuracy: number) => ({ timestamp: Date.now(), coords: { latitude: 40.8, longitude: -74.1, accuracy } }) as GeolocationPosition;
+    const stop = watchPhoneFix(geo as never, doc as never, fix => { if (fix) seen.push(fix.accuracyM); }, () => {});
+    expect(quick).toHaveLength(1);
+    quick[0]!(at(900));
+    exact[0]!(at(8));
+    quick[0]!(at(900)); // a late rough answer never replaces the exact one
+    expect(seen).toEqual([900, 8]);
+    doc.visibilityState = 'hidden'; listeners.forEach(f => f());
+    doc.visibilityState = 'visible'; listeners.forEach(f => f());
+    expect(quick).toHaveLength(1);
+    stop();
+  });
+
   it('starts a new watch with no cached fix when the page comes back, and ignores the old watch', () => {
     const watches: { ok: PositionCallback; opts?: PositionOptions }[] = [];
     const geo = { watchPosition: vi.fn((ok: PositionCallback, _e?: PositionErrorCallback | null, opts?: PositionOptions) => watches.push({ ok, opts }) - 1), clearWatch: vi.fn() };

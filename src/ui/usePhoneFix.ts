@@ -53,7 +53,7 @@ export function receiveFix(pos: Pick<GeolocationPosition, 'coords' | 'timestamp'
   return { lat: pos.coords.latitude, lon: pos.coords.longitude, accuracyM: pos.coords.accuracy, ageMs: fixAge(wallAgeMs, offsetMs), wallAgeMs, receivedMono: monoNow, offsetConfirmed };
 }
 
-type Geo = Pick<Geolocation, 'watchPosition' | 'clearWatch'>;
+type Geo = Pick<Geolocation, 'watchPosition' | 'clearWatch'> & Partial<Pick<Geolocation, 'getCurrentPosition'>>;
 type Doc = Pick<Document, 'visibilityState' | 'addEventListener' | 'removeEventListener'>;
 
 /**
@@ -67,11 +67,16 @@ export function watchPhoneFix(geo: Geo, doc: Doc, onFix: (fix: ReceivedFix | und
   let generation = 0;
   const start = (maximumAge: number) => {
     const mine = ++generation;
+    let found = false;
+    const take = (pos: GeolocationPosition) => {
+      if (mine !== generation || doc.visibilityState === 'hidden') return;
+      onFix(receiveFix(pos, Date.now(), mono(), serverOffset(), serverOffsetConfirmed()));
+    };
+    // The exact position can take many seconds to arrive, longest on a computer. A quicker, rougher one is asked for beside it
+    // and used only until the exact one comes; its own accuracy still says whether it is good enough.
+    if (maximumAge) geo.getCurrentPosition?.(pos => { if (!found) take(pos); }, () => {}, { enableHighAccuracy: false, maximumAge: 30_000, timeout: 10_000 });
     id = geo.watchPosition(
-      (pos) => {
-        if (mine !== generation || doc.visibilityState === 'hidden') return;
-        onFix(receiveFix(pos, Date.now(), mono(), serverOffset(), serverOffsetConfirmed()));
-      },
+      (pos) => { found = true; take(pos); },
       (e) => { if (mine === generation && doc.visibilityState !== 'hidden') onError(e); },
       { enableHighAccuracy: true, maximumAge, timeout: 30_000 },
     );

@@ -12,7 +12,7 @@ class MapBoundary extends Component<{ fallback: ReactNode; children: ReactNode }
   static getDerivedStateFromError() { return { failed: true }; }
   render() { return this.state.failed ? this.props.fallback : this.props.children; }
 }
-export function StreetMap({ loadingText, fleet, ...props }: RouteMapProps & { loadingText: string; /** Show the other reporting buses; `ownTrip` is the rider's own bus, never drawn twice. */ fleet?: { ds: Dataset; ownTrip?: string } }) {
+export function StreetMap({ loadingText, fleet, under, ...props }: RouteMapProps & { loadingText: string; /** Shown right under the map, above its notes. */ under?: ReactNode; /** Show the other reporting buses; `ownTrip` is the rider's own bus, never drawn twice. */ fleet?: { ds: Dataset; ownTrip?: string } }) {
   const other = useOtherBuses(fleet?.ds, fleet?.ownTrip);
   const [chosen, setView] = useState(preferredView), text = props.text, view = props.simple ? 'street' : chosen;
   return <div className="map-views">
@@ -21,6 +21,7 @@ export function StreetMap({ loadingText, fleet, ...props }: RouteMapProps & { lo
       : <MapBoundary fallback={<p className="warn small" role="note">{props.failedText}</p>}>
         <Suspense fallback={<p className="small">{loadingText}</p>}><RouteMap {...props} others={other?.buses} presentation={view} /></Suspense>
       </MapBoundary>}
+    {under}
     {other && view !== 'line' && <p className="small map-others">{text.others(other.buses.length, text.othersSource(other.source, other.buses.filter(b => b.via).length, other.buses.length), clock.format(other.newestAt))}</p>}
   </div>;
 }
