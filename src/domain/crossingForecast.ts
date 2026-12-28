@@ -39,12 +39,12 @@ export function isHolidayTime(date: string): boolean {
   return isNjtHoliday(date) || day > 4 && (isNjtHoliday(addDays(date, 4 - day)) || isNjtHoliday(addDays(date, 7 - day)));
 }
 
-/** Days far from the rest (a crash, a closure) say nothing about a normal one. */
-function withoutOddDays(sorted: number[]): number[] {
+/** Is a day near enough the rest to count? One far from them (a crash, a closure) says nothing about a normal day. */
+function ordinaryDay(sorted: number[]): (value: number) => boolean {
   const usual = along(sorted, .5), spread = along(sorted.map(value => Math.abs(value - usual)).sort((a, b) => a - b), .5);
   // Twice a normal spread (1.48 turns this middle distance into one), but never less than a quarter of the time or 4 minutes.
   const allowed = Math.max(2 * 1.48 * spread, usual / 4, 4);
-  return sorted.filter(value => Math.abs(value - usual) <= allowed);
+  return value => Math.abs(value - usual) <= allowed;
 }
 
 /**
@@ -58,20 +58,20 @@ export function forecastFrom(days: ReadonlyMap<string, HalfHours>, today: string
     .filter((date, back) => (back < SPAN_DAYS || weekdayIndex(date) > 4) && days.has(date) && !isHolidayTime(date));
   const keys = [...new Set(dates.flatMap(date => Object.keys(days.get(date)!)))] as CrossingKey[];
   const guess = (key: CrossingKey, weekday: number, slot: number): Guess | null => {
-    const minutes: number[] = [];
-    let used = 0;
+    const known: { average: number; times: number }[] = [];
     for (const date of dates) {
       const day = weekdayIndex(date);
       if (group(day) !== group(weekday)) continue;
       const near = [slot - 1, slot, slot + 1].flatMap(half => days.get(date)![key]?.[half] ?? []);
       if (!near.length) continue;
-      const average = near.reduce((sum, value) => sum + value, 0) / near.length;
-      used++;
-      minutes.push(average, ...day === weekday ? [average] : []);
+      known.push({ average: near.reduce((sum, value) => sum + value, 0) / near.length, times: day === weekday ? 2 : 1 });
     }
-    if (used < MIN_DATES) return null;
-    const normal = withoutOddDays(minutes.sort((a, b) => a - b));
-    return (used < RANGE_DATES ? [.5, .5, .5] : [.25, .5, .75]).map(part => Math.round(along(normal, part))) as Guess;
+    if (known.length < MIN_DATES) return null;
+    const sorted = (list: typeof known) => list.flatMap(({ average, times }) => Array<number>(times).fill(average)).sort((a, b) => a - b);
+    const ordinary = ordinaryDay(sorted(known));
+    // Of two dates, neither can be called the odd one.
+    const normal = known.length < RANGE_DATES ? known : known.filter(({ average }) => ordinary(average)), minutes = sorted(normal);
+    return (normal.length < RANGE_DATES ? [.5, .5, .5] : [.25, .5, .75]).map(part => Math.round(along(minutes, part))) as Guess;
   };
   return {
     v: 1, at: now, from: dates.at(-1) ?? '', to: dates[0] ?? '', dates: dates.length,
