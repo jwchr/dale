@@ -12,6 +12,7 @@ const REPORT_AFTER_MS = 30 * 60_000;
 export class WeatherDays {
   /** Every row, kept because one question asks for all of them. An unreadable row stays, and its date is not known. */
   private readonly rows = new Map<string, WeatherDay | undefined>();
+  private unsaved?: { date: string; day: WeatherDay };
   private refusedSince?: number;
 
   constructor(private readonly storage: HistoryStorage, private readonly reserve: (units: number, now: number) => boolean,
@@ -26,17 +27,24 @@ export class WeatherDays {
 
   /** One saved NWS list, about once a minute. Never throws: the raw archive must not wait for this. */
   observe(at: number, text: string): void {
+    this.note(at, text);
+    if (!this.unsaved) return;
+    const { date, day } = this.unsaved;
+    // Kept only once it is written. A refused save is tried again with every list, also after 10 PM.
+    if (this.write(date, day, at)) { this.rows.set(date, day); this.unsaved = this.refusedSince = undefined; return; }
+    this.refusedSince ??= at;
+    if (at - this.refusedSince >= REPORT_AFTER_MS) this.stopped('write-budget', at);
+  }
+  /** Adds the list to the date's row. What a refused save held stays in it, so a warning that has ended since is not lost. */
+  private note(at: number, text: string): void {
     const now = weatherQuarter(at);
     if (!now || (this.rows.has(now.date) && !this.rows.get(now.date))) return;
     let warnings: string[] | undefined;
     try { warnings = stormWarningsNow(JSON.parse(text), at); } catch { /* An unreadable list says nothing. */ }
     if (!warnings) return;
-    const before = this.rows.get(now.date), day = noteWeather(before, now.quarter, warnings, this.rows.size === 0);
-    if (day === before) return;
-    // Kept only once it is written, so a refused save is tried again with the next list.
-    if (this.write(now.date, day, at)) { this.rows.set(now.date, day); this.refusedSince = undefined; return; }
-    this.refusedSince ??= at;
-    if (at - this.refusedSince >= REPORT_AFTER_MS) this.stopped('write-budget', at);
+    const before = this.unsaved?.date === now.date ? this.unsaved.day : this.rows.get(now.date);
+    const day = noteWeather(before, now.quarter, warnings, this.rows.size === 0);
+    if (day !== before) this.unsaved = { date: now.date, day };
   }
   private write(date: string, day: WeatherDay, now: number): boolean {
     try {

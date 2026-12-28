@@ -74,6 +74,17 @@ describe('weather rows', () => {
     expect(again().on(DAY, at(NEXT, '12:00'))).toBe('left_out');
   });
 
+  it('keeps a warning that ended while saves were refused, also when the day is over by then', () => {
+    let room = true;
+    const { days, again } = store(() => room);
+    watch(days, START, list());
+    watch(days, DAY, m => { room = m < 960; return m === 990 ? list('Flash Flood Warning') : list(); });
+    expect(again().on(DAY, at(NEXT, '12:00'))).toBe('unknown');
+    room = true;
+    days.observe(at(DAY, '22:00'), list());
+    expect(again().on(DAY, at(NEXT, '12:00'))).toBe('left_out');
+  });
+
   it('leaves an unreadable row alone and does not know its date', () => {
     const { h, again } = store();
     h.db.prepare('INSERT INTO dale_weather_days(date,body) VALUES(?,?)').run(DAY, '{broken');
