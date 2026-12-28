@@ -28,8 +28,8 @@ export function WaitingMap({ ds, session, alightIndex, now, t, estimate }: { ds:
   return <div className="waiting-map">
     <button className="ghost" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? t.progress.hideMap : t.progress.showMap}</button>
     {open && <>
-      <p><strong><LiveIndicator live={!!actual} />{actual ? t.progress.mapDotSeen : dot ? t.confidence.estimated : t.live.positionUnknown}</strong></p>
-      <StreetMap fleet={{ ds, ownTrip: session.departure.tripInstanceId }} text={t.maps} key={session.id} stops={mapStops} bus={dot} dark={!!dark} label={t.live.mapLabel} loadingText={t.progress.mapLoading} failedText={t.progress.mapFailed} />
+      <p><strong><LiveIndicator live={!!actual} />{actual ? t.progress.mapBusSeen : dot ? t.confidence.estimated : t.live.positionUnknown}</strong></p>
+      <StreetMap fleet={{ ds, ownTrip: session.departure.tripInstanceId }} ride={{ dep: session.departure, now, ...(actual ? { reports: session.history.filter(p => p.vehicleId === last.vehicleId && p.observedAt <= last.observedAt) } : dot ? { position } : {}) }} text={t.maps} key={session.id} stops={mapStops} bus={dot} dark={!!dark} label={t.live.mapLabel} loadingText={t.progress.mapLoading} failedText={t.progress.mapFailed} />
       <p className="small">{t.progress.mapNote}</p>
     </>}
   </div>;

@@ -2,7 +2,6 @@ import { useMemo, type ReactNode } from 'react';
 import type { BusSession } from '../domain/busLock';
 import { chaseFixProblem } from '../data/carDrives';
 import { LIVE_MAX_AGE_MS, liveApiUrl } from '../domain/liveBus';
-import { roadHeading, straightHeading } from '../domain/deadReckon';
 import { distanceM } from '../domain/direction';
 import { addRoadSample, roadSpeeds, type RoadSample } from '../domain/busCheck';
 import { reportedRouteDistance, roadSamples } from '../domain/routeDistance';
@@ -21,7 +20,7 @@ import type { usePhoneFix } from './usePhoneFix';
 
 /**
  * Chase / follow screen: the bus's speed, then its map, then `children` (Intercept), in that order (D133). The map is always
- * open (Jeff, Dec 21) and the bus drives along its road between GPS reports at its last measured speed. The rider's own phone
+ * open (Jeff, Dec 21) and the bus drives along its road between GPS reports at its average speed. The rider's own phone
  * location is opt-in and stays on the phone: with it, the screen names the closest stop ahead of the bus and when the bus reaches it.
  * Distances are road distances from the bus (route geometry), never straight lines; straight lines only pick the closest stop.
  */
@@ -57,18 +56,7 @@ export function FollowMap({ ds, dep, session, lang, now, from, predictionFor, fi
     .reduce<RoadSample[]>(addRoadSample, []), [ds, geometry, dep.tripId, dep.serviceDate, lock.vehicleId, session.history]);
   // Speed belongs to the report whose age shows above it; when that report is off the road shape, the speed is unknown.
   const speeds = last && samples[samples.length - 1]?.observedAt === last.observedAt ? roadSpeeds(samples, now) : {};
-  const trip = geometry?.trips[dep.tripId], road3 = trip && geometry.shapes[trip.shapeId]?.points;
-  const stopTimes = samples.length === 1 && trip ? ahead.flatMap(({ index }) => {
-    const at = predictionFor(index)?.at, meters = trip.stopMeters[index];
-    return at === undefined || meters === undefined ? [] : [{ meters, at }];
-  }) : [];
-  const drive = useMemo(() => {
-    if (!last || !live) return undefined;
-    // Off its road, the bus stays where it was reported until the next report.
-    if (trip && road3) return samples[samples.length - 1]?.observedAt === last.observedAt ? roadHeading(road3, trip.stopMeters[trip.stopMeters.length - 1]!, samples, stopTimes) : undefined;
-    return straightHeading(session.history.filter(p => p.vehicleId === last.vehicleId && p.observedAt <= last.observedAt).sort((a, b) => a.observedAt - b.observedAt));
-  }, [trip, road3, samples, last, live, session.history, JSON.stringify(stopTimes)]); // eslint-disable-line react-hooks/exhaustive-deps
-  const bus = last ? { lat: last.lat, lon: last.lon, ...(live ? { drive } : { stale: true }) } : undefined;
+  const bus = last ? { lat: last.lat, lon: last.lon, ...(live ? {} : { stale: true }) } : undefined;
   const mapPhone = phone && { lat: phone.lat, lon: phone.lon, stale: carOpen && (gps !== 'on' || !!chaseFixProblem(phone, now)) };
   if (mapStops.length < 2) return <>{children}</>;
   const meText = gps === 'asking' ? s.meAsking : gps === 'denied' ? s.meDenied : gps === 'failed' || gps === 'unsupported' ? s.meFailed : undefined;
@@ -76,7 +64,7 @@ export function FollowMap({ ds, dep, session, lang, now, from, predictionFor, fi
     {live && samples.length > 0 && <LiveSpeeds v={speeds} s={busCheckStrings[lang]} />}
     <h2 id="follow-map-heading" className="sr-only">{s.mapTitle}</h2>
     {!bus && <p className="small muted">{s.mapNoBus}</p>}
-    <StreetMap fleet={{ ds, ownTrip: dep.tripInstanceId }} simple chase now={now} path={road3} text={t.maps} stops={mapStops} bus={bus} {...(mapPhone ? { you: mapPhone } : {})} dark={typeof document !== 'undefined' && !!mapIsDark()}
+    <StreetMap fleet={{ ds, ownTrip: dep.tripInstanceId }} ride={{ dep, now, ...(live ? { reports: session.history.filter(p => p.vehicleId === last.vehicleId && p.observedAt <= last.observedAt) } : {}) }} simple chase text={t.maps} stops={mapStops} bus={bus} {...(mapPhone ? { you: mapPhone } : {})} dark={typeof document !== 'undefined' && !!mapIsDark()}
       label={t.live.mapLabel} loadingText={t.progress.mapLoading} failedText={t.progress.mapFailed} under={children} />
     {bus && last && <p className="small muted">{live ? s.mapBus : s.mapBusOld} · {t.gateReceiptAge(Math.max(0, now - last.observedAt))}{live && <> · {s.mapBetween}</>}</p>}
     {!carOpen && <div className="follow-map-me">

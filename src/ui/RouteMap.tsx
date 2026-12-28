@@ -22,6 +22,7 @@ import type { MapRoads } from '../domain/mapRoads';
 import { FLEET_MAX_AGE_MS, type FleetPacket2, type FleetVehicle2 } from '../domain/fleet';
 import { TILT_MAX_PITCH, TILT_PITCH, TILT_ZOOM, bearingBetween, onMap, tiltStart, tripBearing } from '../domain/mapTilt';
 import { BUS_PICTURE_PX, drawBusPicture } from './busPicture';
+import { drawSmallBus, SMALL_BUS } from './SmallBus';
 
 /** What the file covers; the map cannot be panned far outside it. */
 /** How long Android gets to give the map's graphics back before the map says it cannot load. */
@@ -194,10 +195,13 @@ export default function RouteMap({ stops, bus, others, you, dark, label, failedT
         filter: ['!', ['in', ['get', 'state'], ['literal', ['next', 'alight']]]],
         layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Medium'], 'text-size': 11, 'text-offset': [0, 1.2], 'text-anchor': 'top', 'text-optional': true, 'text-padding': 8 },
         paint: { 'text-color': inkDark ? '#f2f4f7' : '#111827', 'text-halo-color': inkDark ? '#000000' : '#ffffff', 'text-halo-width': 1.6 } });
-      // Other buses: small white dots with their route number, under the rider's own bus and phone.
-      m.addLayer({ id: 'others', type: 'circle', source: 'others', paint: { 'circle-radius': 5, 'circle-color': '#ffffff', 'circle-stroke-color': '#0b2545', 'circle-stroke-width': 2.5 } });
+      // Other buses: small bus pictures with their route number, under the rider's own bus and phone. Circles are only ever stops.
+      const picture = smallBusImage();
+      if (picture) m.addImage('small-bus', picture.data, { pixelRatio: picture.ratio });
+      m.addLayer({ id: 'others', type: 'symbol', source: 'others', layout: { 'icon-image': 'small-bus', 'icon-allow-overlap': true, 'icon-ignore-placement': true,
+        'icon-size': ['interpolate', ['linear'], ['zoom'], 10, 0.6, 14, 1] } });
       m.addLayer({ id: 'others-route', type: 'symbol', source: 'others', minzoom: 11,
-        layout: { 'text-field': ['get', 'route'], 'text-font': ['Noto Sans Medium'], 'text-size': 11, 'text-offset': [0, -1.1], 'text-anchor': 'bottom', 'text-optional': true },
+        layout: { 'text-field': ['get', 'route'], 'text-font': ['Noto Sans Medium'], 'text-size': 11, 'text-offset': [0, -0.8], 'text-anchor': 'bottom', 'text-optional': true },
         paint: { 'text-color': inkDark ? '#f2f4f7' : '#111827', 'text-halo-color': inkDark ? '#000000' : '#ffffff', 'text-halo-width': 2.2 } });
       // The rider's phone: a blue dot with a white ring, the usual "you are here" mark, under the bus.
       m.addLayer({ id: 'you', type: 'circle', source: 'you', paint: { 'circle-radius': 7, 'circle-color': ['case', ['==', ['get', 'stale'], true], '#9ca3af', '#1a73e8'], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 3 } });
@@ -372,6 +376,15 @@ export default function RouteMap({ stops, bus, others, you, dark, label, failedT
   </div>}<div className="map-frame"><section className="route-map" ref={el} aria-label={label} data-camera={view} data-presentation={presentation} data-tilt={tilted ? '3d' : 'flat'} data-map-errors="0" />{chase && bus && view === 'manual' && <button type="button" className="map-back" onClick={back}>{text.close}</button>}</div></>;
 }
 
+/** The other buses' picture, for the map to draw many times over; nothing where the browser cannot draw. */
+function smallBusImage(): { data: ImageData; ratio: number } | undefined {
+  const ratio = 3, canvas = document.createElement('canvas');
+  canvas.width = SMALL_BUS.width * ratio; canvas.height = SMALL_BUS.height * ratio;
+  const context = canvas.getContext('2d');
+  if (!context) return;
+  drawSmallBus(context, ratio);
+  return { data: context.getImageData(0, 0, canvas.width, canvas.height), ratio };
+}
 /** The same place on the map, to about a centimeter. */
 const near = (a: number, b: number) => Math.abs(a - b) < 1e-7;
 /** Room around the bus and the stop on the tilted map; more at the bottom, where the map credit sits. */

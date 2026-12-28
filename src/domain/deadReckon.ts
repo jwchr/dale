@@ -1,49 +1,48 @@
-/** Where a bus is drawn between two NJ Transit reports (Jeff, Dec 28, 2026: it "appears smooth"). Pure and deterministic.
- *  The bus keeps going at its last measured speed, and a new report is worked in gradually, so it never hops backward
- *  to the reported spot and starts again. Every place between reports is Dale's estimate, never shown as a GPS report. */
+/** Where a bus is drawn between two NJ Transit reports. Pure and deterministic.
+ *  Jeff, Dec 28, 2026: "It just stops, I guess, at the last GPS. And then when it gets a new reading, then it races to the next
+ *  spot. That's not the idea. It should remain in constant motion." So a bus drives on at its average over the last two minutes,
+ *  lights and stops included, and a new report only makes it a little faster or slower, never a stop, a leap or a step back.
+ *  Every place between reports is Dale's estimate, never shown as a GPS report. */
 import { MAX_GAP_MS, MIN_GAP_MS, BACKWARD_NOISE_M, type RoadSample } from './busCheck';
 import { bearingBetween } from './mapTilt';
 import { MAX_SPEED_MPS } from './rideGuide';
 
 export interface Spot { lat: number; lon: number }
 
-/**
- * How much of its measured speed the bus is given after `ageMs` without a new report. It eases off, because the longer the
- * silence, the likelier a stop or a light: checked on 16,195 live NJ Transit moves on Dec 28, 2026, 30 seconds ahead, this
- * missed by less than constant speed (189 against 204 meters on average) and ran past the bus less often. It never exceeds one minute's worth (D114).
- */
-export const COAST_MS = 60_000;
-export const coastMs = (ageMs: number) => ageMs > 0 ? COAST_MS * (1 - Math.exp(-ageMs / COAST_MS)) : 0;
-
-export const SETTLE_MIN_MS = 2_000;
-export const SETTLE_MAX_MS = 20_000;
-/** How long to work in a new report that lies `meters` from where the bus is drawn. */
-export function settleMs(meters: number, metersPerMs: number): number {
-  const pace = Math.max(metersPerMs * 0.6, 0.008);
-  return Math.min(SETTLE_MAX_MS, Math.max(SETTLE_MIN_MS, 1.5 * Math.abs(meters) / pace));
-}
-/** The share of the gap still left, from 1 down to 0, with no jerk at either end. */
-export function settleLeft(elapsedMs: number, totalMs: number): number {
-  const k = totalMs > 0 ? Math.min(1, Math.max(0, elapsedMs / totalMs)) : 1;
-  return 1 - k * k * (3 - 2 * k);
+/** The average is taken over this long. On 126 live buses on Dec 28, 2026 it put them closer to their next reports than the speed
+ *  between the last two reports did (122 against 133 meters off after 30 seconds, 215 against 252 after 60), and it changes far less. */
+export const AVERAGE_MS = 120_000;
+/** A report reaches the phone up to 45 seconds old and the next one 30 seconds later, so the bus drives on at full pace this long. */
+export const FULL_PACE_MS = 75_000;
+/** From then on it rolls to a stop by the time its report is two minutes old and it is called "not reporting" (D114). */
+export const DRIVE_ENDS_MS = 120_000;
+/** How long the bus has driven since its report, in milliseconds at its own pace. */
+export function drivenMs(ageMs: number): number {
+  if (!(ageMs > 0)) return 0;
+  const over = Math.min(ageMs, DRIVE_ENDS_MS) - FULL_PACE_MS;
+  return over <= 0 ? ageMs : FULL_PACE_MS + over - over * over / (2 * (DRIVE_ENDS_MS - FULL_PACE_MS));
 }
 
-/**
- * How a gap between the drawn place and a new report's own estimate is closed. A bus drawn behind catches up over `settle`.
- * A moving bus drawn ahead slows to a crawl over its next stretch of driving, `from` to `until` in ms at its speed, so it
- * never backs up (Jeff, Dec 28, 2026). Only when it has stopped, or would not drive far enough to finish (`reach`), does it slide back.
- */
-export interface Closing { startedAt: number; settle: number; from?: number; until?: number }
-const CRAWL = 0.75;
-/** The most driving a bus is given before its report is two minutes old and its estimate ends. */
-const REACH_MS = coastMs(120_000);
-export function closing(aheadM: number, gapM: number, metersPerMs: number, now: number, travel: number, reach = REACH_MS): Closing {
-  const crawl = aheadM > 0 && metersPerMs > 0 ? Math.abs(gapM) / (CRAWL * metersPerMs) : Infinity;
-  return travel + crawl <= reach ? { startedAt: now, settle: 0, from: travel, until: travel + crawl } : { startedAt: now, settle: settleMs(gapM, metersPerMs) };
+/** How a gap between the drawn place and a new report's own estimate is closed: evenly over `length` ms from `from`, counted in ms the
+ *  bus has driven, so it slows together with the bus, or on the clock for a bus with no pace. */
+export interface Closing { from: number; length: number; standing: boolean }
+/** A gap is closed over about this long, so the change of pace is hardly seen. */
+export const CLOSE_MS = 45_000;
+/** The most a bus drawn behind speeds up, or a bus drawn ahead slows down, as a share of its own pace. */
+const FASTER = 0.5, SLOWER = 0.65;
+/** A slow bus may still catch up at this pace, about 9 mph. A standing one eases to its place over this long. */
+const LEAST_PACE = 0.004, STANDING_MS = 90_000;
+/** `aheadM` is above zero when the bus is drawn ahead of the estimate: it goes on more slowly, never back. A bus seen standing only
+ *  `briefly` may be at a red light, so one drawn ahead of it waits there. Only a bus that has stood for a minute and a half eases
+ *  back to where it stands. */
+export function closing(aheadM: number, gapM: number, metersPerMs: number, driven: number, now: number, briefly = false): Closing {
+  const standing = !(metersPerMs > 0);
+  if (standing) return { standing, from: now, length: !(gapM > 0) ? 0 : briefly && aheadM > 0 ? Infinity : STANDING_MS };
+  const pace = aheadM > 0 ? SLOWER * metersPerMs : Math.max(FASTER * metersPerMs, LEAST_PACE);
+  return { standing, from: driven, length: gapM > 0 ? Math.max(CLOSE_MS, gapM / pace) : 0 };
 }
-/** The share of the gap still open, from 1 down to 0, after `travel` ms at the bus's speed. */
-export const openShare = ({ startedAt, settle, from, until }: Closing, now: number, travel: number) =>
-  from === undefined || until === undefined ? settleLeft(now - startedAt, settle) : 1 - Math.min(1, Math.max(0, (travel - from) / (until - from)));
+/** The share of the gap still open, from 1 down to 0, once the bus has driven `driven` ms, at `now`. */
+export const openShare = ({ from, length, standing }: Closing, driven: number, now: number) => length > 0 ? 1 - Math.min(1, Math.max(0, ((standing ? now : driven) - from) / length)) : 0;
 /** How far of a gap across the map lies ahead, the way the bus faces. */
 export const aheadMeters = (gap: Spot, lat: number, bearing: number) => {
   const turn = bearing * Math.PI / 180;
@@ -53,7 +52,7 @@ export const aheadMeters = (gap: Spot, lat: number, bearing: number) => {
 /** One road or straight line, as [lat, lon, meters along it]. */
 export type Line = readonly (readonly [number, number, number])[];
 /** What the last report says about the bus: how far along its line it was, how fast it was going, and when. */
-export interface Heading { line: Line; meters: number; metersPerMs: number; at: number }
+export interface Heading { line: Line; meters: number; metersPerMs: number; at: number; /** Standing, but seen so for less than a minute and a half. */ briefly?: boolean }
 
 export function spotAt(line: Line, meters: number): Spot {
   const first = line[0]!, last = line[line.length - 1]!, m = Math.min(last[2], Math.max(first[2], meters));
@@ -71,13 +70,13 @@ export function lineBearing(line: Line, meters: number): number {
 export interface Drive extends Closing { to: Heading; /** Gap left to close: along the same road, or across the map. */ gapM?: number; gap?: Spot }
 const PER_DEGREE = 111_320;
 const metersBetween = (a: Spot, b: Spot) => Math.hypot((b.lat - a.lat) * PER_DEGREE, (b.lon - a.lon) * PER_DEGREE * Math.cos(a.lat * Math.PI / 180));
-const expected = (h: Heading, now: number) => h.meters + h.metersPerMs * coastMs(now - h.at);
+const expected = (h: Heading, now: number) => h.meters + h.metersPerMs * drivenMs(now - h.at);
 /** A bigger gap than this is not a drive anyone saw: the bus is drawn at its new place at once. */
 export const JUMP_M = 1_500;
 
 /** Start using a new report, from wherever the bus is drawn right now. */
 export function startDrive(to: Heading, now: number, drawn?: { spot: Spot; drive?: Drive }): Drive {
-  const plain = { to, startedAt: now, settle: 0 }, travel = coastMs(now - to.at);
+  const driven = drivenMs(now - to.at), plain = { to, from: driven, length: 0, standing: false };
   if (!drawn) return plain;
   const target = expected(to, now), place = spotAt(to.line, target);
   if (metersBetween(drawn.spot, place) > JUMP_M) return plain;
@@ -88,12 +87,12 @@ export function startDrive(to: Heading, now: number, drawn?: { spot: Spot; drive
     // What is still open of a gap across the map comes along, so the bus goes on from exactly where it is drawn.
     const still = gap && left ? { lat: gap.lat * left, lon: gap.lon * left } : undefined;
     const across = still ? metersBetween(place, { lat: place.lat + still.lat, lon: place.lon + still.lon }) : 0;
-    return { to, gapM, gap: still, ...closing(gapM + (still ? ahead(still) : 0), Math.abs(gapM) + across, to.metersPerMs, now, travel) };
+    return { to, gapM, gap: still, ...closing(gapM + (still ? ahead(still) : 0), Math.abs(gapM) + across, to.metersPerMs, driven, now, to.briefly) };
   }
   const gap = { lat: drawn.spot.lat - place.lat, lon: drawn.spot.lon - place.lon };
-  return { to, gap, ...closing(ahead(gap), metersBetween(drawn.spot, place), to.metersPerMs, now, travel) };
+  return { to, gap, ...closing(ahead(gap), metersBetween(drawn.spot, place), to.metersPerMs, driven, now, to.briefly) };
 }
-const driveShare = (d: Drive, now: number) => openShare(d, now, coastMs(now - d.to.at));
+const driveShare = (d: Drive, now: number) => openShare(d, drivenMs(now - d.to.at), now);
 const driveMeters = (d: Drive, now: number) => expected(d.to, now) + (d.gapM ?? 0) * driveShare(d, now);
 
 export function driveSpot(d: Drive, now: number): Spot & { bearing: number } {
@@ -101,38 +100,47 @@ export function driveSpot(d: Drive, now: number): Spot & { bearing: number } {
   return { lat: spot.lat + (d.gap?.lat ?? 0) * left, lon: spot.lon + (d.gap?.lon ?? 0) * left, bearing: lineBearing(d.to.line, meters) };
 }
 
-/** The newest report far enough before `at` to measure a speed from. */
-const before = <T extends { observedAt: number }>(list: readonly T[], at: number) => list.filter(r => at - r.observedAt >= MIN_GAP_MS).at(-1);
-/** Speed at the newest report in meters a millisecond, from it and the newest one before it that is far enough back to measure. */
-function pace(samples: readonly RoadSample[]): number | undefined {
-  const to = samples[samples.length - 1];
-  const from = to && before(samples, to.observedAt);
-  if (!from || to.observedAt - from.observedAt > MAX_GAP_MS || from.meters - to.meters < -BACKWARD_NOISE_M) return;
-  const speed = Math.max(0, from.meters - to.meters) / (to.observedAt - from.observedAt);
-  return speed * 1000 > MAX_SPEED_MPS ? undefined : speed;
+/** The report to average from: the oldest within the last two minutes, or else the newest one far enough back to measure. */
+export function averageFrom<T extends { observedAt: number }>(list: readonly T[], at: number): T | undefined {
+  const usable = list.filter(r => at - r.observedAt >= MIN_GAP_MS && at - r.observedAt <= MAX_GAP_MS);
+  return usable.find(r => at - r.observedAt <= AVERAGE_MS) ?? usable.at(-1);
 }
-/** A stop ahead with the time NJ Transit predicts the bus there. */
+/** Seen for less than this, a standstill may only be a red light. Without it a bus just opened at a light drove on and then rolled back. */
+const SURE_MS = 90_000;
+/** Average speed up to the newest report, in meters a millisecond; `usual` is the timetable's pace there, used until two reports give one. */
+function pace(samples: readonly RoadSample[], usual: number): Pick<Heading, 'metersPerMs' | 'briefly'> {
+  const to = samples[samples.length - 1], from = to && averageFrom(samples, to.observedAt);
+  if (!from || from.meters - to.meters < -BACKWARD_NOISE_M) return { metersPerMs: usual };
+  const span = to.observedAt - from.observedAt, metersPerMs = Math.max(0, from.meters - to.meters) / span;
+  if (metersPerMs * 1000 > MAX_SPEED_MPS) return { metersPerMs: usual };
+  return { metersPerMs, ...(!metersPerMs && span < SURE_MS && { briefly: true }) };
+}
+/** A stop on the trip: how far along the road it is and when the timetable has the bus there. */
 export interface StopTime { meters: number; at: number }
-const AHEAD_M = 400, AHEAD_MS = 30_000;
-/** The speed that brings the bus to a stop a few blocks on just when NJ Transit predicts it there. */
-function predictedPace(meters: number, at: number, stops: readonly StopTime[]): number {
-  const stop = stops.find(s => s.meters - meters >= AHEAD_M && s.at - at >= AHEAD_MS), speed = stop ? (stop.meters - meters) / (stop.at - at) : 0;
+/** Buses run slower than the timetable's pace between stops: on the same 126 buses, about 0.7 of it fits best. */
+const TIMETABLE_SHARE = 0.7, AT_START_M = 100;
+/** The timetable's pace around a place, from a stop behind it to one a few stops on; none for a bus still at its first stop. */
+function timetablePace(meters: number, stops: readonly StopTime[]): number {
+  const next = stops.findIndex(s => s.meters > meters);
+  if (next < 1 || meters - stops[0]!.meters < AT_START_M) return 0;
+  const a = stops[Math.max(0, next - 2)]!, b = stops[Math.min(stops.length - 1, next + 1)]!, speed = b.at > a.at ? TIMETABLE_SHARE * (b.meters - a.meters) / (b.at - a.at) : 0;
   return speed * 1000 > MAX_SPEED_MPS ? 0 : speed;
 }
-/** The bus on its own road. `samples` are road meters left to `endMeters`, the trip's last stop. Its first report alone gives no
- *  speed; until the second it moves at the pace of NJ Transit's own predictions for the `stops` ahead, or stands still without one. */
+/** The bus on its own road. `samples` are road meters left to `endMeters`, the trip's last stop. Until two reports give a speed it
+ *  moves at the timetable's pace. */
 export function roadHeading(line: Line, endMeters: number, samples: readonly RoadSample[], stops: readonly StopTime[] = []): Heading | undefined {
   const to = samples[samples.length - 1];
   if (!to || line.length < 2) return;
   const meters = endMeters - to.meters;
-  return { line, meters, metersPerMs: pace(samples) ?? (samples.length === 1 ? predictedPace(meters, to.observedAt, stops) : 0), at: to.observedAt };
+  return { line, meters, ...pace(samples, timetablePace(meters, stops)), at: to.observedAt };
 }
-/** Without a road to follow: straight on, the way it went between its last two reports. */
+/** Without a road to follow: straight on, the way it went between its last two reports, at its average speed. */
 export function straightHeading(reports: readonly (Spot & { observedAt: number })[]): Heading | undefined {
-  const to = reports[reports.length - 1], from = to && before(reports, to.observedAt);
-  if (!from) return;
-  const gap = to.observedAt - from.observedAt, meters = metersBetween(from, to), speed = meters / gap;
-  if (gap > MAX_GAP_MS || speed * 1000 > MAX_SPEED_MPS || meters < 5) return;
-  const on = COAST_MS / gap;
-  return { line: [[to.lat, to.lon, 0], [to.lat + (to.lat - from.lat) * on, to.lon + (to.lon - from.lon) * on, speed * COAST_MS]], meters: 0, metersPerMs: speed, at: to.observedAt };
+  const to = reports[reports.length - 1], start = to && averageFrom(reports, to.observedAt);
+  if (!start) return;
+  const drove = reports.slice(reports.indexOf(start)), from = [...drove].reverse().find(r => metersBetween(r, to) >= 5) ?? start;
+  const meters = drove.reduce((sum, r, i) => i ? sum + metersBetween(drove[i - 1]!, r) : 0, 0), speed = meters / (to.observedAt - start.observedAt), step = metersBetween(from, to);
+  if (speed * 1000 > MAX_SPEED_MPS || step < 5) return;
+  const reach = speed * drivenMs(DRIVE_ENDS_MS), on = reach / step;
+  return { line: [[to.lat, to.lon, 0], [to.lat + (to.lat - from.lat) * on, to.lon + (to.lon - from.lon) * on, reach]], meters: 0, metersPerMs: speed, at: to.observedAt };
 }
