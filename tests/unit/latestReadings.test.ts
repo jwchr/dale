@@ -150,7 +150,7 @@ describe('Saved data parser', () => {
     expect(JSON.parse(latest.body(now + 1000))).not.toHaveProperty('omitted');
   });
 
-  it('uses the Eastern clock to keep the newest alerts from the same date', () => {
+  it('uses the alert clock to keep the newest alerts from the same date', () => {
     const alerts = Array.from({ length: 105 }, (_, n) => ({
       Subject: `Notice ${n}`, SentDate: '12/18/2026', SentTime: `${9 + Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')} AM`,
     }));
@@ -211,6 +211,28 @@ describe('Newest readings in memory', () => {
     expect(sources.find(source => source.name === 'activeIncidents')?.items[0]?.title).toBe('activeIncidents 0');
     expect(Buffer.byteLength(body)).toBeGreaterThan(LATEST_MAX_BYTES - 2_000);
   });
+
+  it('reads the Port Authority alert clock as UTC when it drops the oldest items', () => {
+    const latest = new LatestReadings(), big = '雪'.repeat(600);
+    // Stamped 14:00 UTC (9 AM Eastern), before every report below. Read as Eastern it would look five hours newer.
+    latest.accept('crossingAlerts', now, JSON.stringify([{ Subject: 'Old notice', SentDate: '12/18/2026', SentTime: '14:00:00' }]));
+    for (const name of ['incidents', 'activeIncidents', 'activeCongestion', 'njtBusAdvisories']) {
+      latest.accept(name, now, rss(Array.from({ length: 100 }, (_, n) =>
+        `<item><title>${name} ${n}</title><description>${big}</description><pubDate>${new Date(now - 3600_000).toUTCString()}</pubDate></item>`).join('')));
+    }
+    const sources = (JSON.parse(latest.body(now)) as LatestResponse).sources;
+    expect(sources.find(source => source.name === 'crossingAlerts')).toMatchObject({ items: [], omitted: 1 });
+  });
+
+  it.each([['99/99/2026', '99:99:99'], ['02/31/2027', '15:47:58'], ['12/18/2026', '25:00:00'], ['12/18/2026', '13:00 PM']])(
+    'never keeps an alert with an impossible stamp (%s %s) as the newest', (SentDate, SentTime) => {
+      const alerts = Array.from({ length: 101 }, (_, n) => ({ Subject: `Notice ${n}`, SentDate: '12/17/2026', SentTime: '10:00:00' }));
+      const latest = new LatestReadings();
+      latest.accept('crossingAlerts', now, JSON.stringify([{ Subject: 'Garbled', SentDate, SentTime }, ...alerts]));
+      const items = (JSON.parse(latest.body(now)) as LatestResponse).sources.find(source => source.name === 'crossingAlerts')!.items;
+      expect(items).toHaveLength(100);
+      expect(JSON.stringify(items)).not.toContain('Garbled');
+    });
 
   it('counts the omitted field against the cap when the answer is just over it', () => {
     // Small old items drop first; the newest feed's filler moves the full size one byte at a time.

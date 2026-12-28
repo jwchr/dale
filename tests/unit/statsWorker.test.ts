@@ -687,6 +687,16 @@ it('counts from the main GPS feed while the list of every bus fails, so a slow a
   expect(await h.json()).toMatchObject({ sourceAt: start + 180_000, gaps: [], regions: { nj: { now: 2 } } });
 });
 
+it('takes an empty list of every bus as no answer while the main GPS feed names buses', async () => {
+  const start = Date.parse('2026-12-07T03:00:00-05:00'), h = harness(start);
+  h.count(2); h.mainBuses(3); await h.alarm();
+  h.count(0); h.time(start + 30_000); await h.alarm(); h.restart();
+  expect(await h.json()).toMatchObject({ sourceAt: start + 30_000, gaps: [], regions: { nj: { now: 3 } } });
+  // With no bus in either, nothing is running.
+  h.mainBuses(0); h.time(start + 60_000); await h.alarm(); h.restart();
+  expect(await h.json()).toMatchObject({ sourceAt: start + 60_000, regions: { nj: { now: 0 } } });
+});
+
 it('still shows the hole when neither feed has a current bus', async () => {
   const start = Date.parse('2026-12-07T03:00:00-05:00'), h = harness(start);
   await h.alarm(); h.busFails();

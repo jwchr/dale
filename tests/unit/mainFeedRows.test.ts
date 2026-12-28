@@ -21,6 +21,11 @@ it('keeps the newest report of a bus named twice, in either order', () => {
     expect(mainFeedRows(binaryFeed(order, { timestamp: s }), NOW)).toEqual([expect.objectContaining({ VehicleLat: '40.89000', reportedAt: NOW - 10_000 })]);
   }
 });
+it('reads a bus number with stray spaces as the same bus', () => {
+  const rows = mainFeedRows(binaryFeed([{ id: 'a', vehicle: vehicle({ timestamp: s - 90 }) },
+    { id: 'b', vehicle: vehicle({ vehicle: { id: ' bus-A ' }, timestamp: s - 10 }) }], { timestamp: s }), NOW);
+  expect(rows?.map(r => [r.VehicleID, r.reportedAt])).toEqual([['bus-A', NOW - 10_000]]);
+});
 it('says nothing for an old answer, one with no current bus, or one it cannot read', () => {
   expect(mainFeedRows(binaryFeed([{ id: 'a', vehicle: vehicle() }], { timestamp: s - 121 }), NOW)).toBeUndefined();
   expect(mainFeedRows(binaryFeed([], { timestamp: s }), NOW)).toBeUndefined();
