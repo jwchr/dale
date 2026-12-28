@@ -35,14 +35,20 @@ rule), once with the main feed alone and once with the stand-ins added. Stop arr
 2. Each history batch gets one more optional field, `standIns`: trip, bus, time, place, and `via: "busdv2"`. The main feed's `records`,
    `census` and conflict lists stay exactly as they are, so everything that reads them (Stats, missing buses, miles, speeds, data checks,
    the estimate scorer) gives the same answers as today.
-3. A position goes into one batch only: it must be newer than the one last saved for that bus on that trip. One mark for all buses would
-   lose a bus standing still that the main feed drops a poll later than another. The marks cover only the buses filled in at that poll, and
-   are saved in the same transaction as the batch. They name buses and trips, so the public status answer leaves them out.
-4. Only three readers use the field: the arrival fold, the arrival replay (`arrival-backfill.ts`, so a recount agrees with the live
-   fold) and the earlier-buses list. They follow a bus by the same trip and bus tag as before, so a trip carries on across midnight.
-5. Room: the main feed's evidence is sized first. If a batch with stand-ins would pass its own limit or the journal's, the stand-ins are
-   left out, the batch says so (`standInsOmitted`), and it is reported like every other limit stop. Optional predictions give way before stand-ins.
+3. A position goes into one batch only: it must be newer than the one last saved for that bus on that trip, and newer than the main feed's
+   own last saved report of them. One mark for all buses would lose a bus standing still that the main feed drops a poll later than another.
+   The marks cover only the buses filled in at that poll, and are saved in the same transaction as the batch. They name buses and trips, so
+   the public status answer leaves them out.
+4. Only three readers use the field, through one shared row check: the arrival fold, the arrival replay (`arrival-backfill.ts`, so a
+   recount agrees with the live fold) and the earlier-buses list. `batchSamples`, which the estimate scorer uses, still reads the main
+   feed's records alone. They follow a bus by the same trip and bus tag as before, so a trip carries on across midnight. The hourly fold
+   reads many batches at once and the replay one at a time, so the fold leaves out a time that goes back, as the replay already does.
+5. Room: stand-ins come last. If a batch with them would pass its own limit or the journal's, they are left out and nothing else changes:
+   not the main feed's evidence, its counts, the predictions or whether the poll counts as good. It is reported like every other limit stop, and
+   the batch is marked `standInsOmitted` when those few bytes fit.
 6. A batch without the field, or with a malformed row, reads as it does today.
+7. A new schedule starts with no second-feed memory (the Worker already drops it when the feed version changes), so an old trip is never
+   saved under a new schedule.
 
 Nothing public changes shape. Private batches already hold bus numbers and places, and stay private. No new request to NJ Transit, no
 new screen, setting, package or cost. `SECOND_FEED_GPS` already turns the second feed off, and this with it.
@@ -57,7 +63,8 @@ counted, so it is a separate step with its own plan, after this one has run for 
 1. `worker/second-feed.ts`: the list of new stand-ins for a poll. `worker/history-journal.ts`: the field, the mark and the size rule.
    `worker/arrival-confidence.ts`, `worker/arrival-backfill.ts` and `src/domain/earlierBuses.ts`: read it.
 2. Tests: a bus the main feed drops at midnight keeps its arrivals; a trip the main feed still reports is unchanged; the same position is
-   never saved twice, also after a restart and after a failed second-feed answer; a full batch drops stand-ins and says so; the scorer,
+   never saved twice, also after a restart and after a failed second-feed answer; a full batch drops stand-ins and says so; a position that
+   arrives out of order gives the same arrivals live and in the replay; the scorer,
    Stats and missing-bus readers give the same answer with and without the field; a replay of saved batches equals the live fold; a
    malformed row is ignored.
 3. The three-night replay again with the built code. Two outside reviews (history collection and a Worker deploy), `npm run check:real`,
