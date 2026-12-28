@@ -265,7 +265,7 @@ const LIMIT_WARNING = 0.8;
 const KNOWN_ARRIVAL_GAPS = 1;
 /** What each saving job says when a limit stopped it (`reason` in worker/history-journal.ts, raw-archive.ts, history-archive.ts,
  *  arrival-confidence.ts and transit-trouble.ts). Any other reason named after a limit is reported as it stands. */
-const STOPPED: Record<string, string> = { 'payload-limit': 'the newest answer was too large', 'storage-limit': 'its space is full', 'context-limit': 'finding the saved schedule hit a read, time or size limit',
+const STOPPED: Record<string, string> = { 'read-failed': 'what it saved before could not be read', 'payload-limit': 'the newest answer was too large', 'storage-limit': 'its space is full', 'context-limit': 'finding the saved schedule hit a read, time or size limit',
   'quota-paused': 'the day\'s database writes ran out', 'sql-budget': 'the day\'s database writes ran out', 'sql-write-budget': 'the day\'s database writes ran out', 'write-budget': 'the day\'s database writes ran out',
   'step-limit': 'its work allowance for the day ran out', 'r2-budget': 'its archive reads or writes ran out', 'free-operation-budget': 'its archive reads or writes ran out', 'free-storage-budget': 'the archive is full' };
 /** Why a day's ghost-bus count was given up, for the reasons that are Dale's own doing (`ghostSkippedDays` in worker/transit-trouble.ts). */
@@ -431,7 +431,7 @@ function oldGhostDays(t: LimitHealth['transitTrouble'], now: number): { problems
 const LIMIT_JOBS: Record<string, string> = {
   'bus-history': 'Saving bus answers', 'raw-archive': 'The raw archive', 'tidy-archive': 'The archive of tidy copies',
   'arrival-history': 'Arrival history', 'earlier-buses': 'Earlier buses', stats: 'Saving Stats totals', 'transit-trouble': 'Stats',
-  'train-lateness': 'The nightly train count', 'pabt-gates': 'Saving gate matching rows', 'latest-readings': 'Saving the latest readings',
+  'train-lateness': 'The nightly train count', 'pabt-gates': 'Saving gate matching rows', 'latest-readings': 'Saving the latest readings', 'crossing-history': 'Saving bridge and tunnel times by the half hour',
 };
 const EARLIER_REFUSALS: Record<string, string> = { 'future-batch': 'a saved answer was dated in the future', error: 'the saved data could not be processed' };
 function addRecentLimits(problems: string[], limits: NonNullable<LimitHealth['limits']>, now: number) {

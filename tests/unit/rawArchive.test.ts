@@ -2164,6 +2164,19 @@ describe('raw collection through the bus Worker', () => {
     const h = await service(true, true, false, null, undefined, false, false, true); await h.poll();
     expect(h.urls.some(u => u.includes('panynj.gov') || u.includes('511nj.org') || u.includes('njtransit.com/rss'))).toBe(false);
   });
+  it('serves the crossing forecast through the normal router, with no query, and nothing but totals', async () => {
+    const h = await service(true, false, true, null, undefined, false, false, true, true);
+    const router = createRouter(ds);
+    const read = (query = '', method = 'GET') =>
+      router.fetch(new Request('https://test/v1/crossing-forecast' + query, { method, headers: { origin: 'https://jwchr.github.io' } }), h.env);
+    const response = await read();
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('public, max-age=1800');
+    expect(Object.keys(await response.json() as object).sort()).toEqual(['at', 'crossings', 'dates', 'from', 'to', 'v']);
+    expect((await read('?day=1')).status).toBe(400);
+    expect((await read('', 'POST')).status).toBe(405);
+    expect(h.urls).toEqual([]);
+  });
   it('serves /v1/latest through the normal router from memory, without fetching or reading the archive', async () => {
     const h = await service(true, false, true, null, undefined, false, false, true, true);
     const router = createRouter(ds);

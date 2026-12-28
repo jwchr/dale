@@ -54,6 +54,12 @@ Jeff asked whether Dale can calculate a new arrival estimate. It can try, but on
 
 The history also answers Jeff's original question in #251 (best times to travel by day and season) once enough weeks are saved; that report is a later step, and anything public from it shows totals and averages only, never the saved readings themselves.
 
+## The forecast (D129, Dec 27, 2026)
+
+The Worker keeps the middle reading of each half hour for the upper and lower GW Bridge, the Lincoln and the Holland, both ways, one small row a date, written with each answer. `/v1/crossing-forecast` turns the past 28 days into a likely time and a range (15th to 85th percentile) for each half hour of each weekday. Holidays are left out; Monday to Friday are pooled with the same weekday counted twice; Saturday and Sunday stand alone. The app leans the next three hours toward today's live reading. Dates before the table existed come from `worker/crossing-days.json`, half-hour middles worked out from the raw archive.
+
+Checked on Dec 8 to 23 by guessing each day from the days before it. Average miss to New York: upper level 7.8 minutes, lower level 4.0, Lincoln 5.8, Holland 2.8; to New Jersey 1 to 2. In the busy hours of Dec 10 to 23, "the same time last week" missed by more at all four (10.7, 5.0, 6.2 and 3.2). The range held 69 to 82% of the time. Christmas week was harder: about 9 minutes on the upper level.
+
 ## Build order (small PRs)
 
 1. **This plan** (docs only). Reviews: CodeRabbit and Neon (risky: an outside data source in the Worker and, later, history).

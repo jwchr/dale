@@ -14,7 +14,10 @@ import { BOARD_TARGET_MS, BusDvArchive, busDvCoverageStatus, newBusDvState, type
 import type { DvRow } from './gates';
 import { TrafficArchive, type TrafficState } from './traffic-archive';
 import { WeatherArchive, type WeatherState } from './weather-archive';
-import { LatestReadings, PATH_CHECKPOINT_KEY, savedKeys } from './latest-readings';
+import crossingDays from './crossing-days.json';
+import { CrossingHistory } from './crossing-history';
+import { LatestReadings, parseLatestReading, PATH_CHECKPOINT_KEY, savedKeys } from './latest-readings';
+import { FORECAST_PATH } from '../src/domain/crossingForecast';
 import { LATEST_PATH } from '../src/domain/latestReadings';
 import { createNormalizer, fitSaved, packPredictions, unpackPredictions, type NormalizedFeed } from './normalize';
 import { createSecondFeed, secondPositions, withStandIns, type SecondFeedState } from './second-feed';
@@ -225,6 +228,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
     /** When this Durable Object instance started, in memory only: /v1/status shows it so restarts can be counted (Dec 5 gate gaps). */
     private readonly bootedAt = clock();
     private readonly latest = new LatestReadings(this.noteLimit('latest-readings'));
+    private crossingHistory?: CrossingHistory;
     private trainUpdates?: LiveTrainReading;
     private storedTrainUpdates?: LiveTrainReading;
     private savingTrainUpdates = false;
@@ -327,6 +331,10 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
               } catch { this.saved.earlierRefusal = { reason: 'error', at: clock() }; }
             }
             // Derived aggregates never stop collection: a failure here only leaves the endpoint unavailable.
+            try {
+              const journal = this.journal;
+              this.crossingHistory = new CrossingHistory(ctx.storage as HistoryStorage, (units, at) => journal.reserveSpareWrites(units, at), this.noteLimit('crossing-history'), crossingDays);
+            } catch { this.crossingHistory = undefined; }
             try {
               this.confidence = new ArrivalConfidence(ctx.storage as HistoryStorage, ds, contextKey, this.noteLimit('arrival-history'), undefined,
                 typeof reader?.get === 'function' ? scheduleCopies(ctx.storage as HistoryStorage, reader as ArchiveReader, this.noteLimit('arrival-history')) : undefined);
@@ -995,7 +1003,10 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         noteRawCheckFailure(checks, stream, code, at);
         this.latest.fail(sourceName, code, at);
       };
-      const observeReading = (sourceName: string, at: number, text: string) => this.latest.accept(sourceName, at, text);
+      const observeReading = (sourceName: string, at: number, text: string) => {
+        this.latest.accept(sourceName, at, text);
+        if (sourceName === 'crossingTimes') this.crossingHistory?.observe(at, parseLatestReading(sourceName, text) ?? []);
+      };
       const priorPath = this.latest.pathReading;
       const trafficWork = traffic && trafficSlot !== undefined ? traffic.collect(trafficSlot, laneStart, observeFailure, observeReading).catch(() => undefined) : undefined;
       const weatherWork = weather && weatherPlan ? (trafficWork ?? Promise.resolve()).then(() => weather.collect(weatherPlan, laneStart, observeFailure, observeReading)).catch(() => undefined) : undefined;
@@ -1104,6 +1115,12 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         return new Response(this.latest.body(clock()), {
           headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=30' },
         });
+      }
+      if (url.pathname === FORECAST_PATH) {
+        if (request.method !== 'GET') return new Response('Method not allowed', { status: 405, headers: { allow: 'GET' } });
+        await this.ready.catch(() => undefined);
+        try { if (this.crossingHistory) return Response.json(this.crossingHistory.forecast(clock())); } catch { /* Unavailable below. */ }
+        return new Response('Crossing forecast unavailable', { status: 503 });
       }
       if (url.pathname === OWNER_OVERFLOW_PROBE_PATH) {
         const denied = await overflowProbeDenied(request, this.env);
@@ -1472,12 +1489,13 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
           return reply(body, response.status);
         } catch { return reply('Arrival confidence unavailable', 503); }
       }
-      if (!isFleetOrRailTimesPath(url.pathname) && !['/v1/live', '/v1/status', '/v1/departures', '/v1/collection', '/v1/rail', '/v1/gates', '/v1/pabt-gates', BUSES_PATH, STATS_PATH, LATEST_PATH].includes(url.pathname)) return reply('Not found', 404);
+      if (!isFleetOrRailTimesPath(url.pathname) && !['/v1/live', '/v1/status', '/v1/departures', '/v1/collection', '/v1/rail', '/v1/gates', '/v1/pabt-gates', BUSES_PATH, STATS_PATH, LATEST_PATH, FORECAST_PATH].includes(url.pathname)) return reply('Not found', 404);
       if (url.pathname === BUSES_PATH && url.search) return reply('Invalid buses query', 400);
       if (isFleetPath(url.pathname) && hasQuery(url)) return reply('Invalid fleet query', 400);
       if (url.pathname === LIVE_TRAINS_PATH && hasQuery(url)) return reply('Invalid trains query', 400);
       if (url.pathname === LIVE_PATH && hasQuery(url)) return reply('Invalid PATH query', 400);
       if (url.pathname === LATEST_PATH && hasQuery(url)) return reply('Invalid latest query', 400);
+      if (url.pathname === FORECAST_PATH && hasQuery(url)) return reply('Invalid forecast query', 400);
       if (url.pathname === STATS_PATH && url.search) return reply('Invalid stats query', 400);
       if (url.pathname === '/v1/gates' && url.search) return reply('Invalid gates query', 400);
       if (url.pathname === '/v1/pabt-gates') {
@@ -1499,6 +1517,7 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
         headers.set('content-type', 'application/json');
         const body = await response.text();
         if (url.pathname === LATEST_PATH && response.ok) headers.set('cache-control', 'public, max-age=30');
+        if (url.pathname === FORECAST_PATH && response.ok) headers.set('cache-control', 'public, max-age=1800');
         if (response.ok && (isFleetOrRailTimesPath(url.pathname) || ['/v1/live', '/v1/departures', '/v1/rail', '/v1/collection', BUSES_PATH].includes(url.pathname))) {
           headers.set(LIVE_ANSWERED_AT_HEADER, String(Date.now()));
           headers.set('access-control-expose-headers', LIVE_ANSWERED_AT_HEADER);
