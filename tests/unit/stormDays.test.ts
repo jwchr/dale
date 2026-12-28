@@ -99,11 +99,12 @@ describe('the weather of a service date', () => {
     expect(weatherOf('20261204', watch('2026-12-04', { warn: between('04:00', '05:01') }).day, AFTER)).toBe('left_out');
   });
 
-  it('is not known when more than an hour is missing, at the start, in the middle or at the end', () => {
-    for (const [from, to] of [['05:00', '06:20'], ['12:00', '13:20'], ['18:00', '23:00'], ['20:44', '22:00']] as const)
-      expect(weatherOf('20261204', watch('2026-12-04', { asleep: between(from, to) }).day, AFTER), from).toBe('unknown');
-    for (const [from, to] of [['05:00', '05:45'], ['12:07', '12:52'], ['21:15', '22:00']] as const)
-      expect(weatherOf('20261204', watch('2026-12-04', { asleep: between(from, to) }).day, AFTER), from).toBe('clear');
+  it('is not known when more than an hour is missing, whatever minute it starts, and also at the start and the end', () => {
+    const missing = (from: number, minutes: number) => weatherOf('20261204', watch('2026-12-04', { asleep: t => t >= from && t < from + minutes * 60_000 }).day, AFTER);
+    const starts = [at('05:00'), AFTER - 61 * 60_000, ...Array.from({ length: 15 }, (_, i) => at('12:00') + i * 60_000)];
+    for (const from of starts) expect(missing(from, 61), new Date(from).toISOString()).toBe('unknown');
+    for (const from of [...starts.filter((_, i) => i !== 1), AFTER - 30 * 60_000]) expect(missing(from, 30), new Date(from).toISOString()).toBe('clear');
+    expect(missing(at('18:00'), 300)).toBe('unknown');
   });
 
   it('is never clear without a row, with a broken row, or on the day the saving began', () => {

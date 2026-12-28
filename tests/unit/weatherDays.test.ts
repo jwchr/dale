@@ -102,9 +102,9 @@ describe("today's storm warning", () => {
     expect(stormDate(DAY, undefined, at(DAY, '10:00'))).toBeUndefined();
     expect(stormDate(DAY, seen(0, 20, []), at(DAY, '10:00'))).toBeUndefined();
     expect(stormDate(DAY, seen(0, 20), at(DAY, '10:00'))).toBe(DAY);
-    // Last read in the 9:45 AM quarter hour: still shown at 10:59, no longer from 11.
-    expect(stormDate(DAY, seen(0, 19), at(DAY, '10:59'))).toBe(DAY);
-    expect(stormDate(DAY, seen(0, 19), at(DAY, '11:00'))).toBeUndefined();
+    // Last read in the 9:45 AM quarter hour: still shown at 10:44, no longer from 10:45.
+    expect(stormDate(DAY, seen(0, 19), at(DAY, '10:44'))).toBe(DAY);
+    expect(stormDate(DAY, seen(0, 19), at(DAY, '10:45'))).toBeUndefined();
     expect(stormDate(DAY, seen(0, 67), at(DAY, '23:59'))).toBe(DAY);
     expect(stormDate(DAY, seen(0, 60), at(DAY, '23:00'))).toBeUndefined();
   });

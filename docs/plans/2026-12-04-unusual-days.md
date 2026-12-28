@@ -72,8 +72,8 @@ weekday schedule, so they are mixed with ordinary weekdays, holidays with ordina
 - **One row per date** (`dale_weather_days`): the names of the warnings seen, and which of the 68 quarter hours from 5 AM to 10 PM had a readable
   list. It is written when a new quarter hour or a new warning name comes, so about 70 writes a day. A list that cannot be read, or a warning
   for our places with an unreadable time, does not mark its quarter hour.
-- **The verdict:** left out if a warning was seen. Clear only if 10 PM has passed, the row was not the table's first one, and no more than 4
-  quarter hours in a row are missing, the start and end of the day included. Everything else is not known, and a date with no row is not known.
+- **The verdict:** left out if a warning was seen. Clear only if 10 PM has passed, the row was not the table's first one, and no more than 2
+  quarter hours in a row are missing, the start and end of the day included, so a hole of over an hour never passes. Everything else is not known, and a date with no row is not known.
   A date not known is left out of the answers, counted on `/v1/collection` (`unknownDates`) and listed by the daily real-data check. It is
   settled by adding it to the fixed list in a normal reviewed PR.
 - **Fixed list for the past:** Nov 8 to the day before the Worker starts its rows, read from the Iowa State University archive of NWS warnings
@@ -104,7 +104,7 @@ not shown. A real screenshot goes to Jeff once it is built (D108).
   that ended at 4:59 AM does not count; an update that dropped Bergen at 4 AM, or a cancel, is simply gone from the next list; Test and
   Exercise alerts are ignored; a missing end falls back to expires; Manhattan alone counts; a zone outside the list does not; a river gauge
   warning does not, an area Flood Warning does, and a Flood Warning with no code does.
-- Gaps: lists missing from 6 PM to 11 PM, from 5 AM to 6:20 AM, or for a whole day make the date not known; 45 missing minutes at any time do
+- Gaps: lists missing from 6 PM to 11 PM, from 5 AM to 6:20 AM, or for a whole day make the date not known; 30 missing minutes at any time do
   not; a Worker that starts at 5:30 AM never makes that date clear; the clock-change days have all 68 quarter hours.
 - Reading: planted arrivals on Black Friday, Dec 28 and a storm day change nothing in an ordinary answer, in the counts, records, N or M; a
   dated question counts past seasons only and never the same season; a date still under way is left out until its 10 PM has passed; a date not
