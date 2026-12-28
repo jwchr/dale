@@ -12,6 +12,8 @@ import type { TrainFleet } from './train-fleet';
 const NORTH = new Set(['bergen', 'essex', 'hudson', 'morris', 'passaic', 'sussex', 'union', 'warren']);
 // Poll-time jitter of about 15 s on a 30 s step can inflate highway speeds; real teleports are far above 100 mph.
 const MIN_FIX_GAP = 10_000, MAX_FIX_GAP = 180_000, MAX_MPH = 100;
+/** The fleet's source while the main GPS feed stands in for the list of every bus: true of both. */
+const FLEET_EITHER_SOURCE = 'NJ Transit';
 /** Most whole no-GPS days one rollover records (a month); older ones in a longer outage are left out. */
 const STATS_MISSED_DAYS_MAX = 31;
 /** A saved tally up to this far ahead of the clock is kept, so a backward clock correction does not drop it. */
@@ -65,7 +67,8 @@ type StatsTally = {
   fleet(now: number): FleetPacket | undefined | null;
   fleet2(now: number, trains?: TrainFleet, trainMaxAgeMs?: number): FleetPacket2 | undefined | null;
   addVehicleAnswer(bytes: Uint8Array, at: number): boolean;
-  addVehicleRows(rows: unknown[] | undefined, at: number): boolean;
+  /** `ownTimes` is set only for rows Dale built from the main GPS feed: only those carry a report time that is trusted. */
+  addVehicleRows(rows: unknown[] | undefined, at: number, ownTimes?: boolean): boolean;
   serviceDay(): string;
   serialize(): string;
   /** `at` is the current time for the clock-skew check (defaults to the time the tally was made). */
@@ -87,6 +90,8 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
     regions: newRegions(), lines: newLines(), pending: [], gaps: [], fixes: new Map(), railFixes: new Map(),
   };
   let { day, bucket, since, sourceAt, milesRestartAt, restartPending, regions, lines, pending, gaps, fleetSeed } = state;
+  /** Whether the newest answer came from the main GPS feed, for the fleet's source line. */
+  let fromMain = false;
   const { fixes, railFixes } = state;
 
   function snapshot(now: number): StatsSnapshot {
@@ -120,7 +125,7 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
       vehicles.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
     }
     const omitted = vehicles.length - FLEET_MAX;
-    return { v: 1, source: FLEET_SOURCE, receivedAt: now, sourceAt, vehicles: vehicles.slice(0, FLEET_MAX),
+    return { v: 1, source: fromMain ? FLEET_EITHER_SOURCE : FLEET_SOURCE, receivedAt: now, sourceAt, vehicles: vehicles.slice(0, FLEET_MAX),
       ...(omitted > 0 && { omitted }) };
   }
 
@@ -151,7 +156,7 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
 
   const newTime = (at: number) => Number.isSafeInteger(at) && at >= 0 && at <= 8.64e15 && (sourceAt === null || at > sourceAt);
 
-  function addVehicleRows(rows: unknown[] | undefined, at: number) {
+  function addVehicleRows(rows: unknown[] | undefined, at: number, ownTimes = false) {
     if (!newTime(at)) return false;
     if (!rows || (rows.length > 0 && !rows.some(isVehicleLocationRow))) return false;
     fleetSeed ??= crypto.randomUUID();
@@ -185,7 +190,7 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
     }
     if (restartPending && sourceAt !== null && at - sourceAt <= STATS_GAP_MS) milesRestartAt = at;
     restartPending = false;
-    sourceAt = at; bucket = time.bucket; since ??= day;
+    sourceAt = at; bucket = time.bucket; since ??= day; fromMain = ownTimes;
     for (const region of Object.values(regions)) if (region) region.now = 0;
     for (const line of Object.values(lines)) line.now = 0;
     const seen = new Set<string>();
@@ -193,18 +198,29 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
       if (!isVehicleLocationRow(row)) continue;
       const id = locationVehicleId(row), route = locationRoute(row), fix = locationFix(row);
       if (!id || !fix) continue;
-      const place = { ...fix, at, route: isFleetRoute(route) ? route : undefined };
+      // The list of every bus gives no report time, so its answer's own time stands in. Rows Dale built from the main GPS
+      // feed carry theirs; a field of that name in NJ Transit's own list is never read (Neon on #673).
+      const reported = ownTimes ? row.reportedAt : undefined;
+      const seenAt = Number.isSafeInteger(reported) && (reported as number) > 0 ? Math.min(reported as number, at) : at;
+      if (at - seenAt > MAX_FIX_GAP) continue;
+      const previous = fixes.get(id);
+      // The main feed names no route for a bus between trips: for those minutes the bus keeps the route the list gave it.
+      const place = { ...fix, at: seenAt, route: isFleetRoute(route) ? route : ownTimes ? previous?.route : undefined };
       if (isRailLocation(route, id)) {
-        if (railFixes.get(id)?.at !== at) railFixes.set(id, place);
+        const held = railFixes.get(id);
+        if (!held || seenAt > held.at) railFixes.set(id, place);
         continue;
       }
       if (seen.has(id)) continue;
       seen.add(id);
-      const previous = fixes.get(id);
       const load = secondFeedLoad(row.VehiclePassengerLoad);
-      fixes.set(id, load ? { ...place, load } : place);
-      const gap = previous ? at - previous.at : 0;
-      const miles = previous && gap >= MIN_FIX_GAP && gap <= MAX_FIX_GAP ? distanceM(previous, fix) / 1609.344 : 0;
+      // A report no newer than the place already held never replaces it, so the bus is not put back and no distance is counted twice.
+      const newer = !previous || seenAt > previous.at;
+      if (newer) fixes.set(id, load ? { ...place, load } : place);
+      // The time between the two places as each was timed: answer to answer for the list, report to report for the
+      // main feed. Timing a report by its answer would pass a jump as slow driving (CodeRabbit and Neon on #673).
+      const gap = previous ? seenAt - previous.at : 0;
+      const miles = previous && newer && gap >= MIN_FIX_GAP && gap <= MAX_FIX_GAP ? distanceM(previous, fix) / 1609.344 : 0;
       const accepted = miles * 3600_000 < MAX_MPH * gap ? miles : 0;
       const county = countyAt?.(fix.lon, fix.lat);
       const member = { nj: true, north: !!county && NORTH.has(county), bergen: county === 'bergen', lines: isRoute(route) };
@@ -231,7 +247,7 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
   function serialize() {
     // Coordinates, route metadata and the key seed stay outside the public Stats snapshot.
     const places = (map: Map<string, Fix>) => [...map].map(([id, f]) => [id, f.lat, f.lon, f.at, ...(f.load ? [f.route ?? null, f.load] : f.route ? [f.route] : [])]);
-    return JSON.stringify({ public: snapshot(sourceAt ?? now), pending, fixes: places(fixes), fleetSeed,
+    return JSON.stringify({ public: snapshot(sourceAt ?? now), pending, fixes: places(fixes), fleetSeed, ...(fromMain && { fromMain }),
       railFixes: railFixes.size ? places(railFixes) : undefined,
       private: byKey(STATS_REGIONS, key => {
         const r = regions[key];
@@ -281,6 +297,7 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
       };
       restorePlaces(fixes, places);
       restorePlaces(railFixes, saved.railFixes);
+      fromMain = saved.fromMain === true;
       fleetSeed = typeof saved.fleetSeed === 'string' && /^[0-9a-f-]{36}$/.test(saved.fleetSeed) ? saved.fleetSeed : undefined;
       day = data.serviceDay; bucket = statsClock(data.sourceAt).bucket; sourceAt = data.sourceAt; since = data.since;
       milesRestartAt = data.milesRestartAt; restartPending = !Array.isArray(places);

@@ -41,7 +41,7 @@ function harness(start = STATS_NOW, railEnabled = false, trafficEnabled = false,
   const db = new DatabaseSync(':memory:'); databases.push(db);
   const values = new Map<string, unknown>(), objects = new Map<string, ArrayBuffer>(), upstream: string[] = [];
   let alarm: number | null = null, now = start, failStatsPut = false, failStatsGet = false, failGhostRead = false, failTroubleRead = false;
-  let count = 1, lon = 0.1, railInBus = false;
+  let count = 1, lon = 0.1, railInBus = false, mainBuses = 0;
   let railAnswer: 'train' | 'garbage' | 'failed' | 'empty' = 'train', busFails = false;
   let trainUpdate: 'empty' | 'train' | 'garbage' | 'failed' = 'empty', trainFeedAt: number | undefined;
   let pathText: string | null = pathFixture(), failPathPut = false;
@@ -117,7 +117,9 @@ function harness(start = STATS_NOW, railEnabled = false, trafficEnabled = false,
       return Response.json(rows);
     }
     if (method === 'getVehiclePositions' || method === 'getTripUpdates') {
-      return new Response(new Uint8Array(binaryFeed([], { timestamp: now / 1000 })).buffer);
+      return new Response(new Uint8Array(binaryFeed(method === 'getTripUpdates' ? [] : Array.from({ length: mainBuses }, (_, n) => ({
+        id: `main-${n}`, vehicle: { trip: { routeId: '165' }, vehicle: { id: String(98132300 + n) }, timestamp: now / 1000 - 20, position: { latitude: 0, longitude: lon } },
+      })), { timestamp: now / 1000 })).buffer);
     }
     return Response.json([]);
   };
@@ -154,7 +156,7 @@ function harness(start = STATS_NOW, railEnabled = false, trafficEnabled = false,
     pathAnswer: (answer: string | null) => { pathText = answer; },
     failPathSave: () => { failPathPut = true; },
     beforeTrainUpdatesPut: (fn: () => Promise<void>) => { onTrainUpdatesPut = fn; },
-    busFails: () => { busFails = true; },
+    busFails: (fails = true) => { busFails = fails; }, mainBuses: (n: number) => { mainBuses = n; },
     alarm: async () => { await actor.alarm(); }, restart: (paused = false) => {
       actor = new Feed(ctx, { ...env, HISTORY_COLLECTION: paused ? 'disabled' : 'enabled' });
     },
@@ -667,6 +669,30 @@ it('leaves no hole when the Worker restarts after every answer', async () => {
     h.time(at); h.count(2); await h.alarm(); h.restart();
   }
   expect(await h.json()).toMatchObject({ sourceAt: start + 300_000, gaps: [], regions: { nj: { now: 2 } } });
+});
+
+it('counts from the main GPS feed while the list of every bus fails, so a slow answer leaves no hole', async () => {
+  const start = Date.parse('2026-12-07T03:00:00-05:00'), h = harness(start);
+  h.count(2); h.mainBuses(3);
+  await h.alarm();
+  // Dec 28, 2026: the list timed out four times in a row while the main feed answered every time.
+  h.busFails();
+  for (let at = start + 30_000; at <= start + 150_000; at += 30_000) { h.time(at); await h.alarm(); h.restart(); }
+  expect(await h.json()).toMatchObject({ sourceAt: start + 150_000, gaps: [], regions: { nj: { now: 3, peak: { count: 3 } } }, lines: { 165: { now: 3 } } });
+  // Each bus shows the age of its own report, never the time of the answer.
+  const fleet = readFleet(await (await h.request(FLEET_PATH)).json())!;
+  expect(fleet.vehicles).toHaveLength(3);
+  expect(fleet.vehicles.map(v => v.at)).toEqual(Array(3).fill(start + 130_000));
+  h.busFails(false); h.time(start + 180_000); await h.alarm(); h.restart();
+  expect(await h.json()).toMatchObject({ sourceAt: start + 180_000, gaps: [], regions: { nj: { now: 2 } } });
+});
+
+it('still shows the hole when neither feed has a current bus', async () => {
+  const start = Date.parse('2026-12-07T03:00:00-05:00'), h = harness(start);
+  await h.alarm(); h.busFails();
+  for (let at = start + 30_000; at <= start + 150_000; at += 30_000) { h.time(at); await h.alarm(); }
+  h.busFails(false); h.time(start + 180_000); await h.alarm();
+  expect(await h.json()).toMatchObject({ gaps: [{ from: start, to: start + 180_000 }] });
 });
 
 it.each([DATABASE_HEADROOM_BYTES, NaN])('keeps counting at database size %s without reserving writes', async bytes => {
