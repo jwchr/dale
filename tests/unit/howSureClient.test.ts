@@ -2,8 +2,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { addToCell, confidenceKeyFor, historyDeparture, confidenceQueryString, parseConfidenceAnswer, parseConfidenceQuery, summarize,
   type ArrivalEvent, type ConfidenceCell, type ConfidenceKey } from '../../src/domain/arrivalConfidence';
 import { clearArrivalConfidenceCache, loadArrivalConfidence } from '../../src/data/arrivalConfidence';
+import { comparedWith } from '../../src/domain/comparableDays';
+import { njtNamedHolidaysIn } from '../../src/domain/holidays';
+import { comparedName } from '../../src/ui/comparedStrings';
 import { howSureHourRange } from '../../src/ui/howSureStrings';
-import { demoAnswer } from '../../src/ui/HowSure';
+import { demoAnswer, tooFewPast } from '../../src/ui/HowSure';
 import { liveDataset as ds } from '../helpers/liveBus';
 
 // Synthetic only: T1 (route 165) at stop "1" at 7:00 AM on weekdays.
@@ -112,6 +115,42 @@ describe('How sure are we? answer check', () => {
   });
 });
 
+describe('what an answer was compared with', () => {
+  const FRIDAY = '20271126', named = { compared: 'named:black-friday' };
+  const low = (more: object) => ({ ...summarize(undefined, key, 'x'), ...more });
+  it('keeps the name of ordinary days and the storm date, and accepts an older server that names nothing', () => {
+    expect(parseConfidenceAnswer({ ...ready(), compared: 'ordinary', stormDate: '20261104' }, key)).toEqual({ ...ready(), compared: 'ordinary', stormDate: '20261104' });
+    expect(parseConfidenceAnswer({ ...ready(), stormDate: 'today' }, key)).toEqual(ready());
+    for (const other of [named, { compared: 'christmas-week:weekday' }, { compared: '' }, { compared: null }, { compared: 'ordinary', pastSeasons: 1 }])
+      expect(parseConfidenceAnswer({ ...ready(), ...other }, key), JSON.stringify(other)).toBeUndefined();
+  });
+  it('accepts an answer about past seasons only for the day that was asked', () => {
+    const past = { ...pooledReady(), ...named, pastSeasons: 1, days: 1 };
+    expect(parseConfidenceAnswer(past, key, FRIDAY)).toEqual(past);
+    // The same answer to the ordinary question, or to another day.
+    expect(parseConfidenceAnswer(past, key)).toBeUndefined();
+    expect(parseConfidenceAnswer(past, key, '20271225')).toBeUndefined();
+    for (const wrong of [{ compared: undefined }, { compared: 'ordinary' }, { pastSeasons: undefined }, { pastSeasons: 0 }, { pastSeasons: 2 }, { days: 0 }])
+      expect(parseConfidenceAnswer({ ...past, ...wrong }, key, FRIDAY), JSON.stringify(wrong)).toBeUndefined();
+    expect(parseConfidenceAnswer({ ...ready(), ...named, pastSeasons: 1 }, key, FRIDAY)).toBeUndefined();
+  });
+  it('says there is no past year yet, or how many buses there are', () => {
+    const none = parseConfidenceAnswer(low({ ...named, pastSeasons: 0 }), key, FRIDAY)!, some = parseConfidenceAnswer(low({ ...named, pastSeasons: 1, samples: 3 }), key, FRIDAY)!;
+    if (none.state !== 'insufficient' || some.state !== 'insufficient') throw new Error('Invalid fixture');
+    expect(tooFewPast(none, 'en')!.title).toBe('No past Black Friday recorded yet.');
+    expect(tooFewPast(some, 'en')).toMatchObject({ title: 'Building confidence.', help: '3 of 5 buses measured so far at this hour on Black Friday in past years.' });
+    expect(tooFewPast(none, 'es')!.title).toBe('Todavía no hay datos de años anteriores para el Black Friday.');
+    expect(tooFewPast(low({ compared: 'ordinary' }) as typeof none, 'en')).toBeUndefined();
+    expect(parseConfidenceAnswer(low({ ...named, pastSeasons: 1 }), key, FRIDAY)).toBeUndefined();
+  });
+  it('has a text in both languages for every named day and Christmas week, and none for ordinary days', () => {
+    const days = [2026, 2027, 2028].flatMap(year => [...njtNamedHolidaysIn(year).keys()]).concat('20261228', '20271226');
+    expect(days.length).toBeGreaterThan(60);
+    for (const day of days) for (const lang of ['en', 'es'] as const) expect(comparedName(comparedWith(day), lang), `${day} ${lang}`).toBeTruthy();
+    for (const other of ['ordinary', 'ordinary:weekday', 'named:constructor', 'named:', '']) expect(comparedName(other, 'en'), other).toBeUndefined();
+  });
+});
+
 describe('How sure are we? hour range', () => {
   it.each([
     [0, '12 and 1 AM', 'las 12 y la 1 a. m.'], [1, '1 and 2 AM', 'la 1 y las 2 a. m.'], [11, '11 AM and 12 PM', 'las 11 a. m. y las 12 p. m.'],
@@ -130,26 +169,34 @@ describe('How sure are we? fetch', () => {
   it('treats 404 as off, a bad body or network error as unavailable, and keeps a good answer 10 minutes', async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(new Response('{}', { status: 404 }));
     vi.stubGlobal('fetch', fetchMock);
-    expect(await loadArrivalConfidence(api, key, 0)).toEqual({ state: 'off' });
+    expect(await loadArrivalConfidence(api, key, '20261104', 0)).toEqual({ state: 'off' });
     clearArrivalConfidenceCache();
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ v: 1, state: 'ready' }), { status: 200 }));
-    expect(await loadArrivalConfidence(api, key, 0)).toEqual({ state: 'unavailable' });
+    expect(await loadArrivalConfidence(api, key, '20261104', 0)).toEqual({ state: 'unavailable' });
     fetchMock.mockRejectedValueOnce(new TypeError('offline'));
-    expect(await loadArrivalConfidence(api, key, 0)).toEqual({ state: 'unavailable' });
+    expect(await loadArrivalConfidence(api, key, '20261104', 0)).toEqual({ state: 'unavailable' });
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(ready()), { status: 200 }));
-    expect((await loadArrivalConfidence(api, key, 1000)).state).toBe('answer');
-    expect((await loadArrivalConfidence(api, key, 1000 + 9 * 60_000)).state).toBe('answer');
+    expect((await loadArrivalConfidence(api, key, '20261104', 1000)).state).toBe('answer');
+    expect((await loadArrivalConfidence(api, key, '20261104', 1000 + 9 * 60_000)).state).toBe('answer');
     expect(fetchMock).toHaveBeenCalledTimes(4);
     expect(fetchMock.mock.calls[3]![0]).toBe(`${api}/v1/arrival-confidence?route=165&stop=1&dir=0&sched=07%3A00&day=weekday`);
     expect(fetchMock.mock.calls[3]![1]).toMatchObject({ credentials: 'omit' });
+  });
+  it('asks by date for a holiday or Christmas-week day, and only then', async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => Response.json(ready()));
+    vi.stubGlobal('fetch', fetchMock);
+    // An answer that does not name the day is not shown.
+    expect(await loadArrivalConfidence(api, key, '20261127', 1000)).toEqual({ state: 'unavailable' });
+    expect((await loadArrivalConfidence(api, key, '20261130', 1000)).state).toBe('answer');
+    expect(fetchMock.mock.calls.map(([url]) => String(url).split('day=')[1])).toEqual(['weekday&date=20261127', 'weekday']);
   });
   it('keeps the opted-in response in a separate cache entry from the exact request', async () => {
     const trip = ready(), hour = pooledReady();
     const fetchMock = vi.fn().mockResolvedValueOnce(Response.json(trip)).mockResolvedValueOnce(Response.json(hour));
     vi.stubGlobal('fetch', fetchMock);
-    expect(await loadArrivalConfidence(api, key, 1000)).toMatchObject({ answer: trip });
-    expect(await loadArrivalConfidence(api, key, 1000, true)).toMatchObject({ answer: hour });
-    expect(await loadArrivalConfidence(api, key, 1001)).toMatchObject({ answer: trip });
+    expect(await loadArrivalConfidence(api, key, '20261104', 1000)).toMatchObject({ answer: trip });
+    expect(await loadArrivalConfidence(api, key, '20261104', 1000, true)).toMatchObject({ answer: hour });
+    expect(await loadArrivalConfidence(api, key, '20261104', 1001)).toMatchObject({ answer: trip });
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
       `${api}/v1/arrival-confidence?${confidenceQueryString(key)}`, `${api}/v1/arrival-confidence?${confidenceQueryString(key)}&pool=hour`,
     ]);
@@ -159,14 +206,14 @@ describe('How sure are we? fetch', () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 }))
       .mockImplementation(async () => Response.json(ready()));
     vi.stubGlobal('fetch', fetchMock);
-    const first = loadArrivalConfidence(api, key, 1000), second = loadArrivalConfidence(api, key, 1000);
+    const first = loadArrivalConfidence(api, key, '20261104', 1000), second = loadArrivalConfidence(api, key, '20261104', 1000);
     expect(await Promise.all([first, second])).toEqual([{ state: 'unavailable' }, { state: 'unavailable' }]);
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     const retriedAt = 2000;
-    expect(await loadArrivalConfidence(api, key, retriedAt)).toMatchObject({ state: 'answer', fetchedAt: retriedAt });
-    expect(await loadArrivalConfidence(api, key, retriedAt + 599_999)).toMatchObject({ fetchedAt: retriedAt });
-    expect(await loadArrivalConfidence(api, key, retriedAt + 600_000)).toMatchObject({ fetchedAt: retriedAt + 600_000 });
+    expect(await loadArrivalConfidence(api, key, '20261104', retriedAt)).toMatchObject({ state: 'answer', fetchedAt: retriedAt });
+    expect(await loadArrivalConfidence(api, key, '20261104', retriedAt + 599_999)).toMatchObject({ fetchedAt: retriedAt });
+    expect(await loadArrivalConfidence(api, key, '20261104', retriedAt + 600_000)).toMatchObject({ fetchedAt: retriedAt + 600_000 });
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 });

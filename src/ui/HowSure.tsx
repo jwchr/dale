@@ -4,6 +4,7 @@ import { BUCKET_COUNT, CONFIDENCE_MEASUREMENT, confidenceKeyFor, historyDepartur
 import { addDays, formatTime12 } from '../domain/time';
 import type { Dataset, Departure } from '../domain/types';
 import { loadArrivalConfidence, type ConfidenceResult } from '../data/arrivalConfidence';
+import { comparedName } from './comparedStrings';
 import { howSureHourRange, howSureStrings, type HowSureStrings } from './howSureStrings';
 import { strings, type Lang } from './i18n';
 
@@ -29,6 +30,13 @@ const fmtDate = (iso: string, lang: Lang) => {
   return new Intl.DateTimeFormat(lang === 'es' ? 'es-US' : 'en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(Date.UTC(y!, m! - 1, d!));
 };
 
+/** A holiday or Christmas-week day with too few buses from past years. Undefined for every other day. */
+export function tooFewPast(answer: Extract<ConfidenceAnswer, { state: 'insufficient' }>, lang: Lang): { title: string; help: string } | undefined {
+  const name = answer.compared && comparedName(answer.compared, lang), s = howSureStrings[lang];
+  if (!name || answer.pastSeasons === undefined) return undefined;
+  return answer.pastSeasons === 0 ? { title: s.noPast(name), help: s.noPastHelp } : { title: s.building, help: s.pastCount(answer.samples, answer.minimumSamples, name) };
+}
+
 /** `toStopId` and `place` name where the rider gets off, used when the bus starts its trip at the boarding stop. */
 interface Props { ds: Dataset; dep: Departure; lang: Lang; api: string | undefined; toStopId?: string; place?: string }
 
@@ -46,7 +54,7 @@ export function HowSure({ ds, dep: boarding, lang, api, toStopId, place }: Props
     if (!api) { setView({ state: 'off' }); return; }
     let alive = true;
     setView({ state: 'loading' });
-    void loadArrivalConfidence(api, key, undefined, HOUR_POOL).then((r) => { if (alive) setView(r); });
+    void loadArrivalConfidence(api, key, dep.serviceDate, undefined, HOUR_POOL).then((r) => { if (alive) setView(r); });
     return () => { alive = false; };
     // keyText stands for key; the departure's time is part of it.
   }, [keyText, ds.meta.demo, api, dep.serviceDate, dep.departs]);
@@ -58,9 +66,15 @@ export function HowSure({ ds, dep: boarding, lang, api, toStopId, place }: Props
   const lead = view.state === 'none' ? { title: s.notMeasured, help: s.notMeasuredHelp }
     : view.state === 'off' ? { title: s.off, help: s.offHelp }
     : view.state === 'unavailable' ? { title: s.unavailable, help: s.unavailableHelp }
-    : answer?.state === 'insufficient' ? { title: s.building, help: s.buildingCount(answer.samples, answer.minimumSamples) }
+    : answer?.state === 'insufficient' ? tooFewPast(answer, lang) ?? { title: s.building, help: s.buildingCount(answer.samples, answer.minimumSamples) }
     : undefined;
   const counted = answer && 'scheduledDays' in answer ? answer.scheduledDays : undefined;
+  // A day of a past year with nothing recorded says so in its title.
+  const past = answer?.compared && comparedName(answer.compared, lang);
+  const compared = past ? answer?.pastSeasons ? s.comparedPast(past) : undefined : answer?.compared === 'ordinary' ? s.comparedOrdinary[answer.query.dayType] : undefined;
+  const basis = [compared, counted && s.scheduledDays(counted.measured, counted.scheduled, s.days[answer!.query.dayType])].filter(Boolean).join(' ');
+  // With no past year at all there is no history to leave a day out of.
+  const storm = answer?.stormDate === dep.serviceDate && answer.pastSeasons !== 0;
 
   return (
     <section className="card how-sure" aria-labelledby="how-sure-heading">
@@ -69,13 +83,14 @@ export function HowSure({ ds, dep: boarding, lang, api, toStopId, place }: Props
         <span className="how-sure-badge">{demo ? s.demoBadge : s.badge}</span>
       </div>
       {dep !== boarding && place && view.state !== 'none' && <p className="how-sure-help">{s.at(place)}</p>}
+      {storm && <p className="how-sure-help how-sure-storm">{s.storm}</p>}
       <div>
         <p className={view.state === 'loading' ? 'muted' : 'how-sure-lead'} role="status">
           {view.state === 'loading' ? s.loading : ready?.title ?? lead?.title}
         </p>
         {lead && <p className="how-sure-help">{lead.help}</p>}
         {ready?.body}
-        {counted && <p className="muted small how-sure-source">{s.scheduledDays(counted.measured, counted.scheduled, s.days[answer!.query.dayType])}</p>}
+        {basis && <p className="muted small how-sure-source">{basis}</p>}
       </div>
       <p className="how-sure-explain small"><span aria-hidden="true">ⓘ</span> <span><strong>{s.explainTitle}</strong> {answer?.state === 'ready' && answer.measurement === CONFIDENCE_MEASUREMENT ? s.explainGps : s.explain}</span></p>
     </section>

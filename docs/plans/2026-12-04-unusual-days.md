@@ -47,7 +47,7 @@ weekday schedule, so they are mixed with ordinary weekdays, holidays with ordina
 - **Unusual day:** the app sends `date=YYYYMMDD` to `/v1/arrival-confidence` when `dayGroup` of the card's service date is a named or
   Christmas-week day. The Worker works out the group itself and counts only `isPastSeasonMatch` dates whose weather verdict is clear, like the
   ordinary question. (Thanksgiving 2026 had a flood warning, so the first Thanksgiving that can be compared with is 2027's, in 2028.) A date
-  that is ordinary, malformed or outside the schedule's dates is a 400. The day type still has to match.
+  that is ordinary, malformed or outside the schedule's dates is a 400. Only past arrivals of the day type the app names are counted, as without a date.
 - **Enough evidence:** an ordinary answer keeps the 5-day minimum. An unusual day needs at least 5 measured buses in that hour from at least one
   past season, and says so ("6 buses between 7 and 8 AM, from 1 past Black Friday"). With no past season at all the answer carries
   `pastSeasons: 0` and the card says "No past Thanksgiving recorded yet". So the comparison starts by itself in November 2027.
@@ -87,7 +87,7 @@ weekday schedule, so they are mixed with ordinary weekdays, holidays with ordina
 Only the existing "How sure are we?" card changes: one line saying what it compares with ("Compared with
 ordinary weekdays", "Compared with past Thanksgivings", "No past Thanksgiving recorded yet"). When today's row has a storm warning and the
 card's service date is today, it adds "Weather warning today: storm days are left out of this history". It appears once the warning has
-started, stays for the rest of that day, and is not shown when the last readable list is more than an hour old. The answer carries it
+started, stays for the rest of that day, and until 10 PM is not shown when the last readable list is more than an hour old. After 10 PM the day's record is final, so it stays. The answer carries it
 (`stormDate`, today's date), so the app compares it with its own service date: a trip at 1 AM belongs to the day before. English and
 Spanish text, 12-hour times. The dashboard's usual range follows the same answer, so on a named or Christmas-week day with no past season it is
 not shown. A real screenshot goes to Jeff once it is built (D108).
