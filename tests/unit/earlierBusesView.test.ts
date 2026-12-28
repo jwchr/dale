@@ -73,6 +73,19 @@ for (const lang of ['en', 'es'] as const) {
     expect(render(Date.parse('2026-11-02T00:02:00-05:00'))).toBe('');
   });
 
+  // Codex, #679: a stop time Dale filled in is never shown, but its card must come down after ten minutes too.
+  it(`takes the red card down for a stop with only an estimated time (${lang})`, () => {
+    const filled = structuredClone(ds), s = strings[lang].earlierBuses, SOON = local.departs + JUST_LEFT_MS;
+    for (const trip of filled.trips) trip.estimated = [0, 1, 2];
+    const render = (now: number) => renderToStaticMarkup(createElement(EarlierBuses, {
+      ds: filled, stop: '1', routeIds: ['10'], direction: 0, lang, now, onOpen: () => {},
+    }));
+    expect(render(SOON)).toContain(s.justLeft);
+    expect(render(SOON)).toContain(s.unknown);
+    expect(render(SOON + 60_000)).not.toContain(s.justLeft);
+    expect(render(SOON + 60_000)).toContain(s.seeAll);
+  });
+
   it(`uses the route label once and preserves the agency destination (${lang})`, () => {
     expect(followTitle(ds, strings[lang], local)).toBe(strings[lang].earlierBuses.to('165', 'New York'));
     expect(followTitle(ds, strings[lang], { ...local, pattern: { ...local.pattern, headsign: 'New York via Boulevard' } }))

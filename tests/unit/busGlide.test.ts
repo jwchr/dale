@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { GLIDE_MS, glideAt, glideMeters, glideTime } from '../../src/domain/busGlide';
+import { GLIDE_MS, glideAt, glideMeters, glideTime, quietSpot } from '../../src/domain/busGlide';
 
 const a = { lat: 40.8859, lon: -74.0435 }, b = { lat: 40.8869, lon: -74.0425 };
 
@@ -30,4 +30,17 @@ test('the dot stays between the two reports and ends exactly on the newest one',
   expect(glideAt(a, b, -50, 1000)).toEqual(a);
   expect(glideAt(a, b, 10, 0)).toEqual(b);
   expect(glideAt(a, b, Number.NaN, 1000)).toEqual(b);
+});
+
+test('a bus that goes quiet stands where it was drawn driving, never back at its report', () => {
+  const report = { lat: 40.7701, lon: -74.0301 }, drawn = { lat: 40.7651, lon: -74.0221 };   // about 870 m on
+  expect(quietSpot(report)).toEqual(report);                    // nothing drawn yet: its report's own place
+  expect(quietSpot(report, drawn)).toEqual(drawn);
+  expect(quietSpot({ ...report }, undefined)).toEqual(drawn);   // the same quiet report on another map, or after coming back
+  expect(quietSpot({ lat: 40.7702, lon: report.lon })).toEqual({ lat: 40.7702, lon: report.lon });   // another report
+});
+
+test('a drawn place too far from the report is not this drive, so the bus stands at its report', () => {
+  const report = { lat: 40.9001, lon: -74.1001 };
+  expect(quietSpot(report, { lat: report.lat + 0.02, lon: report.lon })).toEqual(report);
 });

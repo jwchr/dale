@@ -123,7 +123,9 @@ test('asks again after 10 seconds until a second report gives the bus a speed, t
   expect(asked).toBe(3);
 });
 
-test('a bus whose GPS goes quiet turns gray where it was reported, still facing the way it drove', async ({ page }) => {
+// Sweep, Dec 28, 2026: at two minutes with no report the gray bus was drawn back at its last report, over a kilometer behind where it
+// had been driving. It stands where it rolled to a stop.
+test('a bus whose GPS goes quiet turns gray where it stopped, never back at its last report, still facing the way it drove', async ({ page }) => {
   const bus = { meters: 500, at: NOW - 5_000 };
   const screen = await follow(page, 'en', { moving: () => bus }), pin = screen.locator('canvas.map-bus');
   await expect(pin).toHaveAttribute('data-quiet', 'false');
@@ -134,7 +136,20 @@ test('a bus whose GPS goes quiet turns gray where it was reported, still facing 
   }
   await page.clock.fastForward(5_000);
   const turn = await pin.getAttribute('data-turn');
-  for (let i = 0; i < 6; i++) await page.clock.fastForward(20_000);
+  const map = screen.locator('.route-map'), place = async () => (await map.getAttribute('data-bus-at'))!.split(',').map(Number) as [number, number];
+  const metersOn = (a: [number, number], b: [number, number]) => Math.hypot((b[0] - a[0]) * 111_320, (b[1] - a[1]) * 84_200);
+  const start = await place();
+  for (let i = 0; i < 5; i++) await page.clock.fastForward(20_000);
+  // 110 seconds after its report it is still live and nearly at rest, well down the road.
+  await expect(pin).toHaveAttribute('data-quiet', 'false');
+  const slowing = await place();
+  expect(metersOn(start, slowing), 'drove on').toBeGreaterThan(500);
+  await page.clock.fastForward(20_000);
   await expect(pin).toHaveAttribute('data-quiet', 'true');
   await expect(pin).toHaveAttribute('data-turn', turn!);
+  expect(metersOn(slowing, await place()), 'jumped back').toBeLessThan(40);
+  // Still there on the next look at it.
+  await page.clock.fastForward(30_000);
+  expect(metersOn(slowing, await place()), 'jumped back later').toBeLessThan(40);
+  await expect(screen.getByText(/^Bus \(not live\)\. Last GPS report · /)).toBeVisible();
 });
