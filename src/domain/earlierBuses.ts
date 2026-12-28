@@ -259,11 +259,12 @@ export function parseEarlierAnswer(raw: unknown, query: EarlierQuery): EarlierAn
   return a;
 }
 
-const DAY_MS = 86_400_000;
+/** The longest an Eastern day runs: 25 hours, when the clocks go back. */
+const LONGEST_DAY_MS = 25 * 3600_000;
 /** A public Earlier row has no identity. Only one exact scheduled instant can supply a trip lock. */
 export function earlierBusTrip(ds: Dataset, row: EarlierBus, stopId: string, now: number): Departure | undefined {
   const at = row.stop.scheduledAt;
-  if (at === null || !Number.isSafeInteger(at) || at <= 0 || Math.abs(now - at) > DAY_MS) return;
+  if (at === null || !Number.isSafeInteger(at) || at <= 0 || Math.abs(now - at) > LONGEST_DAY_MS) return;
   const routeIds = ds.routes.filter(r => r.shortName === row.route).map(r => r.id);
   if (!routeIds.length) return;
   // The trips of the moment it was due, not of now: after midnight a late bus due to end before midnight is still on the road.

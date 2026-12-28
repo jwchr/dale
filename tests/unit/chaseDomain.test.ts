@@ -321,6 +321,14 @@ describe('schedule-only trip pool and Earlier links', () => {
     expect(earlierBusTrip(ds, row, 'B', now + 2 * 86_400_000)).toBeUndefined();
   });
 
+  it('still opens a bus from just after midnight late on the 25-hour fall-back Sunday', () => {
+    const ds = dataset(), due = Date.parse('2026-11-01T00:10:00-04:00'), now = Date.parse('2026-11-01T23:30:00-05:00');
+    ds.calendars.daily!.start = '20261001';
+    ds.trips = [{ id: 'early', patternId: 'P', serviceId: 'daily', times: [86_700, 87_000, 87_600, 88_200] }];
+    const row = { route: '165', direction: 0 as const, stop: { scheduledAt: due, evidence: null }, portAuthority: null };
+    expect(earlierBusTrip(ds, row, 'B', now)?.tripInstanceId).toBe('early@20261031');
+  });
+
   it('distinguishes both 1:05 AM instants on the fall-back Sunday using each service date', () => {
     const ds = dataset();
     ds.trips = [
