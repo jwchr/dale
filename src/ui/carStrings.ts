@@ -3,7 +3,7 @@ import type { Lang } from './i18n';
 export const carStrings = {
   en: {
     title: 'Driving', directions: 'Which way', toNY: 'To New York', toNJ: 'To New Jersey',
-    bridge: 'GW Bridge',
+    bridge: 'GW Bridge', rightNow: 'Right now', levels: { upper: 'Upper', lower: 'Lower' },
     upper: 'Upper level', lower: 'Lower level', min: 'min', usually: (n: number) => `Usually ${n}`, mph: (n: number) => `${n} mph`,
     pace: { jammed: 'Jammed', slow: 'Slow', moving: 'Moving' }, faster: 'Faster', closed: 'Closed', noTime: 'No time right now',
     at: (time: string) => `Port Authority, ${time}`, checking: 'Checking…', checkFailed: 'Check failed', refresh: 'Refresh',
@@ -24,7 +24,7 @@ export const carStrings = {
   },
   es: {
     title: 'En auto', directions: 'Hacia dónde', toNY: 'A Nueva York', toNJ: 'A Nueva Jersey',
-    bridge: 'GW Bridge',
+    bridge: 'GW Bridge', rightNow: 'Ahora', levels: { upper: 'Superior', lower: 'Inferior' },
     upper: 'Nivel superior', lower: 'Nivel inferior', min: 'min', usually: (n: number) => `Normal: ${n}`, mph: (n: number) => `${n} mph`,
     pace: { jammed: 'Atascado', slow: 'Lento', moving: 'Fluido' }, faster: 'Más rápido', closed: 'Cerrado', noTime: 'Sin tiempo ahora',
     at: (time: string) => `Port Authority, ${time}`, checking: 'Comprobando…', checkFailed: 'Sin respuesta', refresh: 'Actualizar',
