@@ -27,14 +27,14 @@ const forecast = (): ForecastResponse => {
 };
 test.use({ ...devices['Pixel 7'], viewport: { width: 390, height: 820 }, serviceWorkers: 'block' });
 
-async function openCar(page: Page, { lang = 'en' as Lang, at = '2026-11-04T07:50', guess = 200 } = {}) {
+async function openCar(page: Page, { lang = 'en' as Lang, at = '2026-11-04T07:50', guess = 200, times = 200 } = {}) {
   await page.addInitScript(lang => localStorage.setItem('arriba.settings.v1', JSON.stringify({ skin: 'household', lang, theme: 'light' })), lang);
   await page.route(api + '/**', route => route.fulfill({ status: 503, headers: cors, json: {} }));
-  await page.route(api + '/v1/latest', route => route.fulfill({ headers: cors, json: latest() }));
+  await page.route(api + '/v1/latest', route => route.fulfill({ status: times, headers: cors, json: latest() }));
   await page.route(api + '/v2/crossing-forecast', route => route.fulfill({ status: guess, headers: cors, json: forecast() }));
   await page.goto(`/?printed=1&now=${at}`);
   await page.getByRole('navigation', { name: strings[lang].journey.compare }).getByRole('button', { name: strings[lang].journey.carMode, exact: true }).click();
-  await expect(page.locator('.car-signs')).toBeVisible();
+  await expect(page.locator(times === 200 ? '.car-signs' : '.car-cameras')).toBeVisible();
 }
 const minutes = (page: Page, line = 0) => page.locator('.car-reads > div').nth(line), picked = (page: Page) => page.locator('.car-picked');
 
@@ -216,4 +216,17 @@ test('the time asks again on a tap and keeps the last minutes when that fails', 
   release!();
   await expect(refresh).toContainText('Check failed · Port Authority, 7:48 AM');
   await expect(upper).toContainText('21');
+});
+
+test('the bridge cameras are there when the times are not', async ({ page }) => {
+  await openCar(page, { times: 503 });
+  const s = carStrings.en, cameras = page.getByRole('link', { name: s.cameras });
+  await expect(page.getByText(s.failed)).toBeVisible();
+  await expect(cameras).toHaveCount(1);
+  expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([]);
+  await page.unroute(api + '/v1/latest');
+  await page.route(api + '/v1/latest', route => route.fulfill({ headers: cors, json: latest() }));
+  await page.getByRole('button', { name: s.retry }).click();
+  await expect(page.locator('.car-signs')).toBeVisible();
+  await expect(cameras).toHaveCount(1);
 });

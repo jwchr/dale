@@ -83,6 +83,9 @@ export function CarTab({ api, lang, now, direction, onDirection }: { api: string
   const [data, refresh, read] = useLatest(api, REFRESH_MS, { keepLast: true });
   const road = data && drivingNow(data, direction, now, Math.floor(now / 60_000 + tzOffsetMinutes(now, EASTERN)) % 1440);
   const at = road && (road.upper.at ?? road.lower.at ?? road.lincoln.at ?? road.holland.at), backup = road?.reports.find(report => report.miles);
+  // Also there when the minutes are not: that is when a look at the bridge helps most.
+  const cameras = <a className="car-cameras" href={BRIDGE_CAMERAS} target="_blank" rel="noreferrer">
+    <strong>{s.cameras}</strong><span className="car-usual">{s.camerasNote}<span aria-hidden="true"> ›</span></span><span className="sr-only"> ({s.camerasTab})</span></a>;
   return <div className="car-tab">
     <h1 className="sr-only">{s.title}</h1>
     <div className="dash-panel dash-direction"><div className="dash-direction-buttons" role="group" aria-label={s.directions}>
@@ -92,6 +95,7 @@ export function CarTab({ api, lang, now, direction, onDirection }: { api: string
     {!road ? <section className="dash-panel" aria-live="polite">
       <p>{data === null ? s.failed : s.loading}</p>
       {data === null && <button type="button" onClick={refresh}>{s.retry}</button>}
+      {cameras}
     </section> : <>
       <section className="dash-panel" aria-labelledby="car-now">
         <div className="car-head"><h2 id="car-now" className="dash-title">{s.rightNow}</h2>
@@ -111,8 +115,7 @@ export function CarTab({ api, lang, now, direction, onDirection }: { api: string
         </div>
         {backup && <button type="button" className="link car-backup" onClick={() => document.getElementById('car-way')?.scrollIntoView({ block: 'start' })}>
           <span className="car-road">{backup.road}</span> {headline(backup, s)}<span aria-hidden="true"> ›</span></button>}
-        <a className="car-cameras" href={BRIDGE_CAMERAS} target="_blank" rel="noreferrer">
-          <strong>{s.cameras}</strong><span className="car-usual">{s.camerasNote}<span aria-hidden="true"> ›</span></span><span className="sr-only"> ({s.camerasTab})</span></a>
+        {cameras}
       </section>
       <CrossingForecast api={api} lang={lang} now={now} direction={direction} live={{ upper: road.upper, lower: road.lower, lincoln: road.lincoln, holland: road.holland }} />
       <section className="dash-panel" aria-labelledby="car-way">
