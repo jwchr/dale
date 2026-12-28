@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { askChargers, drivesTo } from '../../src/charge/chargeData';
 import { costNow, easternClock, HACKENSACK, listed } from '../../src/charge/chargeList';
+import { keepYourPrice, pricedPer, typedPrice, yourPrices } from '../../src/charge/yourPrices';
 import type { Charger } from '../../src/domain/chargers';
 import { charger, LIST_AT, question } from '../helpers/chargers';
 
@@ -101,4 +102,58 @@ it('measures drives on the phone first and asks the server only for the rest, an
 it('keeps the drives it has when the road service fails', async () => {
   const down = async () => { throw new Error('down'); };
   expect([...await drivesTo('https://dale.test', HACKENSACK, [charger(1), charger(2)], signal, now, async () => [2.5], down)]).toEqual([['made-up-1', 2.5]]);
+});
+
+const DAY = 86_400_000;
+const mine = (patch: Partial<Charger>, price = 0.45, at = now, per: 'kWh' | 'min' = 'kWh') => {
+  const row = charger(1, { seen: '2026-12-27T12:00:00Z', ...patch });
+  return listed([row], new Map([[row.id, 1]]), { miles: 10, order: 'cheapest' }, now, { [row.id]: { price, per, at } })[0]!.cost;
+};
+
+it('puts a price you saw first, and keeps the list\u2019s own price and every fee', () => {
+  expect(mine({ price: 0.5, tags: ['$0.99 session fee'], extras: ['Plus $0.99 session fee'] })).toEqual({ big: '$0.45', unit: '/kWh', old: '', rank: 0.45,
+    note: 'You saw this Dec 28 · $0.99 session fee', more: 'The list says $0.50/kWh. Plus $0.99 session fee. Checked Dec 27' });
+  expect(mine({ price: null, seen: '' }, 0)).toEqual({ big: 'Free', unit: '', old: '', rank: 0, note: 'You saw this Dec 28', more: '' });
+  expect(mine({ price: 0.6, top: true }).more).toMatch(/^The list says up to \$0\.60\/kWh\. /);
+  expect(mine({ closed: true }).rank).toBe(Infinity);
+  expect(mine({ price: null, perMin: 0.3 }, 0.4, now, 'min')).toMatchObject({ big: '$0.40', unit: '/min', rank: Infinity });
+});
+
+it('marks a price you saw once it is old, and gives way to a newer one from the list', () => {
+  const seen = (days: number) => new Date(now - days * DAY).toISOString();
+  expect(mine({ seen: seen(200) }, 0.45, now - 40 * DAY)).toMatchObject({ big: '$0.45', old: 'Price is 1 month old', note: 'You saw this Nov 18, 2026' });
+  const newer = mine({ price: 0.5, seen: seen(2) }, 0.45, now - 40 * DAY);
+  expect(newer).toMatchObject({ big: '$0.50', old: '', rank: 0.5 });
+  expect(newer.more).toMatch(/You saw \$0\.45\/kWh on Nov 18, 2026$/);
+  expect(mine({ price: 0.5, seen: seen(2) }, 0.45, now - 29 * DAY).big).toBe('$0.45');
+});
+
+it('leaves the order alone until the next list when a price is saved', () => {
+  const rows = [charger(1, { price: 0.3 }), charger(2, { price: 0.5 })], drives = new Map(rows.map(row => [row.id, 1])), yours = { 'made-up-2': { price: 0.1, per: 'kWh' as const, at: now } };
+  const order = (placed?: typeof yours | object) => listed(rows, drives, { miles: 10, order: 'cheapest' }, now, yours, placed as typeof yours).map(({ cost }) => cost.big);
+  expect(order({})).toEqual(['$0.30', '$0.10']);
+  expect(order()).toEqual(['$0.10', '$0.30']);
+});
+
+it('reads the ways a price gets typed, and nothing else', () => {
+  expect(['0.45', '.45', ' $0.45 ', '0,45', '1', '0', '0.455', '5'].map(typedPrice)).toEqual([0.45, 0.45, 0.45, 0.45, 1, 0, 0.46, 5]);
+  for (const bad of ['', ' ', '$', '45', '5.01', '-1', '1e-1', '0.4.5', 'free', '.']) expect(typedPrice(bad), bad).toBeUndefined();
+  expect([charger(1), charger(1, { price: null }), charger(1, { price: null, perMin: 0.3 })].map(pricedPer)).toEqual(['kWh', 'kWh', 'min']);
+});
+
+it('keeps the prices you saw on this phone, drops damaged ones, and says when the phone won\u2019t', () => {
+  const store = new Map<string, string>(), phone = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } };
+  vi.stubGlobal('localStorage', phone);
+  try {
+    const good = { price: 0.45, per: 'kWh' as const, at: now }, key = 'dale.charge.seen.v1';
+    expect(keepYourPrice({}, 'a', good)).toEqual({ all: { a: good }, kept: true });
+    store.set(key, JSON.stringify({ a: good, b: { ...good, price: 0.3 } })); // saved by another open Dale
+    expect(Object.keys(keepYourPrice({ a: good }, 'c', good).all).sort()).toEqual(['a', 'b', 'c']);
+    expect(Object.keys(keepYourPrice(yourPrices(), 'a', undefined).all).sort()).toEqual(['b', 'c']);
+    store.set(key, JSON.stringify({ a: good, b: { ...good, price: '0.3' }, c: { ...good, price: 9 }, d: null, e: { ...good, at: 1e99 }, f: { ...good, per: 'mile' } }));
+    expect(yourPrices()).toEqual({ a: good });
+    for (const damaged of ['{', 'null', '5']) { store.set(key, damaged); expect(yourPrices()).toEqual({}); }
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => { throw new Error('full'); } });
+    expect(keepYourPrice({}, 'a', good)).toEqual({ all: { a: good }, kept: false });
+  } finally { vi.unstubAllGlobals(); }
 });
