@@ -48,6 +48,20 @@ export const validFix = (f: { lat?: unknown; lon?: unknown }): f is { lat: numbe
   && Math.abs(f.lat) <= 90 && Math.abs(f.lon) <= 180 && !(f.lat === 0 && f.lon === 0);
 
 /**
+ * A private batch's second-feed positions: buses the main feed left out, saved in `standIns` beside its records. Only what
+ * works out arrivals reads them (docs/plans/2026-12-28-after-midnight-arrivals.md). A row missing anything is skipped.
+ */
+export function standInPositions(body: unknown): { tripInstanceId: string; vehicleId: string; observedAt: number; lat: number; lon: number }[] {
+  const rows = (body as { standIns?: unknown } | null)?.standIns;
+  return (Array.isArray(rows) ? rows as (Record<string, unknown> | null)[] : []).flatMap(row => {
+    const { via, tripInstanceId, vehicleId, observedAt, lat, lon } = row ?? {}, place = { lat, lon };
+    return via === 'busdv2' && typeof tripInstanceId === 'string' && typeof vehicleId === 'string' && vehicleId
+      && typeof observedAt === 'number' && Number.isSafeInteger(observedAt) && observedAt > 0 && validFix(place)
+      ? [{ tripInstanceId, vehicleId, observedAt, ...place }] : [];
+  });
+}
+
+/**
  * One trip's stop passes from its fixes. A stop counts when a fix is at it (stopReached, within AT_STOP_M at
  * the matching position) or when two fixes at most GPS_BRACKET_MS apart bracket it; the bracketed time is
  * interpolated by distance along the stop line. The first stop never counts (a bus waits there before it

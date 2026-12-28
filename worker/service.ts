@@ -509,7 +509,8 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
               const savedAt = clock();
               // The tidy copy keeps its own size limit and the nearest trips, as before; the raw originals hold every prediction.
               this.journal!.complete(attempt, polled.vehicles, savedAt, fitSaved(polled.updates, savedAt),
-                this.upstreamVehicleAttempts > beforeVehicleAttempts, polled.ghostFixesOmitted);
+                this.upstreamVehicleAttempts > beforeVehicleAttempts, polled.ghostFixesOmitted,
+                withStandIns(polled.vehicles, secondPositions(this.saved.secondFeed), savedAt).observations.filter(o => o.via === 'busdv2'));
               this.collectionError = false;
             }
             catch { this.collectionError = true; }

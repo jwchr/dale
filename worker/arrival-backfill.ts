@@ -19,7 +19,7 @@ import type { VehicleObservation } from '../src/domain/lock';
 import { addDays, localYmd } from '../src/domain/time';
 import type { Dataset } from '../src/domain/types';
 import type { HourPlace } from './arrival-days';
-import { ArrivalConfidence, batchSamples, FIRST_CONTEXT_MS, type SpareWrites } from './arrival-confidence';
+import { ArrivalConfidence, arrivalSamples, FIRST_CONTEXT_MS, type SpareWrites } from './arrival-confidence';
 import { A_LIMIT, B_LIMIT } from './history-archive';
 import { MAX_BATCH_BYTES, type HistoryStorage } from './history-journal';
 
@@ -240,7 +240,7 @@ export class ArrivalBackfill {
           if (!ds) next.contextUnavailable++;
           else {
             try {
-              const samples = batchSamples(body), derived = deriveArrivals(ds, samples, next.continuity, next.gps ?? {});
+              const samples = arrivalSamples(body), derived = deriveArrivals(ds, samples, next.continuity, next.gps ?? {});
               next.batchesReplayed++; next.samples += samples.length;
               next.continuity = derived.continuity; next.gps = derived.gps; if (Number(BATCH_KEY.exec(key)![2]) >= (next.countFrom ?? 0)) events.push(...derived.events);
               for (const [reason, n] of Object.entries(derived.skipped)) next.skipped[reason] = (next.skipped[reason] ?? 0) + n;

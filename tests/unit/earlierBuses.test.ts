@@ -819,3 +819,16 @@ it('reports future evidence and failed writes without punishing an empty queue o
   h.projection.fold(now + 90_000, () => true);
   expect(h.projection.lastSuccessAt()).toBe(now + 90_000);
 });
+
+it('goes on with a bus the main feed dropped from its second-feed positions (docs/plans/2026-12-28-after-midnight-arrivals.md)', () => {
+  const d = createEarlierDomain(ds), id = 'T1@20261104';
+  const stopIds = ds.patterns.find(p => p.id === ds.trips.find(t => t.id === 'T1')!.patternId)!.stopIds;
+  const place = (i: number, clock: string) => { const s = ds.stops.find(x => x.id === stopIds[i])!; return { tripInstanceId: id, vehicleId: 'PRIVATE-VEHICLE', lat: s.lat, lon: s.lon, observedAt: at(clock) }; };
+  const start = { records: [{ observation: place(1, '07:14') }] }, end = place(stopIds.length - 1, '07:44');
+  const run = (batch: unknown) => { const state = fresh(); d.fold(state, start, now); d.fold(state, batch, now); return state; };
+  const second = run({ records: [], standIns: [null, { ...end, via: 'busdv2' }] });
+  expect(d.answer(second, query, now).items[0]).toMatchObject({ portAuthority: { evidence: { kind: 'gps-estimate', at: at('07:44'), minutesLate: 4 } } });
+  // The same state as if the main feed had named the place itself, and nothing from rows without their source mark.
+  expect(second).toEqual(run({ records: [{ observation: end }] }));
+  for (const standIns of [[end], 'x', undefined]) expect(run({ records: [], standIns })).toEqual(run({ records: [] }));
+});

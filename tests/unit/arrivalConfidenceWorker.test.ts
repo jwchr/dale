@@ -1,4 +1,4 @@
-import { ArrivalConfidence, CATCH_UP_MS, MAX_CONFIDENCE_BYTES } from '../../worker/arrival-confidence';
+import { ArrivalConfidence, arrivalSamples, batchSamples, CATCH_UP_MS, MAX_CONFIDENCE_BYTES } from '../../worker/arrival-confidence';
 import { A_LIMIT, B_LIMIT } from '../../worker/history-archive';
 import type { HistoryStorage } from '../../worker/history-journal';
 import { scheduleCopies } from '../../worker/schedule-copy';
@@ -594,5 +594,77 @@ describe('GPS stop passes reach the counts through the real batch path', () => {
     expect(JSON.stringify(apply.status())).not.toMatch(GPS_PRIVATE);
     expect(h.confidence.answer(terminalKey)).toMatchObject({ state: 'ready', samples: 5 });
     expect(savedGps(h.db, 2)['T1@20261113']).toEqual([at('20261113', '07:43'), expect.any(Number), 2]);
+  });
+  const standIn = (trip: string, observedAt: number, lat: number, lon: number) => ({ tripInstanceId: trip, vehicleId: 'SECRET-BUS-4417', observedAt, lat, lon, via: 'busdv2' });
+  it('goes on with a bus the main feed dropped, from its second-feed positions, live and in the replay', async () => {
+    const live = harness(), a = archive(), replay = harness(), alone = harness();
+    insert(live.db, at('20261102', '06:00'), [gpsRecord('T0@20261102', at('20261102', '06:00'), 40.87, -74.04)]);
+    insert(alone.db, at('20261102', '06:00'), [gpsRecord('T0@20261102', at('20261102', '06:00'), 40.87, -74.04)]);
+    for (const date of BACKFILL_DATES) {
+      const start = [gpsRecord(`T1@${date}`, at(date, '07:20'), 40.87, -74.04)], end = [standIn(`T1@${date}`, at(date, '07:43'), 40.7571, -73.9911)];
+      for (const h of [live, alone]) insert(h.db, at(date, '07:20'), start);
+      insert(live.db, at(date, '07:43'), [], 'ctx', end);
+      insert(alone.db, at(date, '07:43'), []);
+      a.putBatch(at(date, '07:20'), start, 'ctx');
+      a.putBatch(at(date, '07:43'), [], 'ctx', undefined, end);
+    }
+    live.confidence.fold(LATER, live.spare); alone.confidence.fold(LATER, alone.spare);
+    expect(alone.confidence.answer(terminalKey).state).not.toBe('ready');
+    const answer = live.confidence.answer(terminalKey);
+    expect(answer).toMatchObject({ state: 'ready', samples: 5 });
+    const apply = new ArrivalBackfill(replay.storage, replay.confidence, a.reader, ds, 'ctx', `apply:${LATER + 24 * 3600_000}`);
+    await runToEnd(apply, replay.spare);
+    expect(replay.confidence.answer(terminalKey)).toEqual(answer);
+    // The same position of the same bus gives the same arrival whichever feed named it.
+    const main = harness();
+    insert(main.db, at('20261102', '06:00'), [gpsRecord('T0@20261102', at('20261102', '06:00'), 40.87, -74.04)]);
+    for (const date of BACKFILL_DATES) {
+      insert(main.db, at(date, '07:20'), [gpsRecord(`T1@${date}`, at(date, '07:20'), 40.87, -74.04)]);
+      insert(main.db, at(date, '07:43'), [gpsRecord(`T1@${date}`, at(date, '07:43'), 40.7571, -73.9911)]);
+    }
+    main.confidence.fold(LATER, main.spare);
+    expect(main.confidence.answer(terminalKey)).toEqual(answer);
+    expect(JSON.stringify(live.db.prepare('SELECT * FROM dale_arrival_meta').all())).not.toMatch(GPS_PRIVATE);
+  });
+  it('reads second-feed positions only from their own field, and skips malformed rows', () => {
+    const good = standIn('T1@20261102', at('20261102', '07:43'), 40.7571, -73.9911), main = record('T1@20261102', at('20261102', '07:20'));
+    const batch = { records: [main], standIns: [good, null, 7, { ...good, via: undefined }, { ...good, lat: 0, lon: 0 }, { ...good, lat: 95 },
+      { ...good, observedAt: 1.5 }, { ...good, tripInstanceId: 5 }, { ...good, vehicleId: '' }, { ...good, vehicleId: undefined }] };
+    // The estimate scorer reads the main feed's records alone.
+    expect(batchSamples(batch)).toHaveLength(1);
+    const [, second, ...rest] = arrivalSamples(batch);
+    expect(rest).toEqual([]);
+    expect(second).toEqual({ tripInstanceId: good.tripInstanceId, vehicleId: expect.any(String), observedAt: good.observedAt, lat: good.lat, lon: good.lon });
+    expect(JSON.stringify(second)).not.toContain('SECRET');
+    for (const standIns of [undefined, null, 'x', {}]) expect(arrivalSamples({ records: [], standIns })).toEqual([]);
+  });
+  it('gives the same arrivals live and in the replay when a position arrives out of order (Neon #661)', async () => {
+    const live = harness(), a = archive(), replay = harness(), main = harness();
+    for (const h of [live, main]) insert(h.db, at('20261102', '06:00'), [gpsRecord('T0@20261102', at('20261102', '06:00'), 40.87, -74.04)]);
+    for (const date of BACKFILL_DATES) {
+      const end = [gpsRecord(`T1@${date}`, at(date, '07:43'), 40.7571, -73.9911)], older = [standIn(`T1@${date}`, at(date, '07:41'), 40.7571, -73.9911)];
+      for (const h of [live, main]) insert(h.db, at(date, '07:43'), end);
+      insert(live.db, at(date, '07:44'), [], 'ctx', older);
+      a.putBatch(at(date, '07:43'), end, 'ctx'); a.putBatch(at(date, '07:44'), [], 'ctx', undefined, older);
+    }
+    for (const h of [live, main]) h.confidence.fold(LATER, h.spare);
+    await runToEnd(new ArrivalBackfill(replay.storage, replay.confidence, a.reader, ds, 'ctx', `apply:${LATER + 24 * 3600_000}`), replay.spare);
+    expect(main.confidence.answer(terminalKey)).toMatchObject({ state: 'ready', samples: 5 });
+    expect(live.confidence.answer(terminalKey)).toEqual(main.confidence.answer(terminalKey));
+    expect(replay.confidence.answer(terminalKey)).toEqual(main.confidence.answer(terminalKey));
+  });
+  it('keeps a later main-feed arrival after a stand-in that was off the route (Codex #662)', async () => {
+    const live = harness(), a = archive(), replay = harness();
+    insert(live.db, at('20261102', '06:00'), [gpsRecord('T0@20261102', at('20261102', '06:00'), 40.87, -74.04)]);
+    for (const date of BACKFILL_DATES) {
+      const start = [gpsRecord(`T1@${date}`, at(date, '07:20'), 40.87, -74.04)], off = [standIn(`T1@${date}`, at(date, '07:43'), 41.2, -74.9)];
+      const end = [gpsRecord(`T1@${date}`, at(date, '07:42'), 40.7571, -73.9911)];
+      insert(live.db, at(date, '07:20'), start); insert(live.db, at(date, '07:43'), [], 'ctx', off); insert(live.db, at(date, '07:44'), end);
+      a.putBatch(at(date, '07:20'), start, 'ctx'); a.putBatch(at(date, '07:43'), [], 'ctx', undefined, off); a.putBatch(at(date, '07:44'), end, 'ctx');
+    }
+    live.confidence.fold(LATER, live.spare);
+    await runToEnd(new ArrivalBackfill(replay.storage, replay.confidence, a.reader, ds, 'ctx', `apply:${LATER + 24 * 3600_000}`), replay.spare);
+    expect(live.confidence.answer(terminalKey)).toMatchObject({ state: 'ready', samples: 5 });
+    expect(replay.confidence.answer(terminalKey)).toEqual(live.confidence.answer(terminalKey));
   });
 });

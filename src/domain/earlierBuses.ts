@@ -4,7 +4,7 @@ import { addDays, localHour, localYmd } from './time';
 import { validServiceDate, type LivePrediction } from './liveBus';
 import type { Dataset, Departure, Pattern, Trip } from './types';
 import { boardIndex, placeIndex, samePlace } from './place';
-import { GPS_CONTINUITY_MS, busTag, gpsPasses, validFix, type GpsCarry, type GpsFix } from './gpsArrivals';
+import { GPS_CONTINUITY_MS, busTag, gpsPasses, standInPositions, validFix, type GpsCarry, type GpsFix } from './gpsArrivals';
 import { onTripRun } from './tripProgress';
 
 export interface EarlierQuery { route: string; stop: string; direction: 0 | 1 }
@@ -119,7 +119,9 @@ export function createEarlierDomain(ds: Dataset) {
     const keep = keepAt(now);
     const validAt = (at: unknown): at is number => typeof at === 'number' && Number.isSafeInteger(at) && at > 0 && at <= now;
     const fixes = new Map<string, Map<string, GpsFix[]>>();
-    for (const r of batch.records ?? []) {
+    // The second feed's positions go on with buses the main feed left out (it drops them at midnight).
+    const standIns = standInPositions(raw).map(o => ({ observation: { ...o, stopCall: undefined } }));
+    for (const r of [...batch.records ?? [], ...standIns]) {
       const o = r.observation, call = o?.stopCall;
       if (o && typeof o.tripInstanceId === 'string' && validAt(o.observedAt) && validFix({ lat: o.lat, lon: o.lon })) {
         const id = o.tripInstanceId, bus = busTag(o.vehicleId), buses = fixes.get(id) ?? new Map<string, GpsFix[]>(), list = buses.get(bus) ?? [];

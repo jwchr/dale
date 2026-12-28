@@ -1,6 +1,7 @@
 import { emptyCadenceSummary, recordCadencePoll, publicCadenceSummary, upgradeCadenceSummary, type CadenceSummary, type CadenceClocks } from './cadence-summary';
 import { withoutUnmatchedFixes, type NormalizedFeed, type NormalizedUpdate, type VehiclePresence } from './normalize';
 import { createHistorySelector, type HistoryWatermark } from './history-evidence';
+import type { VehicleObservation } from '../src/domain/lock';
 import type { Dataset } from '../src/domain/types';
 import { LIVE_MAX_AGE_MS, LIVE_SOURCE } from '../src/domain/liveBus';
 
@@ -80,6 +81,8 @@ interface JournalState {
   lastAttemptContextKey?: string; lastRecordedInterruptionAt?: number; pendingCollectorInterruptions?: PendingInterruptions;
   lastSuccessAt?: number; lastObservationAt?: number; gapSince?: number;
   observations: number; batches: number; bytes: number; duplicates: number; rejected: number; conflicts: number; outOfOrder: number;
+  /** Time of the second-feed position last saved for each bus and trip, kept while it is young enough to be offered again, so none is saved twice. */
+  standInMarks?: Record<string, number>;
   lastLimit?: LimitStop; droppedBatches?: DroppedBatches;
   budgetDay: string; reservedWrites: number; watermarks: Record<string, HistoryWatermark>;
 }
@@ -288,7 +291,7 @@ export class HistoryJournal {
     });
   }
   complete(attempt: number, feed: NormalizedFeed, receivedAt: number, updates?: NormalizedFeed, upstreamVehicleAttempted = false,
-    ghostFixesOmitted?: true): void {
+    ghostFixesOmitted?: true, standIns: readonly VehicleObservation[] = []): void {
     this.storage.transactionSync(() => {
       const state = this.read(receivedAt);
       if (!state.enabled || state.lastAttemptAt !== attempt || state.completedAttempt === attempt) return;
@@ -417,6 +420,23 @@ export class HistoryJournal {
         // The reserved room always holds the marker.
         body = full ?? encode('predictions-payload-limit');
       }
+      // Second-feed positions of buses the main feed left out (docs/plans/2026-12-28-after-midnight-arrivals.md), in a
+      // field of their own that only the arrival readers use. Added last: they give way to everything else.
+      // Marked by bus and trip: a bus standing still can be left out by the main feed after another bus's newer place was saved.
+      const mark = (o: VehicleObservation) => JSON.stringify([o.tripInstanceId, o.vehicleId]), marks = state.standInMarks ?? {};
+      // Never older than a main-feed report of the same bus and trip already saved.
+      const mainAt = (o: VehicleObservation) => selected.watermarks[JSON.stringify([this.feedVersion, o.tripInstanceId, o.vehicleId])]?.observedAt ?? 0;
+      const fresh = standIns.filter(o => o.observedAt > Math.max(marks[mark(o)] ?? 0, mainAt(o)) && o.observedAt <= receivedAt);
+      let standInsLeftOut = false;
+      if (fresh.length) {
+        const rows = fresh.map(({ tripInstanceId, vehicleId, observedAt, lat, lon }) => ({ tripInstanceId, vehicleId, observedAt, lat, lon, via: 'busdv2' }));
+        const join = (to: string, field: string) => `${to.slice(0, -1)},${field}}`;
+        const fits = (text: string) => size(text) <= MAX_BATCH_BYTES && state.bytes + size(text) <= MAX_JOURNAL_BYTES;
+        const whole = join(body, `"standIns":${JSON.stringify(rows)}`), marked = join(body, '"standInsOmitted":true');
+        standInsLeftOut = !fits(whole);
+        // The mark itself never costs the batch its place: with no room for it, only the limit stop below says so.
+        if (!standInsLeftOut) body = whole; else if (fits(marked)) body = marked;
+      }
       if (reason) state.reason = reason;
       const bytes = encoder.encode(body).byteLength;
       // A poll is kept or refused on its evidence alone, the same with or without predictions.
@@ -438,6 +458,10 @@ export class HistoryJournal {
           // insert/ack or storage refusal retains pending evidence for recovery.
           delete state.pendingCollectorInterruptions;
         }
+        // A mark lasts as long as its position can still be offered, also through a poll that offers none.
+        const kept = [...Object.entries(marks).filter(([, at]) => receivedAt - at <= LIVE_MAX_AGE_MS),
+          ...(standInsLeftOut ? [] : fresh.map(o => [mark(o), o.observedAt] as const))];
+        if (kept.length) state.standInMarks = Object.fromEntries(kept); else delete state.standInMarks;
         state.bytes += bytes; state.batches++; state.observations += payload.records.length;
         if (payload.records.length) state.lastObservationAt = Math.max(...payload.records.map(r => r.observation.observedAt));
       }
@@ -448,6 +472,7 @@ export class HistoryJournal {
       if (state.reason !== 'collecting') state.gapSince ??= receivedAt;
       if (state.reason === 'storage-limit' || state.reason === 'payload-limit')
         state.lastLimit = { job: 'bus-history', reason: state.reason, at: receivedAt };
+      else if (standInsLeftOut) state.lastLimit = { job: 'bus-history', reason: 'payload-limit', at: receivedAt };
       this.write(state);
     });
   }
@@ -590,7 +615,7 @@ export class HistoryJournal {
     return { lastLimit, droppedBatches };
   }
   status(now: number) {
-    const { lastLimit: _lastLimit, droppedBatches: _droppedBatches, watermarks: _privateCheckpoint, cadenceClocks: _privateCadenceClocks, pendingCollectorInterruptions: _privateInterruptions, lastRecordedInterruptionAt: _privateInterruptionCheckpoint, lastAttemptContextKey: _privateAttemptContext, ...state } = this.read(now);
+    const { lastLimit: _lastLimit, droppedBatches: _droppedBatches, watermarks: _privateCheckpoint, standInMarks: _privateStandIns, cadenceClocks: _privateCadenceClocks, pendingCollectorInterruptions: _privateInterruptions, lastRecordedInterruptionAt: _privateInterruptionCheckpoint, lastAttemptContextKey: _privateAttemptContext, ...state } = this.read(now);
     const interval = this.effectiveInterval(state, now);
     const oldest = this.storage.sql.exec('SELECT attempt FROM dale_history_batches ORDER BY attempt LIMIT 1').toArray()[0];
     return { ...state, pendingInterruptionCount: interruptionCount(_privateInterruptions), ...(state.cadenceTest ? { cadenceTest: { expiresAt: state.cadenceTest.expiresAt, attempts: state.cadenceTest.attempts,

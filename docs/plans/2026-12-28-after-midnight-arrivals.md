@@ -1,6 +1,6 @@
 # Arrivals after midnight, from the second feed (plan)
 
-Status: plan only, nothing built. Follows `2026-12-25-midnight-gps.md`, which keeps the live place across midnight, and replaces its
+Status: built in #662. Follows `2026-12-25-midnight-gps.md`, which keeps the live place across midnight, and replaces its
 line "The arrival history ... do not learn from these positions" for the arrival history and the earlier-buses list only.
 
 ## The gap
@@ -42,7 +42,7 @@ rule), once with the main feed alone and once with the stand-ins added. Stop arr
 4. Only three readers use the field, through one shared row check: the arrival fold, the arrival replay (`arrival-backfill.ts`, so a
    recount agrees with the live fold) and the earlier-buses list. `batchSamples`, which the estimate scorer uses, still reads the main
    feed's records alone. They follow a bus by the same trip and bus tag as before, so a trip carries on across midnight. The hourly fold
-   reads many batches at once and the replay one at a time, so the fold leaves out a time that goes back, as the replay already does.
+   reads the batches one after another, as the replay does, so both work out the same arrivals whatever order the positions come in.
 5. Room: stand-ins come last. If a batch with them would pass its own limit or the journal's, they are left out and nothing else changes:
    not the main feed's evidence, its counts, the predictions or whether the poll counts as good. It is reported like every other limit stop, and
    the batch is marked `standInsOmitted` when those few bytes fit.
