@@ -298,6 +298,25 @@ describe('app update watcher', () => {
     expect(reloads).toBe(1);
   });
 
+  it('a build that finishes downloading while the page is compared does not take over under a touch or a followed bus', async () => {
+    for (const interrupt of ['touch', 'bus', 'touch after the download'] as const) {
+      let answer!: (script?: string) => void;
+      listeners = {}; ticks = []; found = []; posted = []; waiting = false; tried = new Set();
+      scriptCheck = () => new Promise((resolve) => { answer = resolve; });
+      const hold = await start();
+      const release = interrupt === 'bus' ? hold() : undefined;
+      if (interrupt === 'touch') await fire('input');
+      await install(1_000);
+      if (interrupt === 'touch after the download') await fire('input');
+      answer('index-new.js'); await flush();
+      expect(posted, interrupt).toHaveLength(0);
+      expect(reloads, interrupt).toBe(0);
+      release?.();
+      await tick(61_000);
+      expect(posted, interrupt).toHaveLength(1);
+    }
+  });
+
   it('lets a build that finishes downloading just after the app was opened take over, unless it was touched', async () => {
     await start();
     await install(5_000);

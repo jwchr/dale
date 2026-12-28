@@ -155,16 +155,17 @@ export function watchForUpdates(reg?: UpdateReg, env: UpdateEnv = browserEnv()):
       if (compare && !reg?.waiting) {
         compare = false;
         const script = await env.newScript();
-        if (script) {
-          reg?.update().catch(() => { /* offline: the next check tries again */ });
-          if (await env.free() && inputs === atStart && env.firstTry(script)) { reloaded = true; env.reload(); return; }
-        }
+        if (script) reg?.update().catch(() => { /* offline: the next check tries again */ });
+        // Touched or following a bus by now: no reload, and no takeover either, since that ends in one.
+        if (!(await env.free()) || inputs !== atStart) return;
+        if (script && env.firstTry(script)) { reloaded = true; env.reload(); return; }
       }
       // The takeover fires 'controller' below, which finishes the job in this same safe moment.
       if (reg?.waiting && env.controlled()) { asked = true; reg.waiting.postMessage({ type: 'dale-activate' }); }
     } catch { /* try again at the next safe moment */ } finally {
       busy = false;
-      if (again) { again = false; void run(); }
+      // A touch meanwhile ends the safe moment the second request came from; the next one picks it up.
+      if (again) { again = false; if (inputs === atStart) void run(); }
     }
   };
   settle = (forSchedule = false) => {
