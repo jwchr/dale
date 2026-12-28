@@ -2,8 +2,13 @@ import { isNjtHoliday } from './holidays';
 import { addDays, weekdayIndex } from './time';
 
 /** Dale's own guess at a crossing's minutes, from what Port Authority reported in the past weeks. */
-export const FORECAST_PATH = '/v1/crossing-forecast';
-export const SLOTS = 48;
+export const FORECAST_PATH = '/v2/crossing-forecast';
+/** The half-hour answer from before Dec 28, 2026, for an app that has not updated itself yet. */
+export const OLD_FORECAST_PATH = '/v1/crossing-forecast';
+/** Port Authority changes its times about every five minutes (Jeff, Dec 27, 2026: "Half-hour steps? No. 5 minute."). */
+export const SLOT_MINUTES = 5, SLOTS = 24 * 60 / SLOT_MINUTES;
+/** A slot counts the readings this many slots before and after it too: on saved days that guessed as well as any width up to an hour, with less jitter than fewer. */
+const NEAR_SLOTS = 2;
 /** How far back a forecast looks: weekdays, and Saturdays and Sundays. */
 const SPAN_DAYS = 28;
 export const WEEKEND_SPAN_DAYS = 56;
@@ -13,15 +18,15 @@ const MIN_DATES = 2, RANGE_DATES = 3;
 export type DriveDirection = 'ToNY' | 'ToNJ';
 export type CrossingId = 'upper' | 'lower' | 'lincoln' | 'holland';
 export type CrossingKey = `${CrossingId}-${DriveDirection}`;
-/** One date: the middle reading of each half hour, Eastern time. */
-export type HalfHours = Partial<Record<CrossingKey, (number | null)[]>>;
+/** One date, slot by slot, Eastern time. */
+export type DaySlots = Partial<Record<CrossingKey, (number | null)[]>>;
 /** About half of the days fell between `low` and `high` in the check of Dec 8-23, 2026, and two of three weekend days. All three are the same when too few dates are known for a range. */
 export type Guess = [low: number, likely: number, high: number];
 export interface ForecastResponse {
-  v: 1; at: number;
+  v: 2; at: number;
   /** The first and last dates (YYYYMMDD) counted, and how many. */
   from: string; to: string; dates: number;
-  /** By weekday (0 = Monday), then half hour. */
+  /** By weekday (0 = Monday), then slot. */
   crossings: Partial<Record<CrossingKey, (Guess | null)[][]>>;
 }
 
@@ -31,6 +36,14 @@ const group = (weekday: number) => Math.max(4, weekday);
 function along(sorted: number[], part: number): number {
   const place = part * (sorted.length - 1), below = Math.floor(place), low = sorted[below]!;
   return low + ((sorted[below + 1] ?? low) - low) * (place - below);
+}
+
+/** The average of each slot and its neighbors. One reading more or less then changes little, and no single reading is told apart. */
+export function smoothed(day: DaySlots): DaySlots {
+  return Object.fromEntries(Object.entries(day).map(([key, slots]) => [key, slots.map((_, slot) => {
+    const near = slots.slice(Math.max(0, slot - NEAR_SLOTS), slot + NEAR_SLOTS + 1).filter(value => value !== null);
+    return near.length ? near.reduce((sum, value) => sum + value, 0) / near.length : null;
+  })]));
 }
 
 /** A holiday, a day beside one that NJ Transit lists, or a weekend with either anywhere from its Friday to its Monday: none of them looks like an ordinary week. */
@@ -49,11 +62,11 @@ function ordinaryDay(sorted: number[]): (value: number) => boolean {
 
 /**
  * Weekdays are guessed from the last four weeks of weekdays, the same weekday counted twice; Saturdays and Sundays each
- * from their own, up to eight weeks, as holidays take many of them. Each date gives one number, the average of the half hour
- * and its neighbors. Odd days are dropped, then the middle half of the rest is the range (Jeff, Dec 27, 2026: "Those ranges
+ * from their own, up to eight weeks, as holidays take many of them. `days` holds `smoothed` dates, so each date gives one
+ * number. Odd days are dropped, then the middle half of the rest is the range (Jeff, Dec 27, 2026: "Those ranges
  * are so broad that they're meaningless ... take out the outliers"). Holidays and holiday weekends are left out.
  */
-export function forecastFrom(days: ReadonlyMap<string, HalfHours>, today: string, now: number): ForecastResponse {
+export function forecastFrom(days: ReadonlyMap<string, DaySlots>, today: string, now: number): ForecastResponse {
   const dates = Array.from({ length: WEEKEND_SPAN_DAYS }, (_, back) => addDays(today, -back - 1))
     .filter((date, back) => (back < SPAN_DAYS || weekdayIndex(date) > 4) && days.has(date) && !isHolidayTime(date));
   const keys = [...new Set(dates.flatMap(date => Object.keys(days.get(date)!)))] as CrossingKey[];
@@ -62,9 +75,8 @@ export function forecastFrom(days: ReadonlyMap<string, HalfHours>, today: string
     for (const date of dates) {
       const day = weekdayIndex(date);
       if (group(day) !== group(weekday)) continue;
-      const near = [slot - 1, slot, slot + 1].flatMap(half => days.get(date)![key]?.[half] ?? []);
-      if (!near.length) continue;
-      known.push({ average: near.reduce((sum, value) => sum + value, 0) / near.length, times: day === weekday ? 2 : 1 });
+      const average = days.get(date)![key]?.[slot] ?? null;
+      if (average !== null) known.push({ average, times: day === weekday ? 2 : 1 });
     }
     if (known.length < MIN_DATES) return null;
     const sorted = (list: typeof known) => list.flatMap(({ average, times }) => Array<number>(times).fill(average)).sort((a, b) => a - b);
@@ -74,25 +86,28 @@ export function forecastFrom(days: ReadonlyMap<string, HalfHours>, today: string
     return (normal.length < RANGE_DATES ? [.5, .5, .5] : [.25, .5, .75]).map(part => Math.round(along(minutes, part))) as Guess;
   };
   return {
-    v: 1, at: now, from: dates.at(-1) ?? '', to: dates[0] ?? '', dates: dates.length,
+    v: 2, at: now, from: dates.at(-1) ?? '', to: dates[0] ?? '', dates: dates.length,
     crossings: Object.fromEntries(keys.map(key => [key, Array.from({ length: 7 }, (_, weekday) => Array.from({ length: SLOTS }, (_, slot) => guess(key, weekday, slot)))])),
   };
 }
 
-/** How much of today's difference from usual still holds this many minutes from now, measured on saved days. */
-const carry = (ahead: number) => ahead <= 45 ? .75 : ahead <= 90 ? .5 : ahead <= 150 ? .25 : 0;
+/** Every half hour of an answer, as the app read it before Dec 28, 2026. */
+export function halfHourly({ crossings, ...rest }: ForecastResponse) {
+  const every = 30 / SLOT_MINUTES;
+  return { ...rest, v: 1, crossings: Object.fromEntries(Object.entries(crossings).map(([key, week]) => [key, week.map(slots => slots.filter((_, slot) => slot % every === 0))])) };
+}
 
-export interface HourGuess { hour: number; low: number; likely: number; high: number }
+/** Half of today's difference from usual is still there an hour from now: near what saved days showed (.7 at 30 minutes, .5 at 60, .25 at 120). */
+const HALF_LIFE_MINUTES = 60;
 
-/** One crossing's guesses for each hour of a weekday. With `live`, the next hours lean toward how the crossing is running now. */
-export function hourGuesses(slots: readonly (Guess | null)[] | undefined, fromHour: number, live?: { minuteOfDay: number; minutes: number }): (HourGuess | null)[] {
-  const usual = live && slots?.[Math.floor(live.minuteOfDay / 30)];
-  return Array.from({ length: 24 - fromHour }, (_, index) => {
-    const hour = fromHour + index, guess = slots?.[hour * 2];
-    if (!guess) return null;
-    const shift = live && usual ? carry(hour * 60 - live.minuteOfDay) * (live.minutes - usual[1]) : 0;
-    const fastest = Math.min(...slots!.flatMap(slot => slot ? [slot[0]] : []));
-    const [low, likely, high] = guess.map(value => Math.max(fastest, Math.round(value + shift))) as Guess;
-    return { hour, low, likely, high };
+/** One crossing's guesses for a weekday, slot by slot. With `live`, the coming hours lean toward how the crossing is running now. */
+export function dayGuesses(slots: readonly (Guess | null)[] | undefined, live?: { minuteOfDay: number; minutes: number }): (Guess | null)[] {
+  if (!slots) return Array<null>(SLOTS).fill(null);
+  const usual = live && slots[Math.floor(live.minuteOfDay / SLOT_MINUTES)], fastest = Math.min(...slots.flatMap(slot => slot ? [slot[0]] : []));
+  return slots.map((guess, slot) => {
+    const ahead = live ? slot * SLOT_MINUTES - live.minuteOfDay : -1;
+    if (!guess || !live || !usual || ahead < 0) return guess;
+    const shift = .5 ** (ahead / HALF_LIFE_MINUTES) * (live.minutes - usual[1]);
+    return guess.map(value => Math.max(fastest, Math.round(value + shift))) as Guess;
   });
 }

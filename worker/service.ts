@@ -17,7 +17,7 @@ import { ALERTS, WeatherArchive, weatherSourceName, type WeatherState } from './
 import crossingDays from './crossing-days.json';
 import { CrossingHistory } from './crossing-history';
 import { LatestReadings, parseLatestReading, PATH_CHECKPOINT_KEY, savedKeys } from './latest-readings';
-import { FORECAST_PATH } from '../src/domain/crossingForecast';
+import { FORECAST_PATH, halfHourly, OLD_FORECAST_PATH } from '../src/domain/crossingForecast';
 import { LATEST_PATH } from '../src/domain/latestReadings';
 import { createNormalizer, fitSaved, packPredictions, unpackPredictions, type NormalizedFeed } from './normalize';
 import { createSecondFeed, secondPositions, withStandIns, type SecondFeedState } from './second-feed';
@@ -60,6 +60,7 @@ import { readSavedTrainUpdates, readTrainUpdates } from './live-trains';
 import { freshTrainReading, LIVE_TRAINS_CACHE, LIVE_TRAINS_PATH, unavailableTrains, type LiveTrainReading } from '../src/domain/liveTrains';
 import { freshPathReading, LIVE_PATH, unavailablePath } from '../src/domain/livePath';
 
+const isForecastPath = (path: string) => path === FORECAST_PATH || path === OLD_FORECAST_PATH;
 const isFleetPath = (path: string) => path === FLEET_PATH || path === FLEET2_PATH || path === FLEET3_PATH;
 const isRailTimesPath = (path: string) => path === LIVE_TRAINS_PATH || path === LIVE_PATH;
 const isFleetOrRailTimesPath = (path: string) => isFleetPath(path) || isRailTimesPath(path);
@@ -1125,10 +1126,13 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
           headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=30' },
         });
       }
-      if (url.pathname === FORECAST_PATH) {
+      if (isForecastPath(url.pathname)) {
         if (request.method !== 'GET') return new Response('Method not allowed', { status: 405, headers: { allow: 'GET' } });
         await this.ready.catch(() => undefined);
-        try { if (this.crossingHistory) return Response.json(this.crossingHistory.forecast(clock())); } catch { /* Unavailable below. */ }
+        try {
+          const body = this.crossingHistory?.forecast(clock());
+          if (body) return Response.json(url.pathname === FORECAST_PATH ? body : halfHourly(body));
+        } catch { /* Unavailable below. */ }
         return new Response('Crossing forecast unavailable', { status: 503 });
       }
       if (url.pathname === OWNER_OVERFLOW_PROBE_PATH) {
@@ -1501,13 +1505,13 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
           return reply(body, response.status);
         } catch { return reply('Arrival confidence unavailable', 503); }
       }
-      if (!isFleetOrRailTimesPath(url.pathname) && !['/v1/live', '/v1/status', '/v1/departures', '/v1/collection', '/v1/rail', '/v1/gates', '/v1/pabt-gates', BUSES_PATH, STATS_PATH, LATEST_PATH, FORECAST_PATH].includes(url.pathname)) return reply('Not found', 404);
+      if (!isFleetOrRailTimesPath(url.pathname) && !['/v1/live', '/v1/status', '/v1/departures', '/v1/collection', '/v1/rail', '/v1/gates', '/v1/pabt-gates', BUSES_PATH, STATS_PATH, LATEST_PATH, FORECAST_PATH, OLD_FORECAST_PATH].includes(url.pathname)) return reply('Not found', 404);
       if (url.pathname === BUSES_PATH && url.search) return reply('Invalid buses query', 400);
       if (isFleetPath(url.pathname) && hasQuery(url)) return reply('Invalid fleet query', 400);
       if (url.pathname === LIVE_TRAINS_PATH && hasQuery(url)) return reply('Invalid trains query', 400);
       if (url.pathname === LIVE_PATH && hasQuery(url)) return reply('Invalid PATH query', 400);
       if (url.pathname === LATEST_PATH && hasQuery(url)) return reply('Invalid latest query', 400);
-      if (url.pathname === FORECAST_PATH && hasQuery(url)) return reply('Invalid forecast query', 400);
+      if (isForecastPath(url.pathname) && hasQuery(url)) return reply('Invalid forecast query', 400);
       if (url.pathname === STATS_PATH && url.search) return reply('Invalid stats query', 400);
       if (url.pathname === '/v1/gates' && url.search) return reply('Invalid gates query', 400);
       if (url.pathname === '/v1/pabt-gates') {
@@ -1529,7 +1533,7 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
         headers.set('content-type', 'application/json');
         const body = await response.text();
         if (url.pathname === LATEST_PATH && response.ok) headers.set('cache-control', 'public, max-age=30');
-        if (url.pathname === FORECAST_PATH && response.ok) headers.set('cache-control', 'public, max-age=1800');
+        if (isForecastPath(url.pathname) && response.ok) headers.set('cache-control', 'public, max-age=1800');
         if (response.ok && (isFleetOrRailTimesPath(url.pathname) || ['/v1/live', '/v1/departures', '/v1/rail', '/v1/collection', BUSES_PATH].includes(url.pathname))) {
           headers.set(LIVE_ANSWERED_AT_HEADER, String(Date.now()));
           headers.set('access-control-expose-headers', LIVE_ANSWERED_AT_HEADER);
