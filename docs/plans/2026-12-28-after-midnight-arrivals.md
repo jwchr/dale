@@ -35,8 +35,9 @@ rule), once with the main feed alone and once with the stand-ins added. Stop arr
 2. Each history batch gets one more optional field, `standIns`: trip, bus, time, place, and `via: "busdv2"`. The main feed's `records`,
    `census` and conflict lists stay exactly as they are, so everything that reads them (Stats, missing buses, miles, speeds, data checks,
    the estimate scorer) gives the same answers as today.
-3. A position goes into one batch only: its time must be newer than the newest stand-in already saved. The new mark is saved in the same
-   transaction as the batch.
+3. A position goes into one batch only: it must be newer than the one last saved for that bus on that trip. One mark for all buses would
+   lose a bus standing still that the main feed drops a poll later than another. The marks cover only the buses filled in at that poll, and
+   are saved in the same transaction as the batch. They name buses and trips, so the public status answer leaves them out.
 4. Only three readers use the field: the arrival fold, the arrival replay (`arrival-backfill.ts`, so a recount agrees with the live
    fold) and the earlier-buses list. They follow a bus by the same trip and bus tag as before, so a trip carries on across midnight.
 5. Room: the main feed's evidence is sized first. If a batch with stand-ins would pass its own limit or the journal's, the stand-ins are
@@ -70,6 +71,7 @@ counted, so it is a separate step with its own plan, after this one has run for 
 
 ## Checked before building
 
-- Dale already has the feed, the stand-in rule, the batches and the arrival rule; this joins them. The missing-bus count uses the same
-  stand-in positions the same way (`worker/transit-trouble.ts`).
+- Dale already has the feed, the stand-in rule, the batches and the arrival rule; this joins them. The missing-bus count also reads the
+  second feed (`secondPositions` in `worker/transit-trouble.ts`), but by its own rule, for trips the main feed never showed. It does not use
+  `withStandIns` or the new field, and does not change.
 - No library decides this; it is a rule about two NJ Transit feeds. No new dependency, account or cost.
