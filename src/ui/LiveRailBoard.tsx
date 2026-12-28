@@ -61,6 +61,6 @@ export function LiveRailBoard({ board, t, lang, now }: { board: Board & { state:
           </span>}
         </li>;
       })}
-    </ul> : <p className="rail-live-empty">{l.empty}</p>}
+    </ul> : <p className="rail-live-empty">{board.station === 'AS' || board.station === 'EX' ? l.emptyIn : l.empty}</p>}
   </section>;
 }

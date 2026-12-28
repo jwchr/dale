@@ -1,3 +1,4 @@
+import { spanEn, spanEs } from './span';
 // The home dashboard and the bottom tab bar (#101 part 2). Layout from docs/design/mockups/04-dashboard.jpg.
 export const dashboardStrings = {
   en: {
@@ -8,10 +9,10 @@ export const dashboardStrings = {
     useLocation: 'Use my location',
     atYourStop: 'At your stop', nextArrivals: 'Next arrivals', nextDepartures: 'Next departures',
     live: 'Live', scheduled: 'Scheduled',
-    liveFrom: 'Live from NJ Transit', updatedAgo: (s: number) => `updated ${s < 60 ? `${s}s` : `${Math.floor(s / 60)} min`} ago`,
-    liveUpdated: (s: number) => `Live from NJ Transit · updated ${s < 60 ? `${s}s` : `${Math.floor(s / 60)} min`} ago`,
+    liveFrom: 'Live from NJ Transit', updatedAgo: (s: number) => `updated ${s < 60 ? `${s}s` : spanEn(Math.floor(s / 60))} ago`,
+    liveUpdated: (s: number) => `Live from NJ Transit · updated ${s < 60 ? `${s}s` : spanEn(Math.floor(s / 60))} ago`,
     liveNote: 'At least one bus below has live NJ Transit data.',
-    lastUpdate: (s: number) => `Last update: ${s < 60 ? `${s}s` : `${Math.floor(s / 60)} min`} ago`,
+    lastUpdate: (s: number) => `Last update: ${s < 60 ? `${s}s` : spanEn(Math.floor(s / 60))} ago`,
     minShort: 'min', hourShort: 'h',
     fullDay: 'See full-day schedules',
     yourConnection: 'Your connection', nextStop: (place: string) => `Next stop, ${place}.`, tripDetails: 'Trip details',
@@ -68,10 +69,10 @@ export const dashboardStrings = {
     useLocation: 'Usar mi ubicación',
     atYourStop: 'En tu parada', nextArrivals: 'Próximas llegadas', nextDepartures: 'Próximas salidas',
     live: 'En vivo', scheduled: 'Programado',
-    liveFrom: 'En vivo de NJ Transit', updatedAgo: (s: number) => `actualizado hace ${s < 60 ? `${s} s` : `${Math.floor(s / 60)} min`}`,
-    liveUpdated: (s: number) => `En vivo de NJ Transit · actualizado hace ${s < 60 ? `${s} s` : `${Math.floor(s / 60)} min`}`,
+    liveFrom: 'En vivo de NJ Transit', updatedAgo: (s: number) => `actualizado hace ${s < 60 ? `${s} s` : spanEs(Math.floor(s / 60))}`,
+    liveUpdated: (s: number) => `En vivo de NJ Transit · actualizado hace ${s < 60 ? `${s} s` : spanEs(Math.floor(s / 60))}`,
     liveNote: 'Al menos un autobús abajo tiene datos en vivo de NJ Transit.',
-    lastUpdate: (s: number) => `Última actualización: hace ${s < 60 ? `${s} s` : `${Math.floor(s / 60)} min`}`,
+    lastUpdate: (s: number) => `Última actualización: hace ${s < 60 ? `${s} s` : spanEs(Math.floor(s / 60))}`,
     minShort: 'min', hourShort: 'h',
     fullDay: 'Ver horarios de todo el día',
     yourConnection: 'Tu conexión', nextStop: (place: string) => `Próxima parada, ${place}.`, tripDetails: 'Detalles del viaje',

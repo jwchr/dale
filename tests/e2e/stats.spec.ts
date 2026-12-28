@@ -294,3 +294,14 @@ test('downloads Stats and the saved-data list only on opening, and a failed Stat
   await expect.poll(() => requested.some(path => path.includes('/DataUsage-'))).toBe(true);
   await expect(data).toHaveAttribute('aria-expanded', 'true');
 });
+
+test('before 5 AM the hour chart says when it starts instead of "Not available yet"', async ({ page }) => {
+  const body = statsSample(), at = Date.parse('2026-12-08T03:28:00-05:00');
+  body.sourceAt = at; body.generatedAt = at + 60_000; body.serviceDay = '2026-12-08';
+  for (const region of Object.values(body.regions)) if (region) { region.hourly = [region.now, ...Array(23).fill(null)]; region.peak = { count: region.now, at }; }
+  for (const line of Object.values(body.lines)) if (line) line.firstSeenAt = line.lastSeenAt = at;
+  const { link, stats } = await openHome(page, 'en', body, '2026-12-08T03:30');
+  await link.click();
+  await expect(stats.locator('.sm-section').filter({ hasText: 'Today by hour' })).toContainText('The hours start at 5 AM.');
+  await expect(stats.locator('.sm-section').filter({ hasText: 'Today by hour' })).not.toContainText('Not available yet');
+});

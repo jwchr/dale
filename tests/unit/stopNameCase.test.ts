@@ -12,7 +12,7 @@ const corridor = JSON.parse(readFileSync('public/data/corridor.json', 'utf8')) a
 
 describe('stopNameCase', () => {
   it.each([
-    ['W MAIN ST AT VETERANS PLZ#', 'W Main St at Veterans Plz#'],
+    ['W MAIN ST AT VETERANS PLZ#', 'W Main St at Veterans Plz'],
     ['BERGENLINE AVE AT 42ND ST', 'Bergenline Ave at 42nd St'],
     ['WOODCLIFF LAKE/CHESTNUT RIDGE', 'Woodcliff Lake/Chestnut Ridge'],
     ["O'NEIL", "O'Neil"],
@@ -27,7 +27,7 @@ describe('stopNameCase', () => {
     ['1ST 3RD 11TH 42ND 165', '1st 3rd 11th 42nd 165'],
     ['THE END AT THE PARK AND RIDE ON TOP OF A HILL BY THE ROAD TO NJ IN TIME FOR THE BUS',
       'The End at the Park and Ride on Top of A Hill by the Road to NJ in Time for the Bus'],
-    ['  MAIN ST,  AT (ELM-PARK)&N.Y.\tPABT#  ', '  Main St,  at (Elm-Park)&N.Y.\tPABT#  '],
+    ['  MAIN ST,  AT (ELM-PARK)&N.Y.\tPABT#  ', '  Main St,  at (Elm-Park)&N.Y.\tPABT  '],
     ['ÉGLISE/RİVER', 'Église/Rİver'],
     ['Secaucus Junction', 'Secaucus Junction'],
     ['MAIN St AT ELM', 'MAIN St AT ELM'],
@@ -35,8 +35,8 @@ describe('stopNameCase', () => {
     ['', ''],
   ])('formats %j as %j', (input, expected) => {
     expect(stopNameCase(input)).toBe(expected);
-    expect(stopNameCase(input).length).toBe(input.length);
-    expect(stopNameCase(input).toUpperCase()).toBe(input.toUpperCase());
+    // Only capitals change, and a closing "#" goes.
+    expect(stopNameCase(input).toUpperCase()).toBe(input.replace(/#(?=\s*$)/, '').toUpperCase());
   });
 
   it('keeps single letters and each supported acronym uppercase', () => {

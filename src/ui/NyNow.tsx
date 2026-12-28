@@ -23,7 +23,7 @@ type Props = { ds: Dataset; t: Strings; lang: Lang; now: number; api?: string; s
   badge: (routeId: string) => ReactNode;
   // Opens the older list of buses from the rider's saved stops; used when there is no location and no Home.
   onOtherBuses?: () => void };
-type Fix = { state: 'asking' | 'denied' } | { state: 'found'; point: Coordinates };
+type Fix = { state: 'asking' | 'denied' | 'slow' } | { state: 'found'; point: Coordinates };
 const modes: NyNowMode[] = ['now', 'leave', 'arrive'];
 const stripeColors = ['#4c8dff', '#2ecc71', '#b07cff', '#ff9f1c', '#1fc7c7', '#ff5c8a'];
 const nearbyNone = { stops: [], lines: [] };
@@ -172,7 +172,8 @@ export function NyNow(props: Props) {
     if (!getFix) return;
     let current = true;
     setFix({ state: 'asking' });
-    const denied = () => { if (current) setFix({ state: 'denied' }); };
+    // Only a refusal is about permission; no answer in time (code 3) or no position (code 2) is worth another try.
+    const denied = (error?: Pick<GeolocationPositionError, 'code'>) => { if (current) setFix({ state: error && error.code !== 1 ? 'slow' : 'denied' }); };
     if (navigator.geolocation) navigator.geolocation.getCurrentPosition(({ coords }) => {
       if (current) setFix({ state: 'found', point: { lat: coords.latitude, lon: coords.longitude } });
     }, denied, { enableHighAccuracy: true, timeout: 10_000, maximumAge: 0 });
@@ -308,8 +309,8 @@ export function NyNow(props: Props) {
     <div className="ny-controls" role="group" aria-label={s.startFrom}>
       <span>{s.startFrom}</span>
       <button type="button" className="ny-segment" aria-pressed={from === 'here'} onClick={chooseHere}>{s.here}</button>
-      {(home || fix.state !== 'denied' || from === 'home') && <button type="button" className="ny-segment" aria-pressed={from === 'home'} onClick={homeButton}>{s.home}</button>}
-      {from === 'here' && fix.state !== 'asking' && <button type="button" className="chip" onClick={refresh}>{s.refresh}</button>}
+      {(home || (fix.state !== 'denied' && fix.state !== 'slow') || from === 'home') && <button type="button" className="ny-segment" aria-pressed={from === 'home'} onClick={homeButton}>{s.home}</button>}
+      {getFix && fix.state !== 'asking' && <button type="button" className="chip" onClick={refresh}>{s.refresh}</button>}
     </div>
     <div className="ny-controls" role="group" aria-label={s.when}>
       <span>{s.when}</span>
@@ -325,6 +326,7 @@ export function NyNow(props: Props) {
     {!homeKept && from === 'home' && <p role="status" className="warn">{s.homeNotSaved}</p>}
     {passed && <p role="status" className="warn">{s.timePassed}</p>}
     {getFix && fix.state === 'asking' && <p role="status">{s.finding}</p>}
+    {getFix && fix.state === 'slow' && <p role="status" className="warn">{s.gpsSlow}</p>}
     {getFix && fix.state === 'denied' && <p role="status" className="warn">{home ? s.gpsError : s.gpsErrorNoHome}{' '}
       {home && <button type="button" className="chip" onClick={homeButton}>{s.home}</button>}
       {!home && props.onOtherBuses && <button type="button" className="chip" onClick={props.onOtherBuses}>{t.rescue.otherWays}</button>}</p>}

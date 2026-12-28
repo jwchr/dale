@@ -1,8 +1,9 @@
+import { spanEn, spanEs } from './span';
 export const dataStrings = {
   en: {
     title: 'Saved data',
     groups: { crossings: 'Crossings', incidents: 'Incidents', 'transit-notices': 'Transit notices', path: 'PATH', weather: 'Weather' },
-    updated: (minutes: number) => minutes < 1 ? 'Updated just now' : `Updated ${minutes} min ago`,
+    updated: (minutes: number) => minutes < 1 ? 'Updated just now' : `Updated ${spanEn(minutes)} ago`,
     noReading: 'No reading yet',
     failed: 'Last try failed',
     count: (count: number) => `${count} ${count === 1 ? 'item' : 'items'}`,
@@ -39,7 +40,7 @@ export const dataStrings = {
   es: {
     title: 'Datos guardados',
     groups: { crossings: 'Cruces', incidents: 'Incidentes', 'transit-notices': 'Avisos de transporte', path: 'PATH', weather: 'Clima' },
-    updated: (minutes: number) => minutes < 1 ? 'Actualizado hace un momento' : `Actualizado hace ${minutes} min`,
+    updated: (minutes: number) => minutes < 1 ? 'Actualizado hace un momento' : `Actualizado hace ${spanEs(minutes)}`,
     noReading: 'Sin datos todavía',
     failed: 'Falló el último intento',
     count: (count: number) => `${count} ${count === 1 ? 'elemento' : 'elementos'}`,

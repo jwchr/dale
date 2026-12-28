@@ -7,6 +7,7 @@ import type { DepartureRequest } from '../../src/domain/liveDepartures';
 import { LIVE_PATH_SOURCE, type LivePathReading } from '../../src/domain/livePath';
 import { LIVE_TRAINS_SOURCE, type LiveTrainReading } from '../../src/domain/liveTrains';
 import { NY_HOME_KEY, NY_ROADS_KEY, nyRoadKey } from '../../src/data/nyNow';
+import { strings } from '../../src/ui/i18n';
 
 test.use({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
 
@@ -53,7 +54,7 @@ const saved = { key: nyRoadKey(NY_ORIGIN, ds.stops.filter(hasCoordinates).filter
 
 async function setup(page: Page, language: 'en' | 'es' = 'en', {
   schedule = ds, theme = 'light', rail, roads, ...config
-}: { failure?: boolean; gpsDenied?: boolean; home?: boolean; oldHome?: boolean; schedule?: typeof ds; theme?: 'light' | 'system'; rail?: unknown; roads?: Buffer } = {}) {
+}: { failure?: boolean; gpsDenied?: boolean; gpsSlow?: boolean; home?: boolean; oldHome?: boolean; schedule?: typeof ds; theme?: 'light' | 'system'; rail?: unknown; roads?: Buffer } = {}) {
   await page.addInitScript(({ language, theme, origin, config, homeKey, roadsKey, saved }) => {
     localStorage.setItem('arriba.favorites.v1.g2', JSON.stringify([
       { id: 'ny', label: 'Example commute', fromStopId: 'stop-0', toStopId: 'pabt', routeIds: ['r165'] },
@@ -67,6 +68,7 @@ async function setup(page: Page, language: 'en' | 'es' = 'en', {
       value: (success: PositionCallback, denied: PositionErrorCallback, options: PositionOptions) => {
         if (!options.enableHighAccuracy || options.timeout !== 10_000) throw new Error('Wrong GPS options');
         if (config.gpsDenied) denied({ code: 1 } as GeolocationPositionError);
+        else if (config.gpsSlow) denied({ code: 3 } as GeolocationPositionError);
         else success({ coords: { latitude: origin.lat, longitude: origin.lon } } as GeolocationPosition);
       },
     });
@@ -247,6 +249,16 @@ for (const lang of ['en', 'es'] as const) {
     await page.locator('[data-tab=household]').click();
     await page.locator('button.tab-row', { hasText: lang === 'en' ? 'About & sources' : 'Acerca de Dale y sus fuentes' }).click();
     await expect(page.getByText(s.privacy)).toBeVisible();
+  });
+
+  // Jeff's Mac took long to find him (Dec 28, 2026); a slow answer is not a switched-off location.
+  test(`${lang} says the location is slow, not switched off, and offers another try`, async ({ page }) => {
+    await setup(page, lang, { gpsSlow: true });
+    await page.goto(appRoute);
+    await page.getByRole('button', { name: s.entry, exact: true }).click();
+    await expect(page.locator('.ny-now p.warn')).toHaveText(strings[lang].nyNow.gpsSlow);
+    await expect(page.locator('.ny-now p.warn')).not.toContainText(s.deniedNoHome);
+    await expect(page.getByRole('button', { name: strings[lang].nyNow.refresh, exact: true })).toBeVisible();
   });
 
   test(`${lang} with no location and no Home still offers the other buses from the saved stops`, async ({ page }) => {
