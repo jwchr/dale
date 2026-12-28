@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
-import { forecastFrom, halfHourly, hourGuesses, isHolidayTime, SLOTS, smoothed, type DaySlots, type Guess } from '../../src/domain/crossingForecast';
+import { dayGuesses, forecastFrom, halfHourly, isHolidayTime, SLOTS, smoothed, type DaySlots, type Guess } from '../../src/domain/crossingForecast';
 import { CrossingHistory } from '../../worker/crossing-history';
 import type { HistoryStorage } from '../../worker/history-journal';
 
@@ -66,17 +66,18 @@ describe('the usual minutes for a time of day', () => {
   });
 });
 
-describe('the hours ahead', () => {
-  const slots: (Guess | null)[] = Array.from({ length: SLOTS }, (_, i): Guess | null => i < 2 ? null : [10, 20, 30]);
-  it('leans toward how the crossing runs now, less and less, and never below its quickest', () => {
-    const hours = hourGuesses(slots, 17, { minuteOfDay: 16 * 60 + 30, minutes: 40 });
-    expect(hours.slice(0, 4).map(hour => hour?.likely)).toEqual([35, 30, 25, 20]);
-    expect(hourGuesses(slots, 17, { minuteOfDay: 16 * 60 + 30, minutes: 2 })[0]).toEqual({ hour: 17, low: 10, likely: 10, high: 17 });
+describe('the rest of the day', () => {
+  const slots: (Guess | null)[] = Array.from({ length: SLOTS }, (_, i): Guess | null => i < 12 ? null : [10, 20, 30]), half = (16 * 60 + 30) / 5;
+  it('leans toward how the crossing runs now, half as much each hour, and never below its quickest', () => {
+    const now = dayGuesses(slots, { minuteOfDay: 16 * 60 + 30, minutes: 40 });
+    expect([0, 12, 24, 36].map(ahead => now[half + ahead]?.[1])).toEqual([40, 30, 25, 23]);
+    expect(now[half - 1]).toEqual([10, 20, 30]);
+    expect(dayGuesses(slots, { minuteOfDay: 16 * 60 + 30, minutes: 2 })[half]).toEqual([10, 10, 12]);
   });
-  it('is the plain usual without a live time, and blank where nothing is known', () => {
-    expect(hourGuesses(slots, 0)[0]).toBeNull();
-    expect(hourGuesses(slots, 0)[5]).toEqual({ hour: 5, low: 10, likely: 20, high: 30 });
-    expect(hourGuesses(undefined, 22)).toEqual([null, null]);
+  it('is the plain usual without a live time or a usual to compare it with, and blank where nothing is known', () => {
+    expect(dayGuesses(slots)).toEqual(slots);
+    expect(dayGuesses(slots, { minuteOfDay: 10, minutes: 90 })).toEqual(slots);
+    expect(dayGuesses(undefined)).toEqual(Array(SLOTS).fill(null));
   });
 });
 

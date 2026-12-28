@@ -54,13 +54,32 @@
 .car-best span { display: block; }
 .car-days:not(.car-pair) button { max-inline-size: 5.5rem; }
 .car-pair button { flex-basis: 0; }
-.car-hours { inline-size: 100%; border-collapse: separate; border-spacing: 4px 3px; font-variant-numeric: tabular-nums; }
-.car-hours thead th { padding: 0; font-size: .86rem; font-weight: 750; text-align: center; }
-.car-hours tbody th { inline-size: 3.9rem; padding: 0; font-size: .92rem; font-weight: 700; text-align: start; white-space: nowrap; }
-.car-hours td { padding: 6px 8px; border-radius: 9px; text-align: center; background: var(--surface); }
-.car-hours td strong { display: inline-block; min-inline-size: 1.4em; font-size: 1.2rem; text-align: end; }
-.car-hours td span { display: inline-block; min-inline-size: 3.2em; font-size: .82rem; text-align: start; }
-.car-hours td[data-pace='jammed'] { background: #f6c5bf; color: #4a0d08; }
-.car-hours td[data-pace='slow'] { background: #ffe0ae; color: #3a2300; }
-.car-hours td[data-pace='moving'] { background: #bfeccf; color: #06210f; }
-@media (forced-colors: active) { .car-sign, .car-pace, .car-road, .car-links a, .car-faster, .car-hours td { border: 1px solid CanvasText; box-shadow: none; } }
+/* The day's graph. The lines keep 2px at any width, as the drawing is stretched and its words are not part of it. */
+.car-graph [data-line='0'] { --line-color: #0057a8; }
+.car-graph [data-line='1'] { --line-color: #c2410c; }
+.car-pick { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.car-pick button { min-inline-size: 52px; min-block-size: 44px; padding: 0; font-size: 1.5rem; line-height: 1; }
+.car-picked { font-size: 1.5rem; font-weight: 850; font-variant-numeric: tabular-nums; }
+.car-reads { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); gap: 8px; margin-block: 6px 12px; }
+.car-reads > div { display: flex; flex-direction: column; align-items: center; text-align: center; }
+.car-reads .car-min { font-size: 2.1rem; }
+.car-key { display: flex; align-items: center; gap: 6px; font-size: .9rem; font-weight: 700; }
+.car-key i { inline-size: 16px; block-size: 4px; border-radius: 2px; background: var(--line-color); }
+.car-plot { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: 190px 1.4rem; column-gap: 6px; margin-block-end: 8px; }
+.car-scale { position: relative; inline-size: 1.4rem; }
+.car-scale span, .car-times span { position: absolute; color: var(--muted); font-size: min(.78rem, 15px); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.car-scale span { inset-inline-end: 0; transform: translateY(-50%); }
+.car-times { grid-column: 2; position: relative; }
+.car-times span { inset-block-start: 6px; transform: translateX(-50%); }
+.car-area { position: relative; cursor: crosshair; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.car-area:has(input:focus-visible) { outline: 3px solid var(--focus); outline-offset: 4px; border-radius: 4px; }
+.car-area input { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; opacity: 0; pointer-events: none; }
+.car-area svg { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; overflow: visible; }
+.car-area svg * { vector-effect: non-scaling-stroke; }
+.car-grid { stroke: var(--line); stroke-width: 1; }
+.car-band { fill: var(--line-color); fill-opacity: .16; }
+.car-line { fill: none; stroke: var(--line-color); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.car-cross { stroke: var(--text); stroke-width: 1; }
+.car-dot { position: absolute; inline-size: 14px; block-size: 14px; margin: -7px; border: 2px solid var(--surface); border-radius: 50%; background: var(--line-color); pointer-events: none; }
+@media (forced-colors: active) { .car-key i, .car-dot { forced-color-adjust: none; } }
+@media (forced-colors: active) { .car-sign, .car-pace, .car-road, .car-links a, .car-faster { border: 1px solid CanvasText; box-shadow: none; } }

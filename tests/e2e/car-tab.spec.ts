@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { devices, expect, test, type Page } from '@playwright/test';
-import type { CrossingKey, Guess, HalfHourResponse } from '../../src/domain/crossingForecast';
+import type { CrossingKey, ForecastResponse, Guess } from '../../src/domain/crossingForecast';
 import type { LatestItem, LatestResponse } from '../../src/domain/latestReadings';
 import { carStrings } from '../../src/ui/carStrings';
 import { strings, type Lang } from '../../src/ui/i18n';
@@ -20,10 +20,10 @@ const latest = (upper = 50, backup = false): LatestResponse => {
   ] };
 };
 /** Usually 15 minutes, 40 from 8 to 9 AM on Wednesdays, too few Saturdays for a range, and nothing known about Sundays. */
-const forecast = (): HalfHourResponse => {
-  const week = Array.from({ length: 7 }, (_, weekday) => Array.from({ length: 48 }, (_, slot): Guess | null => weekday === 6 ? null : weekday === 5 ? [15, 15, 15] : weekday === 2 && slot === 16 ? [30, 40, 60] : [12, 15, 20]));
+const forecast = (): ForecastResponse => {
+  const week = Array.from({ length: 7 }, (_, weekday) => Array.from({ length: 288 }, (_, slot): Guess | null => weekday === 6 ? null : weekday === 5 ? [15, 15, 15] : weekday === 2 && slot >= 96 && slot < 108 ? [30, 40, 60] : [12, 15, 20]));
   const crossings = Object.fromEntries((['upper', 'lower', 'lincoln', 'holland'] as const).flatMap(id => (['ToNY', 'ToNJ'] as const).map(way => [`${id}-${way}` as CrossingKey, week])));
-  return { v: 1, at: now, from: '20261007', to: '20261103', dates: 26, crossings };
+  return { v: 2, at: now, from: '20261007', to: '20261103', dates: 26, crossings };
 };
 test.use({ ...devices['Pixel 7'], viewport: { width: 390, height: 820 }, serviceWorkers: 'block' });
 
@@ -31,12 +31,12 @@ async function openCar(page: Page, { lang = 'en' as Lang, at = '2026-11-04T07:50
   await page.addInitScript(lang => localStorage.setItem('arriba.settings.v1', JSON.stringify({ skin: 'household', lang, theme: 'light' })), lang);
   await page.route(api + '/**', route => route.fulfill({ status: 503, headers: cors, json: {} }));
   await page.route(api + '/v1/latest', route => route.fulfill({ headers: cors, json: latest() }));
-  await page.route(api + '/v1/crossing-forecast', route => route.fulfill({ status: guess, headers: cors, json: forecast() }));
+  await page.route(api + '/v2/crossing-forecast', route => route.fulfill({ status: guess, headers: cors, json: forecast() }));
   await page.goto(`/?printed=1&now=${at}`);
   await page.getByRole('navigation', { name: strings[lang].journey.compare }).getByRole('button', { name: strings[lang].journey.carMode, exact: true }).click();
   await expect(page.locator('.car-signs')).toBeVisible();
 }
-const hours = (page: Page) => page.locator('.car-hours tbody tr');
+const minutes = (page: Page, line = 0) => page.locator('.car-reads > div').nth(line), picked = (page: Page) => page.locator('.car-picked');
 
 for (const lang of ['en', 'es'] as const) test(`the bridge, the hours ahead, the drive and the tunnels, both ways (${lang})`, async ({ page }) => {
   const s = carStrings[lang];
@@ -56,11 +56,23 @@ for (const lang of ['en', 'es'] as const) test(`the bridge, the hours ahead, the
   // Only a time that differs from the one at the top is repeated.
   await expect(lincoln).toContainText('7:46');
   await expect(signs.first()).not.toContainText('7:48');
-  // 8 AM leans up from its usual 40, as the upper level runs 35 over its usual right now; the evening does not.
-  await expect(hours(page).first().locator('td').first()).toHaveText('66 56–86');
-  await expect(hours(page).last().locator('td').first()).toHaveText('15 12–20');
-  const clock = (hour: number) => lang === 'en' ? `${hour} AM` : `${hour} a.m.`;
-  await expect(page.locator('.car-best')).toHaveText(`${s.quickest(clock(11), 15)} ${s.slowest(clock(8), 54, 66)}`);
+  // The graph starts at the live times. At 8 AM the upper level leans up from its usual 40, as it runs 35 over its usual right now; the evening does not.
+  const slider = page.getByRole('slider', { name: s.aheadPick });
+  const clock = (time: string) => `${time} ${lang === 'en' ? 'AM' : 'a.m.'}`;
+  await expect(picked(page)).toHaveText(clock('7:50'));
+  await expect(minutes(page)).toContainText('50 min');
+  await expect(minutes(page, 1)).toContainText('33 min');
+  await page.getByRole('button', { name: s.later }).click();
+  await page.getByRole('button', { name: s.later }).click();
+  await expect(picked(page)).toHaveText(clock('8:00'));
+  await expect(minutes(page)).toHaveText(`${s.upper}71 min${s.between(61, 91)}`);
+  await page.getByRole('button', { name: s.earlier }).click();
+  await expect(picked(page)).toHaveText(clock('7:55'));
+  await slider.press('End');
+  await expect(slider).toHaveAttribute('aria-valuetext', new RegExp(`11:55.*${s.upper}: 15 min, ${s.between(12, 20)}\\. ${s.lower}: 15 min`));
+  await expect(page.getByRole('button', { name: s.later })).toBeDisabled();
+  await expect(page.locator('.car-best')).toContainText(s.slowest(clock('8:00'), 56, 71));
+  await expect(page.getByText(s.lastMiles)).toBeVisible();
   await expect(page.getByText(s.aheadNote(lang === 'en' ? 'Oct 7' : '7 oct'))).toBeVisible();
   await expect(page.locator('.car-backup')).toHaveCount(0);
   await expect(page.locator('.car-links a')).toHaveCount(2);
@@ -76,6 +88,7 @@ for (const lang of ['en', 'es'] as const) test(`the bridge, the hours ahead, the
   }
   await page.getByRole('button', { name: s.toNJ }).click();
   await expect(signs.first()).toContainText('12');
+  await expect(page.getByText(s.lastMiles)).toHaveCount(0);
   await expect(page.getByText(s.clear.ToNJ)).toBeVisible();
   await expect(page.locator('.car-links a')).toHaveCount(1);
   await page.getByRole('button', { name: strings[lang].findStop, exact: true }).click();
@@ -99,16 +112,15 @@ test('a posted backup shows with the bridge and leads to its details', async ({ 
 test('another day shows its usual hours, and a day with nothing saved says so', async ({ page }) => {
   await openCar(page);
   await page.getByRole('button', { name: 'Thursday', exact: true }).click();
-  await expect(hours(page)).toHaveCount(19);
-  await expect(hours(page).first()).toContainText('5 AM');
-  await expect(hours(page).first().locator('td').first()).toHaveText('15 12–20');
+  await expect(picked(page)).toHaveText('8:00 AM');
+  await expect(minutes(page)).toHaveText('Upper level15 min12 to 20');
   await expect(page.getByText(carStrings.en.aheadRange)).toBeVisible();
   await page.getByRole('button', { name: 'Saturday', exact: true }).click();
-  await expect(hours(page).first().locator('td').first()).toHaveText('15');
+  await expect(minutes(page)).toHaveText(/^Upper level15 min\s*$/);
   await expect(page.getByText(carStrings.en.aheadRange)).toHaveCount(0);
   await expect(page.getByText(carStrings.en.aheadPlain)).toBeVisible();
   await page.getByRole('button', { name: 'Tunnels', exact: true }).click();
-  await expect(page.locator('.car-hours thead')).toContainText('Lincoln Tunnel');
+  await expect(minutes(page)).toContainText('Lincoln Tunnel');
   await page.getByRole('button', { name: 'Sunday', exact: true }).click();
   await expect(page.getByText(carStrings.en.aheadNone)).toBeVisible();
 });
@@ -117,7 +129,31 @@ test('from 11 PM the hours ahead start with tomorrow', async ({ page }) => {
   await openCar(page, { at: '2026-11-04T23:10' });
   await expect(page.locator('.car-days').first().getByRole('button')).toHaveText(['Thu', 'Fri', 'Sat', 'Sun', 'Mon', 'Tue']);
   await expect(page.getByRole('button', { name: 'Thursday', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await expect(hours(page)).toHaveCount(19);
+  await expect(picked(page)).toHaveText('8:00 AM');
+});
+
+test('a tap or a slide along the graph reads that time, and the time stays for another day', async ({ page }) => {
+  await openCar(page);
+  await page.getByRole('button', { name: 'Thursday', exact: true }).click();
+  const area = page.locator('.car-area'), dot = page.locator('.car-dot').first();
+  await area.scrollIntoViewIfNeeded();
+  const box = (await area.boundingBox())!;
+  // The graph runs from 5 AM to 11:55 PM: 227 steps of 5 minutes.
+  const at = (slots: number) => box.x + box.width * slots / 227;
+  await page.touchscreen.tap(at(12), box.y + 40);
+  await expect(picked(page)).toHaveText('6:00 AM');
+  await page.mouse.move(at(12), box.y + 40);
+  await page.mouse.down();
+  await page.mouse.move(at(45), box.y + 60, { steps: 4 });
+  await expect(picked(page)).toHaveText('8:45 AM');
+  await page.mouse.move(box.x + box.width + 60, box.y + 60);
+  await expect(picked(page)).toHaveText('11:55 PM');
+  await page.mouse.move(at(18), box.y + 60);
+  await page.mouse.up();
+  await expect(picked(page)).toHaveText('6:30 AM');
+  expect(Math.abs((await dot.boundingBox())!.x + 7 - at(18))).toBeLessThan(2);
+  await page.getByRole('button', { name: 'Friday', exact: true }).click();
+  await expect(picked(page)).toHaveText('6:30 AM');
 });
 
 test('a cut-off list of reports never says the way is clear', async ({ page }) => {
@@ -136,17 +172,17 @@ test('a server without a forecast shows none, and one that fails says so and can
   await openCar(page, { guess: 404 });
   await expect(page.getByText(carStrings.en.door)).toBeVisible();
   await expect(page.getByText(carStrings.en.ahead)).toHaveCount(0);
-  await page.unroute(api + '/v1/crossing-forecast');
-  await page.route(api + '/v1/crossing-forecast', route => route.fulfill({ status: 503, headers: cors, json: {} }));
+  await page.unroute(api + '/v2/crossing-forecast');
+  await page.route(api + '/v2/crossing-forecast', route => route.fulfill({ status: 503, headers: cors, json: {} }));
   const modes = page.getByRole('navigation', { name: strings.en.journey.compare });
   await modes.getByRole('button', { name: 'Bus', exact: true }).click();
   await modes.getByRole('button', { name: 'Car', exact: true }).click();
   const failed = page.getByText(carStrings.en.aheadFailed), again = page.getByRole('button', { name: carStrings.en.retry });
   await expect(failed).toBeVisible();
-  await page.unroute(api + '/v1/crossing-forecast');
-  await page.route(api + '/v1/crossing-forecast', route => route.fulfill({ headers: cors, json: forecast() }));
+  await page.unroute(api + '/v2/crossing-forecast');
+  await page.route(api + '/v2/crossing-forecast', route => route.fulfill({ headers: cors, json: forecast() }));
   await again.click();
-  await expect(hours(page).first()).toBeVisible();
+  await expect(picked(page)).toBeVisible();
   await expect(failed).toHaveCount(0);
 });
 
