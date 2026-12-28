@@ -41,6 +41,18 @@ it.each([
   expect(row.top).toBe(true);
 });
 
+it('passes on a price range, a price per minute and the fee words, and drops the ones it cannot read', () => {
+  const read = (patch: object) => chargerAnswer({ at: LIST_AT, rows: [{ ...charger(1), ...patch }] })!.rows[0]!;
+  const good = { price: 0.6, low: 0.4, perMin: 0.25, tags: ['Idle fee', '$0.99 session fee'] };
+  expect(read(good)).toEqual(charger(1, good));
+  expect(read({ price: null, perMin: 0.25 })).toMatchObject({ price: null, low: null, perMin: 0.25 });
+  // A "lowest" above the price, or with no price beside it, is not a range.
+  for (const patch of [{ price: 0.4, low: 0.6 }, { price: null, low: 0.4 }, { low: '0.3' }, { low: -1 }, { low: undefined }]) expect(read(patch).low, JSON.stringify(patch)).toBeNull();
+  for (const perMin of [undefined, '0.2', -1, NaN]) expect(read({ perMin }).perMin).toBeNull();
+  for (const tags of [undefined, 'Idle fee', null]) expect(read({ tags }).tags).toEqual([]);
+  expect(read({ tags: [1, 'x'.repeat(301), 'Idle fee', ...Array(9).fill('Fee')] }).tags).toEqual(['Idle fee', ...Array(7).fill('Fee')]);
+});
+
 it('drops times of day that have no end date', () => {
   expect(chargerAnswer({ at: LIST_AT, rows: [{ ...charger(1), times: [['00:00', '24:00', 0.3]] }] })!.rows[0]).toMatchObject({ times: [], top: true });
 });

@@ -18,6 +18,10 @@ export interface Charger {
   nyc: boolean;
   /** Dollars per kWh, or null when the list has no price per kWh. */
   price: number | null;
+  /** The lowest price of a known range that ends at `price`, or null. */
+  low: number | null;
+  /** Dollars per minute, for the few stations priced that way, or null. */
+  perMin: number | null;
   /** Price by time of day, "HH:MM" Eastern, covering 00:00 to 24:00; empty when one price holds all day or it isn't known. */
   times: [from: string, to: string, price: number][];
   /** `times` counts only until then. Always there when `times` is not empty. */
@@ -26,6 +30,8 @@ export interface Charger {
   top: boolean;
   /** What else the list says about the price, as written there. */
   extras: string[];
+  /** The fees in a few words each, such as "Idle fee". */
+  tags: string[];
   /** When the price was last checked, or '' when the list doesn't say. */
   seen: string;
   closed: boolean;
@@ -48,6 +54,9 @@ export function chargerQuery(value: unknown): ChargerQuery | undefined {
 const text = (value: unknown, max: number): value is string => typeof value === 'string' && value.length <= max;
 const money = (value: unknown): value is number => typeof value === 'number' && value >= 0 && value < 100;
 const count = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0 && value < 10_000;
+
+/** At most 8 short texts; anything else in the list is left out. */
+const texts = (value: unknown) => Array.isArray(value) ? value.filter((x): x is string => text(x, 300)).slice(0, 8) : [];
 
 /** Windows that run through the whole day without a gap. Anything else can't say what it costs now, so it is left out. */
 function dayOf(value: unknown): Charger['times'] {
@@ -72,10 +81,11 @@ function chargerRow(value: unknown): Charger | undefined {
     || !count(r.stalls) || typeof r.nacs !== 'boolean' || typeof r.nyc !== 'boolean' || (r.price !== null && !money(r.price))) return undefined;
   const until = Number.isSafeInteger(r.until) ? r.until as number : undefined, times = until === undefined ? [] : dayOf(r.times);
   return { id, company: r.company, street: r.street, city: r.city, lat: r.lat as number, lon: r.lon as number, stalls: r.stalls,
-    kw: count(r.kw) ? r.kw : null, nacs: r.nacs, nyc: r.nyc, price: r.price, times, ...(times.length > 0 && { until }),
+    kw: count(r.kw) ? r.kw : null, nacs: r.nacs, nyc: r.nyc, price: r.price,
+    low: money(r.low) && r.price !== null && r.low <= r.price ? r.low : null, perMin: money(r.perMin) ? r.perMin : null, times, ...(times.length > 0 && { until }),
     // Times that had to be dropped still mean the price changes through the day.
     top: r.top === true || (!times.length && Array.isArray(r.times) && r.times.length > 0),
-    extras: Array.isArray(r.extras) ? r.extras.filter((x): x is string => text(x, 300)).slice(0, 8) : [],
+    extras: texts(r.extras), tags: texts(r.tags),
     seen: text(r.seen, 40) ? r.seen : '', closed: r.closed === true };
 }
 
