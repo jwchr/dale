@@ -183,15 +183,20 @@ describe('keeping each five minutes', () => {
     expect(history.forecast(at('20:01', '2026-12-15'))).not.toBe(body);
     expect(history.forecast(at('08:00', '2026-12-16'))).not.toBe(body);
   });
-  it('leaves a row of half hours from before Dec 28 to the dates before it, and starts the day over', () => {
-    const h = harness({ 20261207: day(20), 20261214: day(30) }), half = { middles: { 'upper-ToNY': Array<number>(48).fill(99) } };
+  it('carries a row of half hours over, so the day of the change keeps its times', () => {
+    const halves = (minutes: number, from = 0): string => JSON.stringify({ middles: { 'upper-ToNY': Array.from({ length: 48 }, (_, half) => half < from ? null : minutes) }, now: { slot: 33, minutes: { 'upper-ToNY': [99] } } });
+    const h = harness({ 20261207: day(20) });
     h.make();
-    h.spoil('20261214', JSON.stringify(half));
-    h.spoil('20261215', JSON.stringify(half));
+    h.spoil('20261214', halves(30));
+    h.spoil('20261215', halves(40, 33));
     const history = h.make();
+    // 20 and 30 on two Mondays.
     expect(history.forecast(at('08:00', '2026-12-15')).crossings['upper-ToNY']![0]![FIVE_PM]).toEqual([25, 25, 25]);
     history.observe(at('17:01', '2026-12-15'), upper(at('17:01', '2026-12-15'), 12));
-    expect(h.saved()['20261215']!['upper-ToNY']!.flatMap((value, slot) => value === null ? [] : [[slot, value]])).toEqual([[FIVE_PM, 12]]);
+    const saved = h.saved()['20261215']!['upper-ToNY']!;
+    expect(saved).toHaveLength(SLOTS);
+    // 4:30 to 5 PM as it was, then the reading at 5:01 PM.
+    expect(saved.slice(FIVE_PM - 7, FIVE_PM + 1)).toEqual([null, 40, 40, 40, 40, 40, 40, 12]);
     expect(h.stops).toEqual([]);
   });
 });
