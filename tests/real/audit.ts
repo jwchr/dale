@@ -438,7 +438,7 @@ const LIMIT_JOBS: Record<string, string> = {
 const EARLIER_REFUSALS: Record<string, string> = { 'future-batch': 'a saved answer was dated in the future', error: 'the saved data could not be processed' };
 function addRecentLimits(problems: string[], limits: NonNullable<LimitHealth['limits']>, now: number) {
   const recent = (at: number | null | undefined) => typeof at === 'number' && at > now - 24 * HOUR && at <= now;
-  if (recent(limits.lastBoardIndexFailureAt)) problems.push('Dale could not index a saved board for ghost-bus counts in the last 24 hours.');
+  if (recent(limits.lastBoardIndexFailureAt)) problems.push('Dale read a terminal’s departure board late, or could not use one, in the last 24 hours, so that day’s missing-bus count may be partial.');
   const dropped = limits.droppedBatches;
   if (dropped && dropped.count > 0 && recent(dropped.lastAt))
     problems.push(`Dale has left bus records out of ${dropped.count} saved polls because a batch was too large, most recently in the last 24 hours.`);

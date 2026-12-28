@@ -1,12 +1,14 @@
 // Every bus NJ Transit is reporting on Dale's routes right now, for the map. Pure: no fetch, no clock of its own.
+import { FLEET_MAX } from './fleet';
 import { LIVE_MAX_AGE_MS } from './liveBus';
 import type { VehicleObservation } from './lock';
 import type { Dataset } from './types';
 
 /** The Worker path that serves the list. It takes no query. */
 export const BUSES_PATH = '/v1/buses';
-/** The most buses one answer carries; more than Dale's routes run at once, so a larger feed is cut, never grown. */
-export const CORRIDOR_BUSES_MAX = 300;
+/** The most buses one answer carries: as many as the statewide list, so a rush hour on Dale's lines (521 buses on Dec 23,
+ *  2026) always fits. It was 300, which left the 190s off the map on Monday, Dec 28. */
+export const CORRIDOR_BUSES_MAX = FLEET_MAX;
 /** How far ahead of our clock a reported time may be and still count (the same 30 s the live bus check allows). */
 const AHEAD_MS = 30_000;
 
