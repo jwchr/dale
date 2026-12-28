@@ -65,3 +65,13 @@ it('drives a bus round the corner with its road, starting exactly at its report,
   // Without the road it would have gone straight past the corner.
   expect(fleetMotion(startFleetMotion(packet(first), packet(second), now), later)[0]!.lat).toBeGreaterThan(CORNER + 0.0005);
 });
+
+it('goes straight when the road would take more than a bus\'s top speed', () => {
+  // 900 m apart as the crow flies, 1,700 m by this road, in 30 seconds: 127 mph.
+  const side = Math.sqrt(850 ** 2 - 450 ** 2), winding: Line = [[40.8, -74, 0], [40.8 + 450 / LAT, -74 - side / LON, 850], [40.8 + 900 / LAT, -74, 1700], [40.8 + 3000 / LAT, -74, 3800]];
+  const START = Date.parse('2026-12-28T13:00:00Z');
+  const packet = (lat: number, when: number): FleetPacket => ({ v: 1, source: 'NJ Transit', sourceAt: when, receivedAt: when, vehicles: [{ key: 'mock-a', kind: 'bus', route: '165', at: when, lat, lon: -74 }] });
+  const first = packet(40.8, START), second = packet(40.8 + 900 / LAT, START + 30_000), roads = new Map([['165', [winding]]]);
+  expect(roadBetween(roads, '165', first.vehicles[0]!, second.vehicles[0]!, 30_000)).toBeDefined();
+  expect(startFleetMotion(first, second, START + 30_000, undefined, [], roads).get('mock-a')).toMatchObject({ velocity: {}, road: undefined });
+});

@@ -37,6 +37,14 @@ describe('a bus on its road between reports', () => {
     expect(lineBearing(ROAD, 0)).toBeCloseTo(0, 0);
     expect(lineBearing(ROAD, 9999)).toBeCloseTo(90, 0);
   });
+  it('goes on from where it is drawn when a report comes before the last gap is closed', () => {
+    const first = startDrive(heading(0, AT), AT, { spot: { lat: 40.8, lon: -74.002 } }), now = AT + 4_000, spot = driveSpot(first, now);
+    expect(spot.lon).toBeLessThan(-74.0005);
+    const second = startDrive(heading(60, now), now, { spot, drive: first });
+    expect(driveSpot(second, now).lat).toBeCloseTo(spot.lat, 9);
+    expect(driveSpot(second, now).lon).toBeCloseTo(spot.lon, 9);
+    expect(driveSpot(second, now + SETTLE_MAX_MS).lon).toBeCloseTo(-74, 9);
+  });
   it('stops at the end of the road', () => {
     expect(along(driveSpot(startDrive(heading(3990, AT), AT), AT + 60_000))).toBeCloseTo(4000, 3);
   });

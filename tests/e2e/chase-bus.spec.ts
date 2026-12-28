@@ -52,6 +52,8 @@ for (const lang of ['en', 'es'] as const) {
     // The map is always open on the follow screen, and the phone location stays opt-in (Jeff, Dec 21).
     await expect(follow.getByRole('heading', { name: es ? 'Dónde está el autobús' : 'Where the bus is' })).toBeAttached();
     await expect(follow.locator('.route-map')).toBeVisible();
+    // No bus reports yet: the map still opens from behind and above, so the first report does not find it zoomed out.
+    await expect(follow.locator('.route-map')).toHaveAttribute('data-pitch', '58');
     await expect(follow.getByRole('button', { name: es ? 'Mostrarme y cuándo llega a mí' : 'Show me and how soon it reaches me' })).toBeVisible();
     const intercept = follow.getByRole('button', { name: es ? /^Interceptar.*Maple/ : /^Intercept.*Maple/ });
     await intercept.focus();

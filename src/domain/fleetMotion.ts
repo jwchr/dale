@@ -82,7 +82,8 @@ export function startFleetMotion(
     // A report already past its prediction window is drawn where it was reported, never ahead of it.
     const velocity = now - fix.at > COAST_MS ? undefined : { lat: (fix.lat - last.lat) / gap, lon: (fix.lon - last.lon) / gap };
     const road = velocity && fix.kind === 'bus' ? roadBetween(roads, fix.route, last, fix, gap) : undefined;
-    const moving: Track = { fix, movedAt: fix.at, velocity, road };
+    // A road that would take more than the top speed is not the way it came.
+    const moving: Track = { fix, movedAt: fix.at, velocity, road: road && road.metersPerMs <= MAX_SPEED_M_PER_MS.bus ? road : undefined };
     // The bus is usually drawn a little ahead of or behind this report's own estimate. It works the difference in as it
     // drives, so it never hops back to the reported place and starts again (Jeff, Dec 28, 2026).
     if (from && isFreshFleetFix(from.at, now, from.kind)) {

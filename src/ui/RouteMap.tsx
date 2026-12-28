@@ -92,10 +92,10 @@ export default function RouteMap({ stops, bus, others, you, dark, label, failedT
     // Buildings stand up from the street, in blues (owner's pick), under every label.
     const firstLabel = flatLayers.findIndex(l => l.type === 'symbol');
     const contextLayers = !tilted ? flatLayers : [...flatLayers.slice(0, firstLabel < 0 ? flatLayers.length : firstLabel), BUILDINGS_3D, ...flatLayers.slice(firstLabel < 0 ? flatLayers.length : firstLabel)];
-    const saved = camera.current;
+    const saved = camera.current, target = bus ?? mine ?? stops.find(s => s.state !== 'passed') ?? stops[0];
     const start = saved ? { center: saved.center, zoom: saved.zoom, ...(tilted ? saved.tilt ?? { pitch: TILT_PITCH, bearing: tripBearing(stops) } : {}) }
       // Tilted: start close on the bus, or on the rider's stop while no bus reports. Bus check frames bus and stop instead.
-      : chase && tilted && bus ? { center: [bus.lon, bus.lat] as [number, number], zoom: CHASE_ZOOM, pitch: CHASE_PITCH, bearing: tripBearing(stops) + CHASE_TURN }
+      : chase && tilted && target ? { center: [target.lon, target.lat] as [number, number], zoom: CHASE_ZOOM, pitch: CHASE_PITCH, bearing: tripBearing(stops) + CHASE_TURN }
       : tilted && !(simple && bus && mine) ? tiltStart(stops, bus) : undefined;
     const framed = simple && bus && mine ? [bus, mine] : stops;
     const lons = framed.map((s) => s.lon), lats = framed.map((s) => s.lat);

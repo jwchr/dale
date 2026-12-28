@@ -61,8 +61,10 @@ export function startDrive(to: Heading, now: number, drawn?: { spot: Spot; drive
   const target = expected(to, now), place = spotAt(to.line, target);
   if (metersBetween(drawn.spot, place) > JUMP_M) return plain;
   if (drawn.drive?.to.line === to.line) {
-    const gapM = driveMeters(drawn.drive, now) - target;
-    return { ...plain, gapM, settle: settleMs(gapM, to.metersPerMs) };
+    const { gap, startedAt, settle } = drawn.drive, gapM = driveMeters(drawn.drive, now) - target, left = settleLeft(now - startedAt, settle);
+    // What is still open of a gap across the map comes along, so the bus goes on from exactly where it is drawn.
+    const still = gap && left ? { lat: gap.lat * left, lon: gap.lon * left } : undefined;
+    return { ...plain, gapM, gap: still, settle: Math.max(settleMs(gapM, to.metersPerMs), still ? settle * left : 0) };
   }
   return { ...plain, gap: { lat: drawn.spot.lat - place.lat, lon: drawn.spot.lon - place.lon }, settle: settleMs(metersBetween(drawn.spot, place), to.metersPerMs) };
 }
