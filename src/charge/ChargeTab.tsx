@@ -136,7 +136,7 @@ export function ChargeTab({ api, now }: { api: string; lang: Lang; now: number }
     try { localStorage.setItem(KEPT, JSON.stringify(all)); } catch { /* Not kept: the choice still holds until Dale closes. */ }
   };
   const [yours, setYours] = useState(yourPrices);
-  const save = (id: string, price: Typed | undefined) => { const { all, kept } = keepYourPrice(yours, id, price && { ...price, at: now }); setYours(all); return kept; };
+  const save = (id: string, price: Typed | undefined) => { const { all, kept } = keepYourPrice(id, price && { ...price, at: now }); setYours(all); return kept; };
   const clock = easternClock(now), { miles, order, noNyc } = settings;
   // Prices change on the minute, so the list is worked out again then and not on every tick.
   // A price just saved changes its card and not the order, which follows with the next list.

@@ -148,29 +148,34 @@ it('reads the ways a price gets typed, and nothing else', () => {
   expect([charger(1), charger(1, { price: null }), charger(1, { price: null, perMin: 0.3 })].map(pricedPer)).toEqual(['kWh', 'kWh', 'min']);
 });
 
-it('keeps the prices you saw on this phone, drops damaged ones, and says when the phone won\u2019t', () => {
-  const store = new Map<string, string>(), phone = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } };
-  vi.stubGlobal('localStorage', phone);
+it('keeps the prices you saw on this phone, and drops damaged ones', () => {
+  const store = new Map<string, string>(), key = 'dale.charge.seen.v1', good = { price: 0.45, per: 'kWh' as const, at: now };
+  vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } });
   try {
-    const good = { price: 0.45, per: 'kWh' as const, at: now }, key = 'dale.charge.seen.v1';
-    expect(keepYourPrice({}, 'a', good)).toEqual({ all: { a: good }, kept: true });
+    expect(keepYourPrice('a', good)).toEqual({ all: { a: good }, kept: true });
     store.set(key, JSON.stringify({ a: good, b: { ...good, price: 0.3 } })); // saved by another open Dale
-    expect(Object.keys(keepYourPrice({ a: good }, 'c', good).all).sort()).toEqual(['a', 'b', 'c']);
-    expect(Object.keys(keepYourPrice(yourPrices(), 'a', undefined).all).sort()).toEqual(['b', 'c']);
+    expect(Object.keys(keepYourPrice('c', good).all)).toEqual(['a', 'b', 'c']);
+    expect(Object.keys(keepYourPrice('a', undefined).all)).toEqual(['b', 'c']);
     store.delete(key); // another open Dale removed them all
-    expect(Object.keys(keepYourPrice({ a: good, b: good }, 'c', good).all)).toEqual(['c']);
+    expect(Object.keys(keepYourPrice('c', good).all)).toEqual(['c']);
     store.set(key, JSON.stringify({ a: good, b: { ...good, price: '0.3' }, c: { ...good, price: 9 }, d: null, e: { ...good, at: 1e99 }, f: { ...good, per: 'mile' } }));
     expect(yourPrices()).toEqual({ a: good });
     for (const damaged of ['{', 'null', '5']) { store.set(key, damaged); expect(yourPrices()).toEqual({}); }
-    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => { throw new Error('full'); } });
-    expect(keepYourPrice({}, 'a', good)).toEqual({ all: { a: good }, kept: false });
-    expect(Object.keys(keepYourPrice({ a: good }, 'b', good).all)).toEqual(['a', 'b']); // both still show until Dale closes
-    // Room to read but not to write: a change or a removal it couldn't keep still holds on screen after the next one.
-    vi.stubGlobal('localStorage', { getItem: () => JSON.stringify({ a: good, b: good }), setItem: () => { throw new Error('full'); } });
-    const changed = keepYourPrice(keepYourPrice({ a: good, b: good }, 'a', { ...good, price: 0.5 }).all, 'b', undefined).all;
-    expect(keepYourPrice(changed, 'c', good).all).toEqual({ a: { ...good, price: 0.5 }, c: good });
-    vi.stubGlobal('localStorage', phone);
-    store.clear();
-    expect(keepYourPrice({ a: good, b: good }, 'c', good)).toEqual({ all: { a: good, b: good, c: good }, kept: true }); // and are kept once the phone can
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it('holds on to what a full phone won\u2019t keep until Dale closes, and saves it all once there is room', () => {
+  const good = { price: 0.45, per: 'kWh' as const, at: now }, changed = { ...good, price: 0.5 };
+  let held = JSON.stringify({ a: good, b: good }), full = true;
+  vi.stubGlobal('localStorage', { getItem: () => held, setItem: (_: string, v: string) => { if (full) throw new Error('full'); held = v; } });
+  try {
+    expect(keepYourPrice('a', changed)).toEqual({ all: { a: changed, b: good }, kept: false });
+    expect(keepYourPrice('b', undefined).all).toEqual({ a: changed });
+    expect(yourPrices()).toEqual({ a: changed }); // back from the Bus tab, which starts Charge over
+    full = false;
+    expect(keepYourPrice('c', good)).toEqual({ all: { a: changed, c: good }, kept: true });
+    expect(JSON.parse(held)).toEqual({ a: changed, c: good });
+    held = '{}'; // and then the phone is asked again
+    expect(yourPrices()).toEqual({});
   } finally { vi.unstubAllGlobals(); }
 });

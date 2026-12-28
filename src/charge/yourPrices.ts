@@ -9,21 +9,22 @@ const KEPT = 'dale.charge.seen.v1', HIGHEST = 5, LAST_DATE = 8.64e15;
 const real = (p: Partial<YourPrice> | null) => !!p && typeof p.price === 'number' && p.price >= 0 && p.price <= HIGHEST
   && (p.per === 'kWh' || p.per === 'min') && typeof p.at === 'number' && p.at > 0 && p.at <= LAST_DATE;
 
+/** All of them, when the phone refused to keep the last change: they last until Dale closes, whichever tab is open. */
+let unkept: YourPrices | undefined;
 export function yourPrices(): YourPrices {
+  if (unkept) return unkept;
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(KEPT) ?? '{}');
     return Object.fromEntries(Object.entries(saved ?? {}).filter(([, p]) => real(p as Partial<YourPrice>))) as YourPrices;
   } catch { return {}; } // Private mode, or damaged: as if none were typed.
 }
 
-/** False once the phone has refused to keep one: until it keeps one again, what is on screen is what counts. */
-let keeps = true;
-/** All of them with this one put in, or taken out, and whether the phone kept it. What the phone holds is read again first, so what another open Dale added or removed stands. */
-export function keepYourPrice(all: YourPrices, id: string, price: YourPrice | undefined): { all: YourPrices; kept: boolean } {
-  const next = Object.fromEntries(Object.entries(keeps ? yourPrices() : all).filter(([other]) => other !== id));
-  if (price) next[id] = price;
-  try { localStorage.setItem(KEPT, JSON.stringify(next)); keeps = true; } catch { keeps = false; }
-  return { all: next, kept: keeps };
+/** Puts this one in, or takes it out. Read again first, so what another open Dale added or removed stands. Says whether the phone kept it. */
+export function keepYourPrice(id: string, price: YourPrice | undefined): { all: YourPrices; kept: boolean } {
+  const all = Object.fromEntries(Object.entries(yourPrices()).filter(([other]) => other !== id));
+  if (price) all[id] = price;
+  try { localStorage.setItem(KEPT, JSON.stringify(all)); unkept = undefined; } catch { unkept = all; }
+  return { all, kept: !unkept };
 }
 
 /** What someone typed, in dollars and whole cents. Over $5 is cents typed as dollars, or a whole bill, so it is asked for again. */
