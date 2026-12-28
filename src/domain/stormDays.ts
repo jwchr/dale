@@ -24,8 +24,8 @@ const stormEvents = new Set([
 const NY = 'America/New_York', QUARTER_MS = 15 * 60_000, FIRST_HOUR = 5;
 /** Quarter hours from 5 AM to 10 PM. */
 export const WEATHER_QUARTERS = 68;
-/** More than an hour without a readable list may hide a warning. */
-const MAX_MISSING_QUARTERS = 4;
+/** Over an hour without a readable list may hide a warning. Three empty quarters can already be 74 minutes, so two is the most. */
+const MAX_MISSING_QUARTERS = 2;
 
 /** One service date. `quarters` has a 1 for each quarter hour with a readable list; `first` marks the day the saving began. */
 export interface WeatherDay { v: 1; warnings: string[]; quarters: string; first?: true }
@@ -92,5 +92,5 @@ export function weatherOf(serviceDate: string, day: WeatherDay | undefined, now:
 export function stormDate(today: string, day: WeatherDay | undefined, now: number): string | undefined {
   if (!day?.warnings?.length) return;
   const quarter = weatherQuarter(now)?.quarter ?? WEATHER_QUARTERS - 1;
-  return quarter - day.quarters.lastIndexOf('1') <= MAX_MISSING_QUARTERS ? today : undefined;
+  return quarter - day.quarters.lastIndexOf('1') <= MAX_MISSING_QUARTERS + 1 ? today : undefined;
 }
