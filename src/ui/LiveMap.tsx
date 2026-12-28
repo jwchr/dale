@@ -6,9 +6,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { liveNow } from '../data/appClock';
 import { holdUpdates } from '../data/appUpdate';
 import type { FleetVehicle2 } from '../domain/fleet';
-import { fleetMotion, isFreshFleetFix, startFleetMotion, type FleetMotion } from '../domain/fleetMotion';
+import { fleetBearing, fleetMotion, isFreshFleetFix, startFleetMotion, type FleetMotion } from '../domain/fleetMotion';
 import { inkOn, railLineByCode } from '../domain/railLines';
 import { formatTime12 } from '../domain/time';
+import type { Dataset } from '../domain/types';
 import type { Lang } from './i18n';
 import { liveMapStrings } from './liveMapStrings';
 import { isFatalMapError } from './mapErrors';
@@ -17,6 +18,7 @@ import { ensureMapProtocol, resetMapProtocol } from './mapProtocol';
 import { bundledLabelLayers, bundledMapLabel, MAP_FILE } from './mapStyle';
 import { mapStrings } from './mapStrings';
 import { useFleet } from './useFleet';
+import { useMapRoads } from './useRouteGeometry';
 import './liveMap.css';
 
 const PITCH = 58;
@@ -98,7 +100,8 @@ function boxData(vehicles: readonly FleetVehicle2[], bearings: ReadonlyMap<strin
 const sourceName = (source: string) => source.replace(/ (?:BUSDV2|rail GTFS-RT)$/, '');
 const trainBadge: ExpressionSpecification = ['==', ['get', 'kind'], 'train'];
 
-export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; now: number }) {
+export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: string; lang: Lang; now: number }) {
+  const roads = useMapRoads(ds, api);
   const { packet, previous, state } = useFleet(api, now);
   const s = liveMapStrings[lang];
   const time = liveNow(now);
@@ -126,13 +129,13 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
   useLayoutEffect(() => {
     clock.current = now;
     if (priorPacket.current !== packet) {
-      tracks.current = startFleetMotion(previous, packet, liveNow(now), tracks.current, drawn.current);
+      tracks.current = startFleetMotion(previous, packet, liveNow(now), tracks.current, drawn.current, roads);
       priorPacket.current = packet;
       // Speeds live in the tracks; draw again so the panel shows the newly measured one.
       setMeasured(count => count + 1);
     }
     refreshDraw.current?.();
-  }, [packet, previous, now, fresh.length]);
+  }, [packet, previous, now, fresh.length, roads]);
 
   useEffect(() => {
     if (failed || !mapElement.current) return;
@@ -256,10 +259,8 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
         source.setData(vehicleData(vehicles));
         // A stopped bus keeps the direction it was last measured traveling.
         for (const { key } of vehicles) {
-          const velocity = tracks.current.get(key)?.velocity;
-          if (velocity && (velocity.lat || velocity.lon)) {
-            bearings.set(key, Math.atan2(velocity.lon * Math.cos(tracks.current.get(key)!.fix.lat * Math.PI / 180), velocity.lat) * 180 / Math.PI);
-          }
+          const heading = fleetBearing(tracks.current.get(key), liveNow(clock.current), preference.matches);
+          if (heading !== undefined) bearings.set(key, heading);
         }
         if (bearings.size > vehicles.length + 500) { const live = new Set(vehicles.map(v => v.key)); for (const key of bearings.keys()) if (!live.has(key)) bearings.delete(key); }
         const followed = follow.current && vehicles.find(v => v.key === follow.current);

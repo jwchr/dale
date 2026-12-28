@@ -290,13 +290,13 @@ test('tracker opens close to bus, keeps manual overview, and offers transit geog
   // Nor are the notices for the saved trip.
   await page.route('**/v1/latest', r => r.abort('failed'));
   await setup(page, () => body);
-  await expect(page.locator('.waiting-map .map-views .route-map canvas')).toBeVisible({ timeout: 15000 });
+  await expect(page.locator('.waiting-map .map-views .route-map .maplibregl-canvas')).toBeVisible({ timeout: 15000 });
   // Only timetable rows have left so far: the Just left button shows them, never as live.
   await openMoreDetails(page);
   await expect(page.locator('.just-left')).toContainText('Just left');
   await expect(page.locator('.just-left')).not.toContainText('left your stop');
   const wrapper = page.locator('.waiting-map .map-views'), map = wrapper.locator('.route-map');
-  await expect(map.locator('canvas')).toBeVisible({ timeout: 15000 }).catch(error => { throw new Error(String(error) + '\nMap diagnostics: ' + errors.join(' | ')); }); await expect(map).toHaveAttribute('data-camera', 'bus');
+  await expect(map.locator('.maplibregl-canvas')).toBeVisible({ timeout: 15000 }).catch(error => { throw new Error(String(error) + '\nMap diagnostics: ' + errors.join(' | ')); }); await expect(map).toHaveAttribute('data-camera', 'bus');
   // The street map is tilted with standing buildings (D110) and has a compass; the whole-route view lies flat.
   await expect(map).toHaveAttribute('data-tilt', '3d'); await expect(map).toHaveAttribute('data-pitch', '62');
   await expect(map.getByRole('button', { name: /reset north/i })).toBeVisible();
@@ -306,7 +306,7 @@ test('tracker opens close to bus, keeps manual overview, and offers transit geog
   await wrapper.getByRole('button', { name: 'Zoom to bus', exact: true }).click(); await expect(map).toHaveAttribute('data-camera', 'bus');
   await expect(map).toHaveAttribute('data-pitch', '62');
   await wrapper.getByRole('button', { name: 'Transit map', exact: true }).click();
-  await expect(map).toHaveAttribute('data-presentation', 'transit'); await expect(map.locator('canvas')).toBeVisible({ timeout: 15000 });
+  await expect(map).toHaveAttribute('data-presentation', 'transit'); await expect(map.locator('.maplibregl-canvas')).toBeVisible({ timeout: 15000 });
   // The plain transit map stays flat, with no compass.
   await expect(map).toHaveAttribute('data-tilt', 'flat'); await expect(map).toHaveAttribute('data-pitch', '0');
   await expect(map.getByRole('button', { name: /reset north/i })).toHaveCount(0);
@@ -411,7 +411,7 @@ for (const still of [false, true]) {
       return body;
     });
     const map = page.locator('.waiting-map .map-views .route-map');
-    await expect(map.locator('canvas')).toBeVisible({ timeout: 15000 });
+    await expect(map.locator('.maplibregl-canvas')).toBeVisible({ timeout: 15000 });
     const key = (p: { lat: number; lon: number }) => `${p.lat.toFixed(6)},${p.lon.toFixed(6)}`;
     await expect(map).toHaveAttribute('data-bus-at', key(first), { timeout: 15000 });
     await map.evaluate(node => {

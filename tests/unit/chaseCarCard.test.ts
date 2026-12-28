@@ -23,7 +23,7 @@ it('shows the age of the location the driving times came from while a newer one 
   expect(render(true)).toContain('Your location: 20 sec ago, within 40 ft');
   expect(render(true)).not.toContain('1 sec ago');
   expect(render(false)).toContain('Your location: 1 sec ago');
-  // Each estimate names the road map it came from and that map's own date (Codex, #597).
-  expect(render(true)).toContain('normal roads (© OpenStreetMap, Dec 26, 2026)');
-  expect(render(false)).not.toContain('OpenStreetMap');
+  // No note about traffic (Jeff, Dec 28, 2026: "I don't need that disclaimer").
+  expect(render(true)).toContain('Includes 3 min to park and walk.');
+  expect(render(true)).not.toMatch(/traffic/i);
 });

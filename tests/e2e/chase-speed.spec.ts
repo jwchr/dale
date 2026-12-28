@@ -2,11 +2,11 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import { follow } from '../fixtures/chaseFollow';
 
-// D98: map first, then the bus's speed, then the next stops with Intercept.
+// D133: the title, the bus's speed, its map, Intercept, then the next stops.
 test.use({ serviceWorkers: 'block', viewport: { width: 390, height: 844 } });
 const NOW = Date.parse('2026-11-04T07:20:00-05:00');
 
-for (const lang of ['en', 'es'] as const) test(`the chase page shows the bus's speed under its map (${lang})`, async ({ page }) => {
+for (const lang of ['en', 'es'] as const) test(`the chase page shows the bus's speed, its map, then Intercept (${lang})`, async ({ page }) => {
   const bus = { meters: 500, at: NOW - 5_000 };
   const screen = await follow(page, lang, { moving: () => bus });
   const speed = screen.locator('.bus-check-speed');
@@ -20,10 +20,10 @@ for (const lang of ['en', 'es'] as const) test(`the chase page shows the bus's s
   await expect(speed.locator('.bus-check-num').first()).toHaveText(/^30\smph/);
   await expect(speed).toContainText(lang === 'es' ? 'Velocidad ahora' : 'Moving now');
   await expect(speed.locator('.bus-check-measuring')).toHaveCount(0);
-  await expect(screen).toContainText(lang === 'es' ? 'Dale calcula la velocidad con el GPS de NJ Transit.' : 'Dale works out speed from NJ Transit GPS.');
   const top = async (selector: string) => (await screen.locator(selector).first().boundingBox())!.y;
-  expect(await top('.follow-map .map, .follow-map canvas, .follow-map section, .follow-map h2')).toBeLessThan(await top('.bus-check-speed'));
-  expect(await top('.bus-check-speed')).toBeLessThan(await top('.follow-stop'));
+  const go = (await screen.getByRole('button', { name: lang === 'es' ? 'Interceptar' : 'Intercept', exact: true }).boundingBox())!.y;
+  const order = [await top('h1'), await top('.bus-check-speed'), await top('.route-map'), go, await top('.follow-stop')];
+  expect(order).toEqual([...order].sort((a, b) => a - b));
   await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await page.clock.resume();
@@ -60,4 +60,81 @@ test('a newest report off the road shows no speed from the report before it', as
   await expect(speed.locator('.bus-check-measuring')).toHaveCount(3);
   await report(false);
   await expect(speed.locator('.bus-check-num').first()).toHaveText(/^30\smph/);
+});
+
+test('the bus drives on along its road between two reports, and never backs up for a new one', async ({ page }) => {
+  const bus = { meters: 500, at: NOW - 5_000 };
+  const screen = await follow(page, 'en', { moving: () => bus });
+  const map = screen.locator('.route-map');
+  const place = async () => (await map.getAttribute('data-bus-at'))!.split(',').map(Number) as [number, number];
+  const metersOn = (a: [number, number], b: [number, number]) => Math.hypot((b[0] - a[0]) * 111_320, (b[1] - a[1]) * 84_200);
+  await expect(map).toHaveAttribute('data-bus-at', /./);
+  await expect(map.locator('canvas.map-bus')).toBeVisible();
+  const first = await place();
+  // Every place drawn, those around a new report included: the bus must not hop back between two looks at it.
+  await map.evaluate(node => {
+    const seen: string[] = []; (window as unknown as { busSeen: string[] }).busSeen = seen;
+    new MutationObserver(() => { const v = (node as HTMLElement).dataset.busAt; if (v && seen.at(-1) !== v) seen.push(v); })
+      .observe(node, { attributes: true, attributeFilter: ['data-bus-at'] });
+  });
+  let last = first, gone = 0;
+  for (let i = 1; i <= 3; i++) {
+    bus.meters += 402.3; bus.at += 30_000;
+    const answer = page.waitForResponse('**/v1/live?**');
+    await page.clock.fastForward(30_000); await answer;
+    const steps: number[] = [];
+    for (let s = 0; s < 6; s++) {
+      await page.clock.fastForward(2_000);
+      const next = await place();
+      const on = metersOn(first, next);
+      expect(on).toBeGreaterThanOrEqual(gone - 1);
+      gone = Math.max(gone, on); last = next; steps.push(on);
+    }
+    // From the second report on it has a speed, and drives with no new report coming in.
+    expect(steps[5]! - steps[0]!).toBeGreaterThan(20);
+  }
+  expect(metersOn(first, last)).toBeGreaterThan(1_000);
+  const drawn = (await page.evaluate(() => (window as unknown as { busSeen: string[] }).busSeen)).map(v => metersOn(first, v.split(',').map(Number) as [number, number]));
+  expect(drawn.length).toBeGreaterThan(12);
+  drawn.forEach((on, i) => expect(on).toBeGreaterThanOrEqual((drawn[i - 1] ?? 0) - 1));
+  // The same place again: it has stopped, and while it settles there the page still says the place is an estimate.
+  bus.at += 30_000;
+  const answer = page.waitForResponse('**/v1/live?**');
+  await page.clock.fastForward(30_000); await answer;
+  await expect(screen.locator('.follow-map')).toContainText('Dale’s estimate between reports');
+  await page.clock.fastForward(2_000);
+  await expect(screen.locator('.follow-map')).toContainText('Dale’s estimate between reports');
+});
+
+test('asks again after 10 seconds until a second report gives the bus a speed, then every 30', async ({ page }) => {
+  const bus = { meters: 500, at: NOW - 5_000 };
+  let asked = 0;
+  page.on('request', r => { if (r.url().includes('/v1/live?')) asked++; });
+  await follow(page, 'en', { moving: () => bus });
+  expect(asked).toBe(1);
+  bus.meters += 402.3; bus.at += 30_000;
+  const answer = page.waitForResponse('**/v1/live?**');
+  await page.clock.fastForward(26_000); await answer;
+  await expect(page.locator('.bus-check-speed .bus-check-num').first()).toHaveText(/^30\smph/);
+  await page.clock.fastForward(20_000);
+  expect(asked).toBe(2);
+  const next = page.waitForResponse('**/v1/live?**');
+  await page.clock.fastForward(11_000); await next;
+  expect(asked).toBe(3);
+});
+
+test('a bus whose GPS goes quiet turns gray where it was reported, still facing the way it drove', async ({ page }) => {
+  const bus = { meters: 500, at: NOW - 5_000 };
+  const screen = await follow(page, 'en', { moving: () => bus }), pin = screen.locator('canvas.map-bus');
+  await expect(pin).toHaveAttribute('data-quiet', 'false');
+  for (let i = 0; i < 2; i++) {
+    bus.meters += 402.3; bus.at += 30_000;
+    const answer = page.waitForResponse('**/v1/live?**');
+    await page.clock.fastForward(30_000); await answer;
+  }
+  await page.clock.fastForward(5_000);
+  const turn = await pin.getAttribute('data-turn');
+  for (let i = 0; i < 6; i++) await page.clock.fastForward(20_000);
+  await expect(pin).toHaveAttribute('data-quiet', 'true');
+  await expect(pin).toHaveAttribute('data-turn', turn!);
 });

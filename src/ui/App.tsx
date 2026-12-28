@@ -867,7 +867,7 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
         )}
         {screen.name === 'settings' && <SettingsScreen t={t} settings={settings} setSettings={setSettings} onGuide={() => setScreen({ name: 'guide' })}
           onAbout={() => setScreen({ name: 'about' })} />}
-        {screen.name === 'live-map' && LIVE_API && <LazyScreen t={t}><LiveMap api={LIVE_API} lang={settings.lang} now={now} /></LazyScreen>}
+        {screen.name === 'live-map' && LIVE_API && <LazyScreen t={t}><LiveMap ds={ds} api={LIVE_API} lang={settings.lang} now={now} /></LazyScreen>}
         {screen.name === 'about' && <AboutSources ds={ds} t={t} lang={settings.lang} tz={tz} now={now}
           historyCount={pastReports.length} onClearHistory={() => { const ok = clearHistory(store, [...savedSessions(rawStore), ...(activeLock ? [activeLock.session] : [])], Date.now() + serverOffset()); if (ok) setPastReports([]); return ok; }} />}
         {(screen.name === 'data' || screen.name === 'data-feed') && <LazyScreen t={t}>

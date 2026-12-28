@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { strings, type Lang } from './i18n';
 import { formatTime12, localYmd } from '../domain/time';
 import { formatBytes as size, hourlyPace, isFresh, parseCollection, type CollectionStats } from '../domain/collectionStats';
-import { flagWords, HEALTH_WORDS, itemLight, itemRecords, RECORDED_SOURCES, type Light } from '../domain/recordedSources';
+import { flagWords, HEALTH_WORDS, itemLight, itemRecords, RECORDED_SOURCES, shownFlags, type Light } from '../domain/recordedSources';
 import { systemHealth } from '../domain/systemHealth';
 import { LIVE_ANSWERED_AT_HEADER } from '../domain/serverClock';
 import { clockSample, noteServerClock, serverNow } from '../data/appClock';
@@ -114,9 +114,9 @@ export function DataUsage({ api, lang, tz }: { api: string; lang: Lang; tz: stri
         <p className="small">{copy.receiving(receiving, items)}
           {unknown.length > 0 && copy.unchecked(unknown.length)}</p>
         {problems.length > 0 && <ul className="small health-list">{problems.map(p => <li key={p.key}><Dot light="problem" /><span>{label(p.en, p.es)}<span className="health-why problem">{label(...p.why)}</span></span></li>)}</ul>}
-        {s.flags.length > 0 && <>
+        {shownFlags(s.flags).length > 0 && <>
           <p className="small muted">{copy.worthKnowing}</p>
-          <ul className="small health-list">{s.flags.map(f => <li key={f}><Dot light="note" /><span>{label(...flagWords(f))}</span></li>)}</ul>
+          <ul className="small health-list">{shownFlags(s.flags).map(f => <li key={f}><Dot light="note" /><span>{label(...flagWords(f))}</span></li>)}</ul>
         </>}
         {s.checkedAt !== null && <p className="small muted">{copy.checked} {time(s.checkedAt)}</p>}
       </div>

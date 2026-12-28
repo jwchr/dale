@@ -621,7 +621,7 @@ test('street map: after the map file fails once, Try the map again really tries 
   const read = page.waitForResponse((r) => r.url().endsWith('.pmtiles') && r.status() === 206, { timeout: 15_000 });
   await retry.click();
   await read;
-  await expect(dialog.getByRole('region', { name: /^Street map of the trip/ }).locator('canvas')).toBeVisible({ timeout: 15_000 });
+  await expect(dialog.getByRole('region', { name: /^Street map of the trip/ }).locator('.maplibregl-canvas')).toBeVisible({ timeout: 15_000 });
   await expect(retry).toHaveCount(0);
 });
 
@@ -638,7 +638,7 @@ test('street map of the ride: self-hosted OpenStreetMap, read in pieces from Dal
   await page.getByRole('button', { name: 'I boarded', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: /Riding to/ });
   const map = dialog.getByRole('region', { name: /^Street map of the trip\. Next stop/ });
-  await expect(map.locator('canvas')).toBeVisible({ timeout: 15_000 });
+  await expect(map.locator('.maplibregl-canvas')).toBeVisible({ timeout: 15_000 });
   await expect(map).toContainText('OpenStreetMap');
   await expect(dialog).toContainText("The line is drawn stop to stop, not along the bus's exact streets");
   await expect.poll(() => ranges.length, { timeout: 15_000 }).toBeGreaterThan(0);
@@ -648,7 +648,7 @@ test('street map of the ride: self-hosted OpenStreetMap, read in pieces from Dal
   await dialog.getByRole('button', { name: 'Hide the map' }).click();
   await expect(dialog.locator('.route-map')).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Show the map' }).click();
-  await expect(dialog.locator('.route-map canvas')).toBeVisible({ timeout: 15_000 });
+  await expect(dialog.locator('.route-map .maplibregl-canvas')).toBeVisible({ timeout: 15_000 });
   expect(errors.filter((e) => !/favicon/.test(e))).toEqual([]);
 });
 

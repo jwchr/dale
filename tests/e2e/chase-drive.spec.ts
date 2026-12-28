@@ -39,7 +39,7 @@ for (const lang of ['en', 'es'] as const) {
     page.on('request', request => { if (roadRequest.test(request.url())) roadLoads.push(request.url()); });
     await mockSpeech(page);
     const screen = await follow(page, lang);
-    await screen.getByRole('button', { name: es ? 'Alcanzarlo en auto' : 'Catch it by car' }).click();
+    await screen.getByRole('button', { name: es ? 'Interceptar' : 'Intercept', exact: true }).click();
     const best = screen.locator('.chase-best');
     await expect(best).toContainText('Oak St');
     await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 500);
@@ -69,7 +69,7 @@ for (const lang of ['en', 'es'] as const) {
     await expect(dialog.locator('.chase-drive-bus small')).toHaveText((await best.locator('.earlier-source').textContent())!);
     await expect(dialog.locator('.chase-drive-time')).toContainText(`${es ? 'Manejas' : 'Your drive'} ${drivingMinutes} min + 3 `);
     await expect(dialog.locator('.chase-drive-time')).toContainText(es ? 'Tu ubicación hace' : 'Your location');
-    await expect(dialog.locator('.chase-drive-time')).toContainText(es ? /Sin tráfico en vivo \(© OpenStreetMap, .+ 20\d\d\)/ : /No live traffic \(© OpenStreetMap, .+ 20\d\d\)/);
+    await expect(dialog).not.toContainText(es ? /tráfico/i : /traffic/i);
     await expect(dialog.getByRole('button')).toHaveCount(1);
     await expect(dialog.getByRole('link')).toHaveCount(0);
     await expect(dialog.getByRole('status')).toBeEmpty();
@@ -98,7 +98,6 @@ for (const lang of ['en', 'es'] as const) {
     await expect(minutes).toHaveCount(0);
     await expect(dialog).toContainText(es ? 'Tu ubicación todavía no es lo bastante precisa.' : "Your location isn't exact enough yet.");
     await expect(dialog.locator('.chase-drive-problem')).toContainText(es ? 'No se puede saber si llegarás' : "Can't tell if you'll make it");
-    await expect(dialog).not.toContainText(es ? 'Sin tráfico en vivo' : 'No live traffic');
     await expect(dialog.getByRole('status')).toHaveText(es ? 'Se perdió el seguimiento.' : 'Tracking lost.');
     expect((await speechState(page)).lines).toEqual(beforeOff.lines);
     await page.keyboard.press('Escape');
@@ -119,7 +118,7 @@ for (const lang of ['en', 'es'] as const) {
 test('drops a 31-second-old fix, recovers on a new fix and keeps the stop after the bus passes it', async ({ page }) => {
   let stopIndex = 0;
   const screen = await follow(page, 'en', { liveStop: () => stopIndex });
-  await screen.getByRole('button', { name: 'Catch it by car' }).click();
+  await screen.getByRole('button', { name: 'Intercept', exact: true }).click();
   const best = screen.locator('.chase-best');
   await best.getByRole('button', { name: /Oak St/ }).click();
   await best.getByRole('button', { name: 'Start tracking' }).click();
@@ -146,7 +145,7 @@ test('drops a 31-second-old fix, recovers on a new fix and keeps the stop after 
 test('a pass worked out from GPS is not credited to the earlier report of the bus at the stop', async ({ page }) => {
   let stopIndex = 0, down = false, gps: 'short' | 'past' | undefined;
   const screen = await follow(page, 'en', { liveStop: () => stopIndex, gps: () => gps, down: () => down });
-  await screen.getByRole('button', { name: 'Catch it by car' }).click();
+  await screen.getByRole('button', { name: 'Intercept', exact: true }).click();
   const best = screen.locator('.chase-best');
   await best.getByRole('button', { name: /Oak St/ }).click();
   await best.getByRole('button', { name: 'Start tracking' }).click();
@@ -170,7 +169,7 @@ test('a pass worked out from GPS is not credited to the earlier report of the bu
 test('a skipped stop keeps its source and age after the live answers stop', async ({ page }) => {
   let skipped: number[] = [], down = false;
   const screen = await follow(page, 'en', { skipped: () => skipped, down: () => down });
-  await screen.getByRole('button', { name: 'Catch it by car' }).click();
+  await screen.getByRole('button', { name: 'Intercept', exact: true }).click();
   const best = screen.locator('.chase-best');
   await best.getByRole('button', { name: /Oak St/ }).click();
   await best.getByRole('button', { name: 'Start tracking' }).click();
@@ -190,7 +189,7 @@ test('a cancellation keeps its source and age after the live answers stop, and i
   let cancelled = false, down = false;
   await mockSpeech(page);
   const screen = await follow(page, 'en', { cancelled: () => cancelled, down: () => down });
-  await screen.getByRole('button', { name: 'Catch it by car' }).click();
+  await screen.getByRole('button', { name: 'Intercept', exact: true }).click();
   const best = screen.locator('.chase-best');
   await best.getByRole('button', { name: /Oak St/ }).click();
   await best.getByRole('button', { name: 'Start tracking' }).click();
@@ -214,7 +213,7 @@ test('names a lost location, and says aloud that the bus has passed even with no
   let stopIndex = 0;
   await mockSpeech(page);
   const screen = await follow(page, 'en', { liveStop: () => stopIndex });
-  await screen.getByRole('button', { name: 'Catch it by car' }).click();
+  await screen.getByRole('button', { name: 'Intercept', exact: true }).click();
   const best = screen.locator('.chase-best');
   await best.getByRole('button', { name: /Oak St/ }).click();
   await best.getByRole('button', { name: 'Start tracking' }).click();
@@ -236,7 +235,7 @@ test('says aloud that the bus stopped reporting while the phone has no location 
   let down = false;
   await mockSpeech(page);
   const screen = await follow(page, 'en', { down: () => down });
-  await screen.getByRole('button', { name: 'Catch it by car' }).click();
+  await screen.getByRole('button', { name: 'Intercept', exact: true }).click();
   const best = screen.locator('.chase-best');
   await best.getByRole('button', { name: /Oak St/ }).click();
   await best.getByRole('button', { name: 'Start tracking' }).click();
@@ -256,7 +255,7 @@ test('a bus that still reports but has no time for this stop is not called missi
   let noTimes = false;
   await mockSpeech(page);
   const screen = await follow(page, 'en', { noTimes: () => noTimes });
-  await screen.getByRole('button', { name: 'Catch it by car' }).click();
+  await screen.getByRole('button', { name: 'Intercept', exact: true }).click();
   const best = screen.locator('.chase-best');
   await best.getByRole('button', { name: /Oak St/ }).click();
   await best.getByRole('button', { name: 'Start tracking' }).click();
@@ -274,7 +273,7 @@ test('a bus that still reports but has no time for this stop is not called missi
 test('offers the later stops once the bus has passed this one', async ({ page }) => {
   let stopIndex = 0;
   const screen = await follow(page, 'en', { liveStop: () => stopIndex });
-  await screen.getByRole('button', { name: 'Catch it by car' }).click();
+  await screen.getByRole('button', { name: 'Intercept', exact: true }).click();
   await expect(screen.locator('.chase-best')).toContainText('Oak St');
   const first = screen.locator('.follow-stop').filter({ has: page.getByRole('button', { name: /^Intercept/ }) }).first();
   await first.getByRole('button', { name: /^Intercept/ }).click();
@@ -291,7 +290,7 @@ test('offers the later stops once the bus has passed this one', async ({ page })
 
 test('Back is always in view with 200% text on a phone in portrait and landscape', async ({ page }) => {
   const screen = await follow(page, 'es');
-  await screen.getByRole('button', { name: 'Alcanzarlo en auto' }).click();
+  await screen.getByRole('button', { name: 'Interceptar', exact: true }).click();
   const best = screen.locator('.chase-best');
   await best.getByRole('button', { name: /Oak St/ }).click();
   const start = best.getByRole('button', { name: 'Empezar seguimiento' });

@@ -52,7 +52,7 @@ for (const lang of ['en', 'es'] as const) for (const view of ['street', 'transit
     const dialog = await ride(page, lang), t = strings[lang];
     await page.evaluate(size => { document.documentElement.style.fontSize = size; }, size);
     await dialog.getByRole('button', { name: t.maps[view], exact: true }).click();
-    const map = dialog.locator('.route-map'), canvas = map.locator('canvas');
+    const map = dialog.locator('.route-map'), canvas = map.locator('.maplibregl-canvas');
     await expect(canvas).toBeVisible({ timeout: 15_000 });
     await expect(map).toHaveAttribute('data-presentation', view);
     await expect.poll(() => missingRanges, { timeout: 15_000 }).toBeGreaterThan(0);
@@ -79,7 +79,7 @@ for (const lang of ['en', 'es'] as const) for (const view of ['street', 'transit
 
 for (const lang of ['en', 'es'] as const) test(`WebGL context loss still shows the fallback and leaves the ride usable in ${lang}`, async ({ page }) => {
   const dialog = await ride(page, lang), t = strings[lang];
-  const canvas = dialog.locator('.route-map canvas');
+  const canvas = dialog.locator('.route-map .maplibregl-canvas');
   await expect(canvas).toBeVisible({ timeout: 15_000 });
   await canvas.evaluate(c => c.dispatchEvent(new Event('webglcontextlost', { cancelable: true })));
   // Not given back within 5 seconds: the note shows, with a way to try again that needs no restart.
@@ -87,7 +87,7 @@ for (const lang of ['en', 'es'] as const) test(`WebGL context loss still shows t
   await expect(dialog).not.toContainText(/Close and reopen|Cierra y vuelve/);
   await expect(dialog.locator('.led-bar')).toBeVisible();
   await dialog.getByRole('button', { name: t.maps.retry, exact: true }).click();
-  await expect(dialog.locator('.route-map canvas')).toBeVisible({ timeout: 15_000 });
+  await expect(dialog.locator('.route-map .maplibregl-canvas')).toBeVisible({ timeout: 15_000 });
   await expect(dialog).not.toContainText(t.progress.mapFailed);
   await dialog.getByRole('button', { name: t.maps.line, exact: true }).click();
   await expect(dialog.locator('.transit-line-map')).toBeVisible();
@@ -95,30 +95,30 @@ for (const lang of ['en', 'es'] as const) test(`WebGL context loss still shows t
 
 for (const lang of ['en', 'es'] as const) test(`graphics lost and given back (Android in the background) keeps the map in ${lang}`, async ({ page }) => {
   const dialog = await ride(page, lang), t = strings[lang];
-  const canvas = dialog.locator('.route-map canvas');
+  const canvas = dialog.locator('.route-map .maplibregl-canvas');
   await expect(canvas).toBeVisible({ timeout: 15_000 });
   await canvas.evaluate(c => c.dispatchEvent(new Event('webglcontextlost', { cancelable: true })));
   await page.waitForTimeout(1000);
   await canvas.evaluate(c => c.dispatchEvent(new Event('webglcontextrestored')));
   await page.waitForTimeout(6000);
   await expect(dialog).not.toContainText(t.progress.mapFailed);
-  await expect(dialog.locator('.route-map canvas')).toBeVisible();
+  await expect(dialog.locator('.route-map .maplibregl-canvas')).toBeVisible();
 });
 
 for (const lang of ['en', 'es'] as const) test(`a failed map tries again by itself when the rider comes back to Dale in ${lang}`, async ({ page }) => {
   const dialog = await ride(page, lang), t = strings[lang];
-  const canvas = dialog.locator('.route-map canvas');
+  const canvas = dialog.locator('.route-map .maplibregl-canvas');
   await expect(canvas).toBeVisible({ timeout: 15_000 });
   await canvas.evaluate(c => c.dispatchEvent(new Event('webglcontextlost', { cancelable: true })));
   await expect(dialog).toContainText(t.progress.mapFailed, { timeout: 10_000 });
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  await expect(dialog.locator('.route-map canvas')).toBeVisible({ timeout: 15_000 });
+  await expect(dialog.locator('.route-map .maplibregl-canvas')).toBeVisible({ timeout: 15_000 });
   await expect(dialog).not.toContainText(t.progress.mapFailed);
 });
 
 for (const lang of ['en', 'es'] as const) test(`graphics lost while Dale is hidden get a fresh 5 seconds after coming back in ${lang}`, async ({ page }) => {
   const dialog = await ride(page, lang), t = strings[lang];
-  const canvas = dialog.locator('.route-map canvas');
+  const canvas = dialog.locator('.route-map .maplibregl-canvas');
   await expect(canvas).toBeVisible({ timeout: 15_000 });
   const setHidden = (hidden: boolean) => page.evaluate(h => {
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (h ? 'hidden' : 'visible') });

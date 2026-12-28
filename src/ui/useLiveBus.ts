@@ -5,6 +5,10 @@ import { parseLiveSnapshot, LIVE_MAX_AGE_MS, type LiveBusSnapshot } from '../dom
 import { onlyByCorrection } from '../domain/holidayCorrections';
 import type { Dataset } from '../domain/types';
 import type { BusSession, BusSessionEvent } from '../domain/busLock';
+/** NJ Transit sends a new place about every 30 seconds. */
+const EVERY_MS = 30_000;
+/** Until a second report gives the bus a speed, ask sooner, so it starts moving on the map sooner; at most this many times. */
+const FIRST_MS = 10_000, FIRST_ASKS = 6;
 export type LiveRequestState = 'checking' | 'available' | 'missing' | 'ambiguous' | 'unreachable';
 
 export function useLiveBus(ds: Dataset, session: BusSession | undefined, api: string | undefined, now: number, onEvent: (event: BusSessionEvent) => void) {
@@ -15,7 +19,7 @@ export function useLiveBus(ds: Dataset, session: BusSession | undefined, api: st
   const enabled = !!session && !ds.meta.demo && ds.meta.realtime?.provider === 'njt-bus-g2' && !!api && !['left', 'ended'].includes(session.phase);
   useEffect(() => {
     if (!enabled || !session || !api) return;
-    let stopped = false, running = false, ctl: AbortController | undefined, next: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false, running = false, asked = 0, ctl: AbortController | undefined, next: ReturnType<typeof setTimeout> | undefined;
     const id = session.id, trip = session.departure.tripId, date = session.departure.serviceDate, instance = session.departure.tripInstanceId;
     if (onlyByCorrection(ds, trip, date)) { setResult({ id, state: 'missing' }); return; }
     setResult({ id, state: 'checking' });
@@ -24,6 +28,8 @@ export function useLiveBus(ds: Dataset, session: BusSession | undefined, api: st
       running = true;
       const request = ctl = new AbortController();
       let timedOut = false, reached = false;
+      // Counted here, because the session shows this answer's reports only once React has drawn it.
+      const reports = new Set(current.current?.history.map(p => p.observedAt));
       const timeout = setTimeout(() => { timedOut = true; request.abort(); }, 12_000);
       try {
         const url = new URL('/v1/live', api);
@@ -57,7 +63,7 @@ export function useLiveBus(ds: Dataset, session: BusSession | undefined, api: st
         if (unique) {
           // Existing lock logic handles an explicit replacement or our vehicle moving onto another trip.
           const ordered = points.filter((p) => p.tripInstanceId === instance || p.vehicleId === current.current?.lock.vehicleId).sort((a, b) => a.observedAt - b.observedAt);
-          for (const obs of ordered) callback.current({ type: 'observation', obs, source: 'official', receivedAt: now });
+          for (const obs of ordered) { reports.add(obs.observedAt); callback.current({ type: 'observation', obs, source: 'official', receivedAt: now }); }
         }
         if (snapshot.updates.state === 'ok' && snapshot.updatedAt && snapshot.updatedAt <= now && now - snapshot.updatedAt <= LIVE_MAX_AGE_MS
           && now - snapshot.receivedAt <= LIVE_MAX_AGE_MS && snapshot.skippedStops.length) {
@@ -76,7 +82,10 @@ export function useLiveBus(ds: Dataset, session: BusSession | undefined, api: st
         }
       } finally {
         clearTimeout(timeout); running = false;
-        if (!stopped && isVisible()) next = setTimeout(() => void poll(), 30_000);
+        if (!stopped && isVisible()) {
+          const waiting = reports.size === 1 && asked++ < FIRST_ASKS;
+          next = setTimeout(() => void poll(), waiting ? FIRST_MS : EVERY_MS);
+        }
       }
     }
     const visible = () => { clearTimeout(next); if (!isVisible()) ctl?.abort(); else void poll(); };

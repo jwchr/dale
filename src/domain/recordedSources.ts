@@ -67,11 +67,14 @@ export const RECORDED_SOURCES: Source[] = [
   ] },
 ];
 
+/** The warnings worth showing. NJ Transit's second bus feed sends most buses several times over, but the copies are identical
+ *  (26 saved answers opened, Dec 1 to 28, 2026) and Dale counts each bus once, so nothing is wrong or missing. */
+export const shownFlags = (flags: readonly string[]) => flags.filter(flag => flag !== 'busdv-repeats');
+
 /** The Worker's warnings about what the feeds say (worker/data-checks.ts flags), in plain words. Unknown flags show their code. */
 export function flagWords(flag: string): [string, string] {
-  if (flag === 'busdv-repeats') return ['Second bus GPS system lists some buses more than once', 'El segundo sistema GPS lista algunos autobuses más de una vez'];
   if (flag === 'bus-feeds-disagree') return ['The two bus GPS systems disagree on how many buses are out', 'Los dos sistemas GPS no coinciden en cuántos autobuses circulan'];
-  if (flag === 'river-line-low') return ['River Line GPS shows fewer trains than scheduled', 'El GPS de River Line muestra menos trenes que los programados'];
+  if (flag === 'river-line-low') return ['NJ Transit is sending GPS for fewer River Line trains than it has scheduled', 'NJ Transit envía el GPS de menos trenes de River Line que los programados'];
   const same = /^lightrail-same-as-bus:(.+)$/.exec(flag);
   if (same) return [`${same[1]} light rail GPS is a copy of the bus answer`, `El GPS del tren ligero ${same[1]} es una copia de la respuesta de autobuses`];
   return [flag, flag];

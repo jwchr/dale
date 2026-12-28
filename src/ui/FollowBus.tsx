@@ -9,7 +9,7 @@ import { chaseFixProblem, driveTargetsKey } from '../data/carDrives';
 import { tripStopTimes } from '../domain/schedule';
 import type { Dataset, Departure } from '../domain/types';
 import { ButtonLabel } from './BilingualButtons';
-import { earlierClock, EarlierSource, followTitle } from './EarlierBuses';
+import { earlierClock, followTitle } from './EarlierBuses';
 import { displayStopName, strings, type Lang, type Strings } from './i18n';
 import { FollowMap } from './FollowMap';
 import { ChaseCarCard, chaseGpsProblem } from './ChaseCarCard';
@@ -88,7 +88,6 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
   const gpsReached = session.gpsPass && session.gpsPass.vehicleId === lock.vehicleId ? session.gpsPass.reached : -1;
   const passed = session.phase === 'passed' ? passedEvidence(session) : undefined;
   const originGps = origin && ['gps', 'gps-estimate'].includes(origin.bus.stop.evidence?.kind ?? '') ? origin.bus.stop.evidence! : undefined;
-  const originTime = originGps?.at ?? origin?.bus.stop.scheduledAt;
   const originName = origin && stopName(dep.pattern.stopIds[origin.index]!);
   const stillComing = !originGps && origin && furthest?.stopCall && lock.status === 'tracked'
     && now - furthest.observedAt <= LIVE_MAX_AGE_MS && furthest.stopCall.stopIndex < origin.index && gpsReached < origin.index ? furthest : undefined;
@@ -120,7 +119,7 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
   const closeDrive = useCallback(() => setTracking(undefined), []);
   const cardId = useId();
   const [locationTry, setLocationTry] = useState(0);
-  const { phone, gps } = usePhoneFix(locationOn, now, locationTry);
+  const { phone, gps } = usePhoneFix(locationOn, now, locationTry, true);
   const usablePhone = locationOn && gps === 'on' ? phone : undefined;
   const carOpen = locationMode === 'car';
   const targets = {
@@ -205,22 +204,20 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
     return <ChaseDrive {...{ lang, now, name, margin, message, laterStops, busNews: busProblem, bus, busSource, onDrive, triggerId }}
       drive={drive && road && !missed ? s.yourDrive(Math.ceil(drive.seconds / 60), PARK_AND_WALK_MS / 60_000) : undefined}
       phoneSource={drive && road ? s.thisPhone(age(road.fix.at)) : undefined}
-      mapDate={road?.result.state === 'ready' ? road.result.mapDate : undefined}
       fallbackId={`${cardId}-control`} onBack={closeDrive} timezone={ds.meta.timezone} demo={!!ds.meta.demo} />;
   }
   return <section className="follow-stops">
     {tracking && drivingView(tracking)}
-    {session.phase === 'following' && origin && originName && originTime != null && <p>
-      {stillComing ? s.stillComing(originName) : originGps ? s.leftAt(originName, `${originGps.kind === 'gps-estimate' ? '~' : ''}${clock(originTime)}`) : s.scheduledAt(originName, clock(originTime))}
-      <span className="small muted earlier-source">{stillComing ? `${s.report} · ${age(stillComing.observedAt)}`
-        : <EarlierSource bus={origin.bus} ds={ds} lang={lang} now={now} />}</span>
+    {/* The rider came here from "Just left", so when it left is not news (D133); only a bus still on its way is. */}
+    {session.phase === 'following' && originName && stillComing && <p>
+      {s.stillComing(originName)}<span className="small muted earlier-source">{s.report} · {age(stillComing.observedAt)}</span>
     </p>}
     {passed && <p className="warn" role="status">
       <strong>{s.alreadyPassed(stopName(dep.pattern.stopIds[dep.stopIndex]!))}</strong>
       <span className="small earlier-source">{passed.source === 'gps' ? s.gpsPassSource : s.report} · {age(passed.observedAt)}</span>
     </p>}
     <FollowMap ds={ds} dep={dep} session={session} lang={lang} now={now} from={from} predictionFor={predictionFor}
-      findMe={locationOn} carOpen={carOpen} bestIndex={result?.state === 'ready' ? result.best?.index : undefined} toggleLocation={() => locationOn ? stopLocation() : setLocationMode('map')} phone={locationOn ? phone : undefined} gps={gps} />
+      findMe={locationOn} carOpen={carOpen} bestIndex={result?.state === 'ready' ? result.best?.index : undefined} toggleLocation={() => locationOn ? stopLocation() : setLocationMode('map')} phone={locationOn ? phone : undefined} gps={gps}>
     {(canChase || carOpen) && <div className="chase-controls">
       <button type="button" id={`${cardId}-control`} className={carOpen ? undefined : 'primary'} aria-expanded={carOpen} aria-controls={cardId}
         aria-describedby={`${cardId}-privacy`}
@@ -238,6 +235,7 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
         renderStop={(row, best, last) => <li key={row.index} className={best ? 'chase-best' : undefined}>{intercept(row.index, row, last)}</li>} />
         : <div id={cardId} hidden />}
     </div>}
+    </FollowMap>
     <h2>{s.nextStops}</h2>
     {furthest?.stopCall?.stopIndex === times.length - 1 ? <p>
       {s.lastStop(stopName(furthest.stopCall.stopId), clock(furthest.observedAt))}

@@ -16,4 +16,3 @@
 .live-map-follow button { margin-inline-start: auto; }
 /* Enlarged text: the panel never grows past the map or under the zoom buttons; it scrolls inside itself instead. */
 .live-map-follow { max-height: calc(100% - 2.4rem - 118px); overflow-y: auto; }
-.live-map .maplibregl-ctrl-group button { width: 44px; height: 44px; }

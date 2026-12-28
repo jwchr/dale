@@ -33,7 +33,8 @@ it('offers the original stop when an official report places the bus upstream', (
   expect(upstream).toContain('NJ Transit report · 5 sec ago');
   expect(upstream).toMatch(/Intercept.*Maple Ave/);
   const simulated = render(reportAt(0, following, 'demo'));
-  expect(simulated).toContain('Scheduled to have left');
+  // When it left is known already, so the screen does not say it again (Jeff, Dec 28, 2026).
+  expect(simulated).not.toMatch(/left/i);
   expect(simulated).not.toContain('The bus is still coming');
 });
 
