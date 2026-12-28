@@ -37,7 +37,7 @@ Updated 2026-12-27. Repository `jwchr/dale`; public app https://jwchr.github.io/
 5. Later: more lines (D99), simpler travel screens (#113), stop photos (#106), tour content (#99), CR2 and CR4 of #431.
 
 ## Known problems
-- **After midnight:** NJ Transit's main bus feed drops buses at midnight, so a bus that is on the road then has no measured arrivals after 12 AM (the 11:12 PM 165 on Sundays, seen Dec 27). The second feed fills in the live place (#546) but is not used for the history yet.
+- **After midnight:** NJ Transit's main bus feed drops most buses that are on the road at midnight. Since #662 (live Dec 28) their places from the second feed are saved beside each batch, so arrivals after 12 AM are measured too. Not yet seen on a real night (first one: Dec 29). Earlier nights still miss them; the originals are saved.
 - **Arrivals missed:** buses report under their next trip before it starts, and Dale counted those places as arrivals, so about 1 in 6 real arrivals were lost and Earlier buses listed buses that had not left. Fixed in #611, live since Dec 26 at 11:34 AM ET; wrong Earlier buses entries from before then clear within about a day. Raw positions are saved, and the replay of Dec 27 put the missed ones back (Next, item 1).
 - **Recount of buses with no GPS:** done Dec 27 for Dec 8 to 24, no day given up. One older day a day is now counted again in the background with the newer method.
 - **Not yet seen since its fix:** a weekday morning rush with live times for every bus (#566; Monday, Dec 28); a full day at about 2,880 polls a feed (#591); a midnight GPS drop filled from the second feed (#546); a full weekday of Earlier buses (#525); a restart by the backup timer (#540).
