@@ -109,9 +109,9 @@ function Station({ item: { row, cost, miles }, logo }: { item: Listed; logo?: st
 
 /** Fast chargers of every company near the phone, with what each costs right now (D132). */
 export function ChargeTab({ api, now }: { api: string; lang: Lang; now: number }) {
-  const [settings, setSettings] = useState(kept), [open, setOpen] = useState(false), [shown, setShown] = useState(PAGE), [logos, setLogos] = useState<Record<string, string>>({});
+  const [settings, setSettings] = useState(kept), [open, setOpen] = useState(false), [shown, setShown] = useState(PAGE), [logos, setLogos] = useState<ReadonlyMap<string, string>>(new Map());
   const { start, said, look } = useStart(now), { found, trouble, waiting, retry } = useChargers(api, start, settings, now);
-  useEffect(() => { let on = true; import('./logos.json').then(({ default: all }) => { if (on) setLogos(all); }, () => undefined); return () => { on = false; }; }, []);
+  useEffect(() => { let on = true; import('./logos.json').then(({ default: all }) => { if (on) setLogos(new Map(Object.entries(all))); }, () => undefined); return () => { on = false; }; }, []);
   const change = (next: Partial<Settings>) => {
     const all = { ...settings, ...next };
     setSettings(all);
@@ -144,7 +144,7 @@ export function ChargeTab({ api, now }: { api: string; lang: Lang; now: number }
     {trouble && <div className="dash-panel charge-trouble" role="status"><p>{trouble === 'busy' ? s.busy : s.failed}</p><button type="button" onClick={retry}>{s.retry}</button></div>}
     {list && !trouble && <>
       {!waiting && list.some(item => item.miles === undefined) && <div className="dash-panel charge-trouble" role="status"><p>{s.someMissing}</p><button type="button" onClick={retry}>{s.retry}</button></div>}
-      <ul className="charge-list" role="list" inert={waiting}>{list.slice(0, shown).map(item => <Station key={item.row.id} item={item} logo={logos[item.row.company]} />)}</ul>
+      <ul className="charge-list" role="list" inert={waiting}>{list.slice(0, shown).map(item => <Station key={item.row.id} item={item} logo={logos.get(item.row.company)} />)}</ul>
       {list.length > shown && !waiting && <button type="button" className="charge-more" onClick={() => setShown(shown + PAGE)}>{s.more}</button>}
       <p className="dash-panel charge-credits">{s.read(formatTime12(found!.answer.at, 'America/New_York'))}<a href="https://dcfctracker.com" target="_blank" rel="noreferrer">DCFC Tracker</a>. {s.drives}<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">{s.osm}</a>{s.by}<a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noreferrer">FOSSGIS</a>. <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noreferrer">{s.fix}</a>. {s.logos}</p>
     </>}

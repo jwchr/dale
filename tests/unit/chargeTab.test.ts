@@ -28,7 +28,9 @@ it('says the price right now and when it changes, on Eastern time', () => {
 it('says a range, a price by the minute, free, unknown and old prices plainly', () => {
   expect(card({ price: 0.64, low: 0.48, top: true, tags: ['Varies by time'] })[0]).toBe('$0.48–$0.64/kWh');
   expect(card({ price: 0.64, top: true }).slice(0, 2)).toEqual(['Up to $0.64/kWh', 'Varies by time']);
-  expect(card({ price: null, perMin: 0.5 })[0]).toBe('$0.50/min');
+  expect(card({ price: 0.5, low: 0.5 })).toEqual(['$0.50/kWh', '', 'Checked Dec 27']); // one price, not a range
+  expect(card({ price: null, perMin: 0.5 })).toEqual(['$0.50/min', '', 'Checked Dec 27']);
+  expect(card({ price: null, perMin: 0.5, seen: '2025-06-02T12:00:00Z' })[2]).toBe('Price from Jun 2, 2025, so it may have changed');
   expect(card({ price: 0 })[0]).toBe('Free');
   expect(card({ price: 0, seen: '2026-05-12T12:00:00Z' }).slice(0, 2)).toEqual(['Free', 'Price from May 12']);
   expect(card({ price: 0.45, low: 0 })[0]).toBe('$0.00–$0.45/kWh');
@@ -60,7 +62,7 @@ it('asks Dale for one place, and tells too often apart from no answer', async ()
   const [url, init] = good.mock.calls[0] as unknown as [URL, RequestInit];
   expect([String(url), init.method, init.body]).toEqual(['https://dale.test/v1/chargers', 'POST', JSON.stringify(question)]); // the place is never in the address
   expect(await askChargers('https://dale.test', question, signal, reply(429, {}))).toBe('busy');
-  for (const bad of [reply(503, {}), reply(200, { rows: 'x' }), vi.fn(async () => { throw new Error('offline'); })]) expect(await askChargers('https://dale.test', question, signal, bad)).toBeUndefined();
+  for (const bad of [reply(503, {}), reply(200, { rows: 'x' }), reply(200, { at: 9e15, rows: [charger(1)] }), vi.fn(async () => { throw new Error('offline'); })]) expect(await askChargers('https://dale.test', question, signal, bad)).toBeUndefined();
 });
 
 it('measures drives on the phone first and asks the server only for the rest', async () => {

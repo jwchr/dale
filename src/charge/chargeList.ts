@@ -41,7 +41,7 @@ export function costNow(r: Charger, now: number): Cost {
     const change = [...times.slice(at + 1), ...times.slice(0, at)].find(([, , other]) => other !== price), says = change && s.next(money(change[2]), hour(change[0])), varies = tags.indexOf(s.varies);
     if (varies >= 0) tags.splice(varies, 1);
     if (says) tags.splice(Math.max(varies, 0), 0, says);
-  } else if (price !== null && (r.low !== null || r.top || r.times.length > 0)) {
+  } else if (price !== null && ((r.low !== null && r.low < price) || r.top || r.times.length > 0)) {
     // Only the range is known, or only the highest price.
     big = r.low !== null && r.low < price ? `${money(r.low)}–${money(price)}` : s.upTo(money(price));
     if (!tags.some(tag => tag.startsWith('Varies'))) tags.unshift(s.varies);
@@ -49,7 +49,7 @@ export function costNow(r: Charger, now: number): Cost {
   if (price === 0) { big = s.free; unit = ''; }
   if (old && (unit || price === 0)) tags.push(s.priceFrom(day(seen, yearOf(seen) !== yearOf(now))));
   if (r.company === 'Tesla' && price !== null) more.unshift(s.tesla);
-  if (seen && (price !== null || more.length)) more.push(old ? `${s.priceFrom(day(seen, true))}, ${s.mayDiffer}` : s.checked(day(seen, false)));
+  if (seen && (price !== null || unit || more.length)) more.push(old ? `${s.priceFrom(day(seen, true))}, ${s.mayDiffer}` : s.checked(day(seen, false)));
   return { big, unit, note: tags.join(' · '), more: more.join('. '), rank: r.closed || price === null ? Infinity : price };
 }
 

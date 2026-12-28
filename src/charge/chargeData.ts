@@ -6,6 +6,8 @@ import { chargerAnswer, CHARGERS_PATH, type Charger, type ChargerAnswer, type Ch
 import { MILE_M, type Spot } from './chargeList';
 
 const ANSWER_WAIT = 15_000, PHONE_MAP_WAIT = 5_000;
+/** The latest time a Date can hold; showing a later one would throw. */
+const LAST_DATE = 8.64e15;
 /** After this the list shows, and says which drives are still missing. */
 export const DRIVES_WAIT = 15_000;
 
@@ -14,7 +16,8 @@ export async function askChargers(api: string, query: ChargerQuery, signal: Abor
     const response = await fetchImpl(new URL(CHARGERS_PATH, api), { method: 'POST', body: JSON.stringify(query), headers: { 'content-type': 'application/json' },
       signal: AbortSignal.any([signal, AbortSignal.timeout(ANSWER_WAIT)]), cache: 'no-store', credentials: 'omit', redirect: 'error' });
     if (response.status === 429) return 'busy';
-    return response.ok ? chargerAnswer(await response.json()) : undefined;
+    const answer = response.ok ? chargerAnswer(await response.json()) : undefined;
+    return answer && answer.at <= LAST_DATE ? answer : undefined;
   } catch { return undefined; }
 }
 
