@@ -4,7 +4,9 @@ const acronyms = new Set([
 ]);
 const smallWords = new Set(['AT', 'OF', 'THE', 'AND', 'TO', 'ON', 'IN', 'BY', 'FOR', 'VIA']);
 
-export function stopNameCase(name: string): string {
+/** NJ Transit ends some stop names with a "#" that means nothing to a rider; it is left off. */
+export function stopNameCase(raw: string): string {
+  const name = raw.replace(/#(?=\s*$)/, '');
   if (/\p{Ll}/u.test(name)) return name;
   let firstWord = true;
   // A word is a run of letters and digits; any other character (space, comma, colon, slash, apostrophe) ends it, so

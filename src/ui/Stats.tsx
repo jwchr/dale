@@ -133,7 +133,7 @@ export function Stats({ api, lang, now, page }: { api: string; lang: Lang; now: 
       <div className="choice-list sm-switch" role="group" aria-label={s.hourTitle}>
         {CHART_REGIONS.map(key => <button key={key} className="chip" aria-pressed={region === key} onClick={() => setRegion(key)}>{s.chartRegions[key]}</button>)}
       </div>
-      {max < 0 ? unavailable : <>
+      {lastBucket < 2 ? <p className="small muted">{s.hourEarly(clockHour(hour(0)))}</p> : max < 0 ? unavailable : <>
         <div className="sm-chart-scroll" ref={chartScroll} tabIndex={0} role="group" aria-label={s.hourTitle}>
           <div className="sm-chart" style={{ '--stats-hours': chart.length } as CSSProperties} role="img"
             aria-label={chart.map((v, i) => `${hourLabel(i)} ${v === null ? s.unavailable : n(v)}`).join(', ')}>

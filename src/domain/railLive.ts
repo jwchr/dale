@@ -54,10 +54,15 @@ export function parseLiveRailBoard(raw: unknown, station: RailBoardCode, now: nu
   return railBoardAt({ state: 'ok', station, receivedAt, stale: false, departures: departures.sort((a, b) => a.scheduledAt - b.scheduledAt) }, now);
 }
 
+/** The home station's board is shown only for the ride in, so trains bound up the Pascack Valley line are left out;
+ * a train with any other destination, or none, stays. */
+const awayFromNewYork = (station: RailBoardCode, destination: string | null) =>
+  (station === 'AS' || station === 'EX') && /^(spring valley|new bridge landing)\b/i.test(destination ?? '');
+
 /** The board as it stands at `now`: age-based staleness and departures that have left, recomputed as the clock moves. */
 export function railBoardAt(board: LiveRailBoard, now: number): LiveRailBoard {
   if (board.state !== 'ok') return board;
-  const departures = board.departures.filter((d) => d.scheduledAt + Math.max(0, d.secondsLate ?? 0) * 1000 + GONE_MS > now);
+  const departures = board.departures.filter((d) => !awayFromNewYork(board.station, d.destination) && d.scheduledAt + Math.max(0, d.secondsLate ?? 0) * 1000 + GONE_MS > now);
   const stale = now - board.receivedAt > RAIL_STALE_MS;
   return stale === board.stale && departures.length === board.departures.length ? board : { ...board, stale, departures };
 }

@@ -1,3 +1,4 @@
+import { spanEnNb, spanEsNb } from './span';
 import type { Lang } from './i18n';
 import { day } from './earlierBusStrings';
 import { walkLength } from './rescueStrings';
@@ -22,7 +23,7 @@ export const trainsHomeStrings = {
       skips: (train: string, connection: boolean, station: string) => `${connection ? 'Connection not stopping' : 'Not stopping'} at ${station} (NJ${NB}Transit): ${train}`,
     },
     delay: { onTime: () => 'On time', late: (min: number) => `${min}${NB}min late`, early: (min: number) => `${min}${NB}min early` },
-    age: (min: number) => `Live train times from NJ Transit, ${min ? `${min}${NB}min ago` : 'less than a minute ago'}`,
+    age: (min: number) => `Live train times from NJ Transit, ${min ? `${spanEnNb(min)} ago` : 'less than a minute ago'}`,
     next: (at: string) => `leaves${NB}${whole(at)}`,
     arrives: (at: string, station: string) => `arrives ${whole(at)} at ${station} station`,
     onFoot: (min: number, metres: number) => `then ${min}${NB}min walk to your stop (${whole(walkLength(metres, 'ft', 'mi'))})`,
@@ -45,7 +46,7 @@ export const trainsHomeStrings = {
       change: (min: number) => `${min}+${NB}min to change`,
       train: (at: string) => `train leaves Hoboken ${whole(at)}`,
       streetAt: (at: string) => `at 33rd St about ${whole(at)}`,
-      source: (min: number) => `PATH times from the Port Authority, ${min}${NB}min ago. Ride times are Dale’s own estimate.`,
+      source: (min: number) => `PATH times from the Port Authority, ${spanEnNb(min)} ago. Ride times are Dale’s own estimate.`,
       estimate: 'PATH times are Dale’s own estimate, not live (from Dec 17 to 23, 2026).',
     },
   },
@@ -62,7 +63,7 @@ export const trainsHomeStrings = {
       skips: (train: string, connection: boolean, station: string) => `${connection ? 'La conexión no para' : 'No para'} en ${station} (NJ${NB}Transit): ${train}`,
     },
     delay: { onTime: () => 'A tiempo', late: (min: number) => `${min}${NB}min de retraso`, early: (min: number) => `${min}${NB}min de adelanto` },
-    age: (min: number) => `Horarios de tren en vivo de NJ Transit, hace ${min ? `${min}${NB}min` : 'menos de un minuto'}`,
+    age: (min: number) => `Horarios de tren en vivo de NJ Transit, hace ${min ? spanEsNb(min) : 'menos de un minuto'}`,
     next: (at: string) => `sale a ${laLas(at).replace(' ', NB)}`,
     arrives: (at: string, station: string) => `llega a ${laLas(at)} a la estación de ${station}`,
     onFoot: (min: number, metres: number) => `luego ${min}${NB}min a pie hasta tu parada (${whole(walkLength(metres, 'pies', 'mi'))})`,
@@ -85,7 +86,7 @@ export const trainsHomeStrings = {
       change: (min: number) => `${min}+${NB}min para cambiar`,
       train: (at: string) => `el tren sale de Hoboken a ${laLas(at)}`,
       streetAt: (at: string) => `en la calle 33 cerca de ${laLas(at)}`,
-      source: (min: number) => `Horarios de PATH de Port Authority, hace ${min}${NB}min. Dale estima los tiempos de viaje.`,
+      source: (min: number) => `Horarios de PATH de Port Authority, hace ${spanEsNb(min)}. Dale estima los tiempos de viaje.`,
       estimate: 'Dale estima los tiempos de PATH, no son en vivo (del 17 al 23 de diciembre de 2026).',
     },
   },
