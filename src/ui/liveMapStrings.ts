@@ -11,7 +11,7 @@ const listed = (parts: Array<[number, string, string]>, locale: string, and: str
 
 export const liveMapStrings = {
   en: {
-    open: 'Live map: every bus', title: 'Live map', zoom: 'Map area', bergen: 'Bergen', north: 'North Jersey', nj: 'All NJ',
+    title: 'Live map', zoom: 'Map area', bergen: 'Bergen', north: 'North Jersey', nj: 'All NJ',
     loading: 'Checking for live vehicles…', none: 'No live vehicles right now.',
     counts: ({ bus, lightrail, train }: Record<FleetKind, number>, source: string, time: string) =>
       `${listed([[bus, 'bus', 'buses'], [lightrail, 'light rail car', 'light rail cars'], [train, 'train', 'trains']], 'en-US', 'and')} live · ${source} · newest\u00a0${time}.`,
@@ -25,7 +25,7 @@ export const liveMapStrings = {
     locale: {},
   },
   es: {
-    open: 'Mapa en vivo: todos los autobuses', title: 'Mapa en vivo', zoom: 'Zona del mapa', bergen: 'Bergen', north: 'Norte de NJ', nj: 'Todo NJ',
+    title: 'Mapa en vivo', zoom: 'Zona del mapa', bergen: 'Bergen', north: 'Norte de NJ', nj: 'Todo NJ',
     loading: 'Buscando vehículos en vivo…', none: 'Ahora mismo no hay vehículos en vivo.',
     counts: ({ bus, lightrail, train }: Record<FleetKind, number>, source: string, time: string) =>
       `${listed([[bus, 'autobús', 'autobuses'], [lightrail, 'vagón de tren ligero', 'vagones de tren ligero'], [train, 'tren', 'trenes']], 'es-US', 'y')} en vivo · ${source} · más reciente\u00a0${time}`,

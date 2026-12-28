@@ -1,7 +1,7 @@
 /** Dale's own route shapes for the live map: a bus on one of them drives along its road between reports, not across lots
  *  (Jeff, Dec 28, 2026: "on its current speed and destination"). NJ Transit's list of every bus names a route, not a trip,
  *  so the shape is the one both of the bus's last two places lie on. Pure and deterministic. */
-import { COAST_MS, spotAt, type Line, type Spot } from './deadReckon';
+import { DRIVE_ENDS_MS, drivenMs, spotAt, type Line, type Spot } from './deadReckon';
 import { distanceM } from './direction';
 import { roadProgress, type RouteGeometry } from './routeDistance';
 import type { Dataset } from './types';
@@ -45,7 +45,7 @@ export function roadBetween(roads: MapRoads | undefined, route: string, from: Sp
   }
   const [road, ...others] = fits;
   if (!road) return;
-  const ahead = road.metersPerMs * COAST_MS;
+  const ahead = road.metersPerMs * drivenMs(DRIVE_ENDS_MS);
   for (let on = 0; others.length && on < ahead;) {
     on = Math.min(on + LOOK_M, ahead);
     const place = spotAt(road.line, road.meters + on);

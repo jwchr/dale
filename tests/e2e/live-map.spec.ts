@@ -13,8 +13,8 @@ const fleet: FleetPacket = {
   ],
 };
 const copy = {
-  en: { open: 'Live map: every bus', title: 'Live map', nj: 'All NJ', count: /2 buses and 1 light rail car live · NJ Transit · newest\s6:58 PM\. Dots keep moving between reports; that part is an estimate\./ },
-  es: { open: 'Mapa en vivo: todos los autobuses', title: 'Mapa en vivo', nj: 'Todo NJ', count: /2 autobuses y 1 vagón de tren ligero en vivo · NJ Transit · más reciente\s6:58\s*p\.\s*m\. Los puntos se siguen moviendo entre reportes; ese movimiento es una estimación\./ },
+  en: { open: 'Map', title: 'Live map', nj: 'All NJ', count: /2 buses and 1 light rail car live · NJ Transit · newest\s6:58 PM\. Dots keep moving between reports; that part is an estimate\./ },
+  es: { open: 'Mapa', title: 'Mapa en vivo', nj: 'Todo NJ', count: /2 autobuses y 1 vagón de tren ligero en vivo · NJ Transit · más reciente\s6:58\s*p\.\s*m\. Los puntos se siguen moviendo entre reportes; ese movimiento es una estimación\./ },
 };
 
 test.use({ serviceWorkers: 'block' });

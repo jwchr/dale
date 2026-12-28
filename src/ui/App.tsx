@@ -57,8 +57,8 @@ import { StopChoice } from './StopChoice';
 import { StopSign } from './StopSign';
 import { TourGuide } from './TourGuide';
 import { NearMe } from './NearMe';
-import { ArrowRight, BetaPill, GpsSign, BusIcon, MapIcon, RescueIcon, DirectionPanel, FilterIcon, Pin, MinutesTile, StatusPill, TabBar, type DirectionChoice, type Tab } from './Dashboard';
-import { liveMapStrings } from './liveMapStrings';
+import { OpenLiveMap } from './openLiveMap';
+import { ArrowRight, BetaPill, GpsSign, BusIcon, RescueIcon, DirectionPanel, FilterIcon, Pin, MinutesTile, StatusPill, TabBar, type DirectionChoice, type Tab } from './Dashboard';
 import { HomeConnection } from './HomeConnection';
 import { stopLabel } from './StripMap';
 import type { VehicleObservation } from '../domain/lock';
@@ -507,7 +507,7 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
     if (s.name === 'home') return [s];
     const top = st[st.length - 1]!;
     // Tapping Settings (or search, or the guide) again while already there does not stack copies.
-    if (top.name === s.name && ['settings', 'about', 'data', 'stats', 'storm', 'search', 'guide', 'penn', 'car', 'charge', 'schedules', 'gates'].includes(s.name)) return st;
+    if (top.name === s.name && ['settings', 'about', 'data', 'stats', 'storm', 'search', 'guide', 'penn', 'car', 'charge', 'live-map', 'schedules', 'gates'].includes(s.name)) return st;
     // Keep the history short, but never drop home at the bottom: Back must always lead home.
     return st.length >= 20 ? [st[0]!, ...st.slice(2), s] : [...st, s];
   };
@@ -723,9 +723,10 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
 
   // With no saved trip, Find a stop is the way to start, so it keeps its words there.
   const toolbar = <div className={`home-toolbar${!stormApi ? '' : favorites.length ? ' four-tabs' : ' four-tabs-words'}`}><TravelModeSelector
-    mode={screen.name === 'penn' ? 'train' : screen.name === 'car' || screen.name === 'charge' ? screen.name : 'bus'} t={t} live={!!stormApi} onChange={(mode) => {
+    mode={screen.name === 'penn' ? 'train' : screen.name === 'car' || screen.name === 'charge' ? screen.name : screen.name === 'live-map' ? 'map' : 'bus'} t={t} live={!!stormApi} onChange={(mode) => {
       if (mode === 'train') { journey.selectMode('train'); setScreen({ name: 'penn', railOnly: true }); }
       else if (mode === 'car' || mode === 'charge') setScreen({ name: mode });
+      else if (mode === 'map') setScreen({ name: 'live-map' });
       else if (screen.name !== 'home') setScreen({ name: 'home' });
     }} />{screen.name !== 'charge' && <button className="find-stop" onClick={() => setScreen({ name: 'search' })}>
       <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5" /></svg>
@@ -755,8 +756,8 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
       {ds.meta.demo && <div className="demo-banner" role="note">{t.demoBanner}{demoInAddress() && <> <a className="link demo-leave" href={leaveDemoHref()}>{t.leaveDemo}</a></>}</div>}
       <FeedStatus ctx={ctx} />
       {ds.meta.transcribed && isNjtHoliday(localYmd(now, tz)) && <p className="status-line" data-level="warn" role="note">{t.holidayToday}</p>}
-      <main className={screen.name === 'live-map' ? 'live-map-main' : undefined}>
-        {(screen.name === 'home' || screen.name === 'car' || screen.name === 'charge' || (screen.name === 'penn' && screen.railOnly)) && toolbar}
+      <main className={screen.name === 'live-map' ? 'live-map-main' : undefined}><OpenLiveMap value={LIVE_API ? () => setScreen({ name: 'live-map' }) : undefined}>
+        {(screen.name === 'home' || screen.name === 'car' || screen.name === 'charge' || screen.name === 'live-map' || (screen.name === 'penn' && screen.railOnly)) && toolbar}
         {resumable && !activeLock && <aside className="lock-return" role="note">
           <p>{t.busLock.resumePrompt(formatTime12(resumable.dep.departs, tz, settings.lang), routeLabel(resumable.dep.route.shortName, t.gateTurnpikeExpress), stopName(resumable.dep.pattern.stopIds[resumable.dep.stopIndex]!))}</p>
           <div className="row-between">
@@ -787,7 +788,6 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
             onAllDay={(leg, title) => setScreen({ name: 'timetable', leg, title })}
             onDeparture={(dep, leg) => setScreen({ name: 'departure', dep, leg })}
             onLocation={hasStopLocations(ds) ? () => setScreen({ name: 'search', nearMe: true }) : undefined}
-            onLiveMap={LIVE_API ? () => setScreen({ name: 'live-map' }) : undefined}
             onRescue={(leg, label, usualRouteId) => {
               const rescue: RescueScreen = { name: 'rescue', fromStopId: leg.fromStopId, homeStopId: leg.toStopId, label, ...(usualRouteId ? { usualRouteId } : {}) };
               setScreen(NY_NOW && hasStopLocations(ds) && isNyTerminal(ds.stops.find(s => s.id === leg.toStopId)?.terminal) ? { name: 'ny-now', rescue } : rescue);
@@ -892,7 +892,7 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
             badge={(routeId) => <RouteBadge ds={ds} routeId={routeId} />} onPenn={activeLock && (() => setScreen({ name: 'penn' }))}
             onOpen={(o) => setScreen({ name: 'departure', dep: o.dep, leg: { fromStopId: o.boardStopId, toStopId: o.alightStopId, routeIds: [] } })} />
         )}
-      </main>
+      </OpenLiveMap></main>
       {screen.name !== 'about' && screen.name !== 'live-map' && activeTab !== 'household' && <SourceFooter t={t} demo={ds.meta.demo} onAbout={() => setScreen({ name: 'about' })}
         note={screen.name === 'storm' ? stormStrings[settings.lang].footer : screen.name === 'car' ? carStrings[settings.lang].footer : screen.name === 'charge' ? t.footerCharge : undefined}
         links={screen.name === 'home' ? [...(stormApi ? [[stormStrings[settings.lang].title, () => setScreen({ name: 'storm' })] as const] : []),
@@ -1028,7 +1028,7 @@ function useLiveDepartureLookup(ds: Dataset, requests: ReturnType<typeof request
   return { live, reports, evidence, heardAt: lastHeardAt };
 }
 
-function Home({ ctx, favorites, count, setFavorites, reversedIds, toggleReversed, onGuide, onChoose, onAllDay, onDeparture, onRescue, printedCommutes = [], onFind, onMoveDone, onLocation, onLiveMap, homebound }: {
+function Home({ ctx, favorites, count, setFavorites, reversedIds, toggleReversed, onGuide, onChoose, onAllDay, onDeparture, onRescue, printedCommutes = [], onFind, onMoveDone, onLocation, homebound }: {
   /** The phone is in New York, so the first trip shows the buses home with no direction buttons (D97). */
   homebound: boolean;
   ctx: Ctx; favorites: Favorite[]; count: number; setFavorites: (fn: (l: Favorite[]) => Favorite[]) => void;
@@ -1040,8 +1040,6 @@ function Home({ ctx, favorites, count, setFavorites, reversedIds, toggleReversed
   printedCommutes?: string[]; onFind?: () => void; onMoveDone?: () => void;
   /** "Use my location": opens Find a stop and asks for the position there. Absent when stops have no coordinates. */
   onLocation?: (() => void) | undefined;
-  /** Opens the live map of every reporting bus (D117: it opens from the Dashboard). */
-  onLiveMap?: (() => void) | undefined;
 }) {
   const { t, ds, now } = ctx;
   const [editing, setEditing] = useState(false);
@@ -1097,7 +1095,7 @@ function Home({ ctx, favorites, count, setFavorites, reversedIds, toggleReversed
         </div>
       </section>}
       {/* The first saved trip is the dashboard from the mock-up (#101); the others keep their cards below it. */}
-      <div className="fav-primary">{card(favorites[0]!, 0, { onLocation, gps: gpsFor, onToggleEdit: () => setEditing(e => !e), onLiveMap, homebound })}</div>
+      <div className="fav-primary">{card(favorites[0]!, 0, { onLocation, gps: gpsFor, onToggleEdit: () => setEditing(e => !e), homebound })}</div>
       {favorites.length > 1 && <>
         <h2 className="dash-other-title">{t.dash.otherTrips}</h2>
         <ol className="fav-list">
@@ -1135,7 +1133,7 @@ function HighwayPlace({ place, label, end, t, onCity, onStop }: { place: { name:
 
 /** Saved commute presentation preserves the selected direction, departure and existing trip actions. */
 /** What only the first card gets: the near-me shortcut, map GPS and the control for editing saved trips. */
-interface DashboardParts { homebound: boolean; onLocation?: (() => void) | undefined; gps: (d: Departure, toStopId: string) => VehicleObservation | undefined; onToggleEdit: () => void; onLiveMap?: (() => void) | undefined }
+interface DashboardParts { homebound: boolean; onLocation?: (() => void) | undefined; gps: (d: Departure, toStopId: string) => VehicleObservation | undefined; onToggleEdit: () => void }
 
 function boardCountdown(ctx: Ctx, dep: Departure, live: DepartureEvidence | undefined) {
   const { t, now } = ctx;
@@ -1396,7 +1394,6 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, updatedAt, evidence
               : <ul className="deps dep-boards">{rows.map(boardItem)}</ul>}
             {leg && !legGone && <EarlierBuses onOpen={ctx.openEarlier} onChase={ctx.chaseEarlier} ds={ds} stop={leg.fromStopId} toStop={leg.toStopId} routeIds={leg.routeIds} lang={ctx.lang} now={now} api={LIVE_API} />}
             {leg && !legGone && <button type="button" className="dash-fullday" onClick={() => onAllDay(leg, title)}><BusIcon /><span>{d.fullDay}</span><ArrowRight /></button>}
-            {dash.onLiveMap && <button type="button" className="dash-fullday" onClick={dash.onLiveMap}><MapIcon /><span>{liveMapStrings[ctx.lang].open}</span><ArrowRight /></button>}
             {/* "Get me home" right under the buses, not deep in Your trip where it went unnoticed (#32 step 3). */}
             {leg && to && <button type="button" className="dash-fullday dash-rescue rescue-chip" onClick={() => onRescue(leg, to.terminal ? 'other' : 'home', leg.routeIds.length === 1 ? leg.routeIds[0] : undefined)}>
               <RescueIcon /><span><ButtonLabel translate={other => nyNowLabel(to.terminal, other, hasStopLocations(ds))}>{nyNowLabel(to.terminal, t, hasStopLocations(ds))}</ButtonLabel></span><ArrowRight /></button>}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { coastMs, type Line } from '../../src/domain/deadReckon';
+import { drivenMs, type Line } from '../../src/domain/deadReckon';
 import type { FleetPacket, FleetVehicle } from '../../src/domain/fleet';
 import { fleetBearing, fleetMotion, startFleetMotion } from '../../src/domain/fleetMotion';
 import { mapRoads, roadBetween } from '../../src/domain/mapRoads';
@@ -56,7 +56,7 @@ it('drives a bus round the corner with its road, starting exactly at its report,
   expect(reported!.lat).toBeCloseTo(second.lat, 8);
   expect(reported!.lon).toBeCloseTo(second.lon, 8);
   expect(fleetBearing(motion.get('mock-a'), now)).toBeCloseTo(0, 0);
-  const later = now + 30_000, on = 900 + 0.01 * coastMs(30_000), [turned] = fleetMotion(motion, later);
+  const later = now + 30_000, on = 900 + 0.01 * drivenMs(30_000), [turned] = fleetMotion(motion, later);
   expect(turned!.lat).toBeCloseTo(CORNER, 6);
   expect(turned!.lon).toBeCloseTo(at(on).lon + 0.0001, 5);
   expect(fleetBearing(motion.get('mock-a'), later)).toBeCloseTo(90, 0);
@@ -73,5 +73,5 @@ it('goes straight when the road would take more than a bus\'s top speed', () => 
   const packet = (lat: number, when: number): FleetPacket => ({ v: 1, source: 'NJ Transit', sourceAt: when, receivedAt: when, vehicles: [{ key: 'mock-a', kind: 'bus', route: '165', at: when, lat, lon: -74 }] });
   const first = packet(40.8, START), second = packet(40.8 + 900 / LAT, START + 30_000), roads = new Map([['165', [winding]]]);
   expect(roadBetween(roads, '165', first.vehicles[0]!, second.vehicles[0]!, 30_000)).toBeDefined();
-  expect(startFleetMotion(first, second, START + 30_000, undefined, [], roads).get('mock-a')).toMatchObject({ velocity: {}, road: undefined });
+  expect(startFleetMotion(first, second, START + 30_000, undefined, [], roads).get('mock-a')).toMatchObject({ step: {}, road: undefined });
 });

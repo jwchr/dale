@@ -640,7 +640,7 @@ test('street map of the ride: self-hosted OpenStreetMap, read in pieces from Dal
   const map = dialog.getByRole('region', { name: /^Street map of the trip\. Next stop/ });
   await expect(map.locator('.maplibregl-canvas')).toBeVisible({ timeout: 15_000 });
   await expect(map).toContainText('OpenStreetMap');
-  await expect(dialog).toContainText("The line is drawn stop to stop, not along the bus's exact streets");
+  await expect(dialog).toContainText("Map data © OpenStreetMap contributors");
   await expect.poll(() => ranges.length, { timeout: 15_000 }).toBeGreaterThan(0);
   expect(ranges.every((s) => s === 206)).toBe(true);
   // Nothing is fetched from any other site: no tile company sees the map.

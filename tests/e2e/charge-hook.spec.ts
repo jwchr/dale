@@ -25,21 +25,21 @@ const modes = (page: Page) => page.getByRole('navigation', { name: j.compare });
 const tab = (page: Page, name: string) => modes(page).getByRole('button', { name, exact: true });
 const find = (page: Page) => page.getByRole('button', { name: t.findStop, exact: true });
 
-for (const font of fonts) test(`four tabs and Find a stop fit one row on every width, with the words where there is room${font && ', in a wide font'}`, async ({ page }) => {
+for (const font of fonts) test(`five tabs and Find a stop fit one row on every width, with the words where there is room${font && ', in a wide font'}`, async ({ page }) => {
   await open(page, true, font);
-  await expect(modes(page).getByRole('button')).toHaveText([j.busMode, j.trainMode, j.carMode, j.chargeMode]);
-  for (const width of [1280, 480, 412, 390, 384, 360, 320]) {
+  await expect(modes(page).getByRole('button')).toHaveText([j.busMode, j.trainMode, j.carMode, j.chargeMode, j.mapMode]);
+  for (const width of [1280, 640, 480, 412, 390, 384, 360, 320]) {
     await page.setViewportSize({ width, height: 780 });
     const boxes = await page.locator('.home-toolbar button').evaluateAll(all => all.map(b => { const r = b.getBoundingClientRect(); return { left: r.left, right: r.right, middle: r.top + r.height / 2, height: r.height, width: r.width, fits: b.scrollWidth <= b.clientWidth + 1 }; }));
-    expect(boxes).toHaveLength(5);
+    expect(boxes).toHaveLength(6);
     for (const [i, box] of boxes.entries()) {
       expect(Math.abs(box.middle - boxes[0]!.middle), `button ${i} at ${width}`).toBeLessThan(2);
       expect(box.height).toBeGreaterThanOrEqual(44);
       expect(box.fits, `button ${i} at ${width}`).toBe(true);
       if (i) expect(box.left).toBeGreaterThanOrEqual(boxes[i - 1]!.right - 1);
     }
-    expect(boxes[4]!.width).toBeGreaterThanOrEqual(44);
-    expect((await page.locator('.find-stop-words').boundingBox())!.width > 60, `words at ${width}`).toBe(width >= 480);
+    expect(boxes[5]!.width).toBeGreaterThanOrEqual(44);
+    expect((await page.locator('.find-stop-words').boundingBox())!.width > 60, `words at ${width}`).toBe(width >= 640);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   }
   await page.clock.resume();
@@ -48,14 +48,15 @@ for (const font of fonts) test(`four tabs and Find a stop fit one row on every w
   await expect(page.locator('.home-toolbar')).toHaveCount(0);
 });
 
-for (const font of fonts) test(`a rider with no saved stop still reads the words Find a stop${font && ', in a wide font'}`, async ({ page }) => {
+for (const font of fonts) test(`a rider with no saved stop still reads the words Find a stop where they fit${font && ', in a wide font'}`, async ({ page }) => {
   await open(page, false, font);
   await expect(find(page)).toBeVisible();
   for (const width of [412, 390, 360, 320]) {
     await page.setViewportSize({ width, height: 780 });
     const words = (await page.locator('.find-stop-words').boundingBox())!;
-    expect(words.width, `words at ${width}`).toBeGreaterThan(60);
-    expect(words.height, `one line at ${width}`).toBeLessThan(30);
+    // Beside five tabs the words take two lines; on the narrowest phones the magnifier stands in.
+    if (width >= 360) { expect(words.width, `words at ${width}`).toBeGreaterThan(28); expect(words.height, `two lines at ${width}`).toBeLessThan(44); }
+    else expect((await find(page).boundingBox())!.width, `magnifier at ${width}`).toBe(44);
     const bus = (await tab(page, j.busMode).boundingBox())!, stop = (await find(page).boundingBox())!;
     if (width >= 360) expect(Math.abs(bus.y + bus.height / 2 - stop.y - stop.height / 2), `one row at ${width}`).toBeLessThan(2);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

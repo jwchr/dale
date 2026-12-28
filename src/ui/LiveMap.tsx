@@ -347,9 +347,8 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
     setPick(undefined);
     map.current?.easeTo({ bearing: 0, pitch: PITCH, zoom: Math.min(map.current.getZoom(), 15.5), duration: reduced ? 0 : 900 });
   }
-  // Speed is what the bus covered between its last two different reported positions.
-  const speed = picked && tracks.current.get(picked.key)?.velocity;
-  const mph = speed ? Math.hypot(speed.lat, speed.lon * Math.cos(picked.lat * Math.PI / 180)) * 111_320 * 1000 * 2.23694 : undefined;
+  // Speed is its average over the last two minutes, the one it is drawn moving at.
+  const track = picked && tracks.current.get(picked.key), mph = track?.step && track.metersPerMs * 1000 * 2.23694;
 
   return <section className="card live-map">
     <h1>{s.title}</h1>

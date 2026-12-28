@@ -351,7 +351,7 @@ test('CodeRabbit #368: a last speed older than the last spot names its own time'
 });
 
 // Screenshot review of #368: at 150% text the Spanish map key split onto two lines with its dots out of line.
-// Each dot stays beside its own words, stacked items keep their dots lined up on the left, and nothing spills sideways.
+// Each mark stays beside its own words, stacked items keep their marks lined up (by their middles: the marks differ in size), and nothing spills sideways.
 for (const width of [320, 390]) for (const scale of [150, 200]) test(`map key stays tidy with ${scale}% text at ${width} px (es, GPS quiet)`, async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });
   const state = await setup(page, 'es'), check = page.locator('.bus-check');
@@ -364,16 +364,17 @@ for (const width of [320, 390]) for (const scale of [150, 200]) test(`map key st
   await expect(key).toContainText('Visto aquí por última vez');
   const items = await key.locator('.bus-check-keyitem').evaluateAll(els => els.map(el => {
     const dot = el.querySelector('.bus-check-key')!.getBoundingClientRect(), box = el.getBoundingClientRect();
-    return { dotLeft: dot.left, dotMid: dot.top + dot.height / 2, top: box.top, bottom: box.bottom, left: box.left, right: box.right };
+    return { dotLeft: dot.left + dot.width / 2, dotMid: dot.top + dot.height / 2, top: box.top, bottom: box.bottom, left: box.left, right: box.right };
   }));
-  expect(items).toHaveLength(2);
+  // The rider's bus, another bus, the rider's stop, another stop: each as the map draws it.
+  expect(items).toHaveLength(4);
   const keyBox = (await key.boundingBox())!;
   for (const it of items) {
     expect(it.dotMid, 'dot sits within its own item').toBeGreaterThan(it.top);
     expect(it.dotMid).toBeLessThan(it.bottom);
     expect(it.right, 'item stays inside the key').toBeLessThanOrEqual(keyBox.x + keyBox.width + 0.5);
   }
-  if (items[1].top >= items[0].bottom - 1) expect(Math.abs(items[1].dotLeft - items[0].dotLeft), 'stacked dots line up').toBeLessThanOrEqual(0.5);
+  if (items[1].top >= items[0].bottom - 1) expect(Math.abs(items[1].dotLeft - items[0].dotLeft), 'stacked marks line up').toBeLessThanOrEqual(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await key.screenshot({ path: `test-results/bus-check-mapkey-es-${width}-${scale}.png` });
 });
@@ -422,4 +423,41 @@ for (const lang of ['en', 'es'] as const) test(`past trips for a bus boarded whe
   expect(asked.every(q => isDestination(q) || (q.get('stop') === '1' && ['07:00', '24:10'].includes(q.get('sched') ?? '')))).toBe(true);
   const note = lang === 'en' ? `At ${c.name}, where you get off.` : `En ${c.name}, donde se baja.`;
   await expect(page.locator('.bus-check-hist').getByText(note)).toBeVisible();
+});
+
+// Jeff, Dec 28, 2026: "It just stops, I guess, at the last GPS. And then when it gets a new reading, then it races to the
+// next spot. That's not the idea. It should remain in constant motion."
+test('the bus on the page keeps moving along its road, through new reports early and late', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  const state = await setup(page, 'en'), map = page.locator('.bus-check-map .route-map');
+  await expect(map).toHaveAttribute('data-bus-at', /./, { timeout: 15000 });
+  const share = async () => {
+    const [lat, lon] = (await map.getAttribute('data-bus-at'))!.split(',').map(Number) as [number, number];
+    const f = (lat - a.lat!) / (b.lat! - a.lat!), on = at(f);
+    expect(distanceM({ lat, lon }, on), 'off the road').toBeLessThan(3);
+    return f;
+  };
+  const report = async (fraction: number) => {
+    state.now += 30_000; state.observedAt += 30_000; Object.assign(state, at(fraction));
+    const poll = page.waitForResponse(r => r.url().includes('/v1/departures?')); await page.clock.fastForward(4_000); await poll;
+  };
+  for (const f of [0.43, 0.46, 0.49]) { await page.clock.fastForward(26_000); await report(f); }
+  let last = await share(); const steps: number[] = [];
+  // About 0.001 of the way a second; the reports then come in behind and ahead of that.
+  for (const f of [0.505, 0.55, 0.575]) {
+    for (let s = 0; s < 13; s++) { await page.clock.fastForward(2_000); const next = await share(); steps.push((next - last) / 0.002); last = next; }
+    await report(f); last = await share();
+  }
+  expect(Math.min(...steps), 'stopped or backed up').toBeGreaterThan(0.2);
+  expect(Math.max(...steps), 'raced').toBeLessThan(2);
+});
+
+test('the bus page and the Map tab both lead to the map of every bus', async ({ page }) => {
+  await setup(page, 'en');
+  await page.locator('.bus-check-map').getByRole('button', { name: strings.en.maps.every, exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Map', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Bus', exact: true }).click();
+  await expect(page.locator('.deps li[data-trip-instance="T1@20261104"]')).toBeVisible();
+  await page.getByRole('button', { name: 'Map', exact: true }).click();
+  await expect(page.locator('.live-map')).toBeVisible();
 });

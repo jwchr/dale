@@ -4,6 +4,7 @@ import { LIVE_ANSWERED_AT_HEADER } from '../domain/serverClock';
 import { departureKey, MAX_DEPARTURE_QUERIES, parseDepartureBatch, type DepartureBatch, type DepartureRequest } from '../domain/liveDepartures';
 import { onlyByCorrection } from '../domain/holidayCorrections';
 import type { Dataset } from '../domain/types';
+import { remember } from './useRide';
 
 /** `carried`: an older answer kept for the rows it covers while the new request is on its way. */
 type Result = { key: string; state: 'checking' | 'available' | 'unavailable'; batch?: DepartureBatch; carried?: boolean };
@@ -42,6 +43,8 @@ export function useLiveDepartures(ds: Dataset, requests: DepartureRequest[], api
         // Judge the answer at the moment its body finished arriving, not when the headers came (Codex review of #455).
         const renderedAt = liveNow(clock.current);
         const batch = parseDepartureBatch(payload, ds, queries, renderedAt);
+        // A bus opened from the list then keeps the speed its last reports already gave (Jeff, Dec 28, 2026).
+        for (const { gps } of batch.items) if (gps) remember(gps.tripInstanceId, [gps]);
         if (active === ctl) setResult({ api: source, ds, key, state: 'available', batch });
       } catch { if (active === ctl) setResult({ api: source, ds, key, state: 'unavailable' }); }
       finally {

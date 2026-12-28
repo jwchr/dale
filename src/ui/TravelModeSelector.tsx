@@ -2,12 +2,12 @@ import { ButtonLabel } from './BilingualButtons';
 import type { Ref } from 'react';
 import type { Strings } from './i18n';
 
-export type TravelMode = 'bus' | 'train' | 'car' | 'charge';
+export type TravelMode = 'bus' | 'train' | 'car' | 'charge' | 'map';
 
 /** Original vehicle silhouettes, not agency logos. Native buttons retain Enter/Space support. */
 export function TravelModeSelector({ mode, onChange, t, trainRef, live = false }: {
   mode: TravelMode; onChange: (mode: TravelMode) => void; t: Strings; trainRef?: Ref<HTMLButtonElement>;
-  /** Car and Charge are all live readings, so they are offered only where Dale's server can be asked. */
+  /** Car, Charge and Map are all live readings, so they are offered only where Dale's server can be asked. */
   live?: boolean;
 }) {
   return <nav className="travel-mode" aria-label={t.journey.compare}>
@@ -31,6 +31,10 @@ export function TravelModeSelector({ mode, onChange, t, trainRef, live = false }
     {live && <button type="button" aria-pressed={mode === 'charge'} onClick={() => onChange('charge')}>
       <svg className="bolt" viewBox="12 0 24 30" aria-hidden="true" focusable="false"><path d="M27 1 13 17h9l-2 12 15-17h-9Z" fill="currentColor" /></svg>
       <span><ButtonLabel translate={other => other.journey.chargeMode}>{t.journey.chargeMode}</ButtonLabel></span>
+    </button>}
+    {live && <button type="button" aria-pressed={mode === 'map'} onClick={() => onChange('map')}>
+      <svg viewBox="4 0 40 30" aria-hidden="true" focusable="false"><path d="M7 7 18 3l12 4 11-4v20l-11 4-12-4-11 4ZM18 3v20M30 7v20" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinejoin="round" /></svg>
+      <span><ButtonLabel translate={other => other.journey.mapMode}>{t.journey.mapMode}</ButtonLabel></span>
     </button>}
   </nav>;
 }
