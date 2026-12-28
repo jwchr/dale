@@ -1,0 +1,27 @@
+name: TRANSCOM road speed check
+# Manual, reviewed main only. Never expose credentials to a PR, Pages build or published artifact.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: transcom-check
+  cancel-in-progress: false
+jobs:
+  look:
+    if: github.ref == 'refs/heads/main' && github.repository == 'jwchr/dale'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Sign in once and list the roads that have speeds (no token or speed logged)
+        run: node scripts/check-transcom.mjs
+        env:
+          TRANSCOM_USERNAME: ${{ secrets.TRANSCOM_USERNAME }}
+          TRANSCOM_PASSWORD: ${{ secrets.TRANSCOM_PASSWORD }}
