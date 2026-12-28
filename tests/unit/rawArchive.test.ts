@@ -25,6 +25,7 @@ import { GhostOriginals, originalsCursor } from '../../worker/ghost-originals';
 import { readFileSync } from 'node:fs';
 // @ts-expect-error The Node CLI is an untyped JavaScript entry point.
 import { drill } from '../../scripts/raw-drill.mjs';
+import type { CrossingKey, ForecastResponse } from '../../src/domain/crossingForecast';
 import { LATEST_GROUPS, type LatestResponse } from '../../src/domain/latestReadings';
 const databases: DatabaseSync[] = [];
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); for (const db of databases.splice(0)) db.close(); });
@@ -2167,12 +2168,20 @@ describe('raw collection through the bus Worker', () => {
   it('serves the crossing forecast through the normal router, with no query, and nothing but totals', async () => {
     const h = await service(true, false, true, null, undefined, false, false, true, true);
     const router = createRouter(ds);
-    const read = (query = '', method = 'GET') =>
-      router.fetch(new Request('https://test/v1/crossing-forecast' + query, { method, headers: { origin: 'https://jwchr.github.io' } }), h.env);
+    const read = (query = '', method = 'GET', version = 'v2') =>
+      router.fetch(new Request(`https://test/${version}/crossing-forecast${query}`, { method, headers: { origin: 'https://jwchr.github.io' } }), h.env);
     const response = await read();
     expect(response.status).toBe(200);
     expect(response.headers.get('cache-control')).toBe('public, max-age=1800');
-    expect(Object.keys(await response.json() as object).sort()).toEqual(['at', 'crossings', 'dates', 'from', 'to', 'v']);
+    const body = await response.json() as ForecastResponse;
+    expect(Object.keys(body).sort()).toEqual(['at', 'crossings', 'dates', 'from', 'to', 'v']);
+    expect(body.v).toBe(2);
+    // An app from before Dec 28, 2026 still gets its half hours.
+    const old = await (await read('', 'GET', 'v1')).json() as ForecastResponse;
+    expect(old).toMatchObject({ v: 1, from: body.from, to: body.to });
+    expect(Object.keys(old.crossings)).toEqual(Object.keys(body.crossings));
+    for (const [key, week] of Object.entries(body.crossings)) expect(old.crossings[key as CrossingKey]!.map(day => [day.length, day[34]])).toEqual(week.map(day => [48, day[17 * 12]]));
+    expect((await read('?day=1', 'GET', 'v1')).status).toBe(400);
     expect((await read('?day=1')).status).toBe(400);
     expect((await read('', 'POST')).status).toBe(405);
     expect(h.urls).toEqual([]);
