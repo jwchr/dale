@@ -11,6 +11,14 @@ export function onTimeState(scheduledMs: number, liveMs: number): { state: OnTim
   return { state: minutes >= 10 ? 'very-late' : 'late', minutes };
 }
 
+/** When a late bus gets there with no live time for it yet: the timetable's time plus how late NJ Transit has it at the
+ * rider's stop, marked as an estimate. A bus an hour late was still shown arriving on time (seen Dec 28, 2026). An early
+ * bus keeps the timetable's time, since it may wait along the way. */
+export function lateArrival<T extends { at: number; estimated: boolean }>(arrival: T | undefined, scheduledBoarding: number, liveBoarding: number | undefined): T | undefined {
+  if (!arrival || liveBoarding === undefined || !['late', 'very-late'].includes(onTimeState(scheduledBoarding, liveBoarding).state)) return arrival;
+  return { ...arrival, at: arrival.at + liveBoarding - scheduledBoarding, estimated: true };
+}
+
 function bucketAtRank(buckets: readonly ConfidenceBucket[], rank: number): ConfidenceBucket | undefined {
   let cumulative = 0;
   for (const bucket of buckets) {
