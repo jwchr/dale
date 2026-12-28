@@ -64,7 +64,21 @@ test('the Charge tab opens, and phone Back returns to the bus page', async ({ pa
   await tab(page, j.chargeMode).focus(); await page.keyboard.press('Enter');
   await expect(tab(page, j.chargeMode)).toHaveAttribute('aria-pressed', 'true');
   await expect(find(page)).toHaveCount(0);
+  // The tab credits its own sources, so Dale's line under it names no NJ Transit data.
+  await expect(page.locator('footer.foot > span').first()).toHaveText(t.footerCharge);
   await page.goBack();
   await expect(tab(page, j.busMode)).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('.dep').first()).toBeVisible();
+});
+
+test('About & sources says what the Charge tab sends, and the icons wait for the tab', async ({ page, request }) => {
+  await open(page);
+  await page.locator('footer.foot').getByRole('button', { name: t.aboutSources }).click();
+  await expect(page.getByText(t.chargePrivacy)).toBeVisible();
+  // The service worker's second list is what every phone downloads at install.
+  const lists = [...(await (await request.get('/sw.js')).text()).matchAll(/\[((?:"assets\/[^"]+",?)+)\]/g)].map(m => m[1]!);
+  expect(lists).toHaveLength(2);
+  expect(lists[0]).toContain('assets/logos-');
+  expect(lists[1]).toContain('assets/ChargeTab-');
+  expect(lists[1]).not.toContain('assets/logos-');
 });

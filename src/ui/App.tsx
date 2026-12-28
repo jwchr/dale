@@ -894,7 +894,7 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
         )}
       </main>
       {screen.name !== 'about' && screen.name !== 'live-map' && activeTab !== 'household' && <SourceFooter t={t} demo={ds.meta.demo} onAbout={() => setScreen({ name: 'about' })}
-        note={screen.name === 'storm' ? stormStrings[settings.lang].footer : screen.name === 'car' ? carStrings[settings.lang].footer : undefined}
+        note={screen.name === 'storm' ? stormStrings[settings.lang].footer : screen.name === 'car' ? carStrings[settings.lang].footer : screen.name === 'charge' ? t.footerCharge : undefined}
         links={screen.name === 'home' ? [...(stormApi ? [[stormStrings[settings.lang].title, () => setScreen({ name: 'storm' })] as const] : []),
           ...(LIVE_API ? [[t.stats.title, () => setScreen({ name: 'stats' })] as const] : []),
           [dataStrings[settings.lang].title, () => setScreen({ name: 'data' })]] : []} />}
@@ -2041,6 +2041,7 @@ function AboutSources({ ds, t, lang, tz, now, historyCount, onClearHistory }: {
       {!ds?.meta.demo && (liveMode || LIVE_API) && <a className="link" href={sourceHref(!liveMode)}>{liveMode ? t.live.backup : t.live.open}</a>}
       <h2>{t.dataSource}</h2>
       {NY_NOW && <p className="small">{t.nyNow.privacy}</p>}
+      {LIVE_API && !ds?.meta.demo && <p className="small">{t.chargePrivacy}</p>}
       {CONTACT_EMAIL && <p className="small">{t.nyNow.contact}{' '}<a className="link" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a></p>}
       {ds?.meta.realtime && <p className="small">{t.live.source}</p>}
       {ds && <p className="small">{ds.meta.source} · {ds.meta.feedVersion}</p>}
