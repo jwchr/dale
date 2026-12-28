@@ -62,6 +62,22 @@ describe('compact next express', () => {
     expect(nextExpress(ds, query, shown, now, 0, late(5))?.tripId).toBe('express');
     expect(nextExpress(ds, query, shown, now, 0, late(30))?.tripId).toBe('later-express');
   });
+  it('keeps an express due a minute ago while NJ Transit has it running late, for a trip saved with the locals alone', () => {
+    const ds = expressDataset(), locals = { ...query, routeIds: ['R165'] }, shown = rows(ds);
+    const due = upcomingExpresses(ds, locals, now)[0]!.departs, at = due + 60_000;
+    const live = (min: number) => (d: Departure): DepartureEvidence | undefined => d.tripId === 'express' && d.departs === due
+      ? { kind: 'live', boarding: { stopIndex: d.stopIndex, at: due + min * 60_000, observedAt: at, kind: 'departure' } } : undefined;
+    expect(nextExpress(ds, locals, shown, at, 0, live(10))?.departs).toBe(due);
+    // It has to be reachable by its live time, and with no live time it is gone.
+    expect(nextExpress(ds, locals, shown, at, 20, live(10))?.departs).toBeGreaterThan(due);
+    expect(nextExpress(ds, locals, shown, at)?.departs).toBeGreaterThan(due);
+    const asked = upcomingRequests(ds, [{ leg: { toStopId: 'PABT' }, set: { ahead: [], candidates: [], expresses: upcomingExpresses(ds, locals, at) } }], at);
+    expect(asked.map(r => r.tripId)).toEqual(['express']);
+    // At most the last four, two hours back.
+    ds.trips.push(...Array.from({ length: 20 }, (_, i) => ({ ...ds.trips[3]!, id: 'gone-' + i, times: ds.trips[3]!.times.map((t) => t - (i + 1) * 600) })));
+    expect(upcomingExpresses(ds, locals, at).filter(d => d.departs < at).map(d => d.tripId)).toEqual(['gone-2', 'gone-1', 'gone-0', 'express']);
+    expect(upcomingExpresses(ds, locals, due + 3 * 3600_000).some(d => d.departs <= due)).toBe(false);
+  });
   it('asks NJ Transit about an express due within two hours, after the listed buses, once', () => {
     const ds = expressDataset(), shown = rows(ds), expresses = upcomingExpresses(ds, query, now);
     const ids = (candidates: Departure[], at: number) => upcomingRequests(ds, [{ leg: { toStopId: 'PABT' }, set: { ahead: candidates, candidates, expresses } }], at).map(r => r.tripId);

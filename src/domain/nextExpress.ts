@@ -11,8 +11,12 @@ export const isExpress = (d: Pick<Departure, 'route' | 'pattern'>) =>
 /** 165, 165T, 165P and 165R are one line to a rider. */
 const line = (shortName: string) => /^\d+/.exec(shortName)?.[0] ?? shortName;
 
+/** How far back an express due earlier may still be on its way, as for the listed buses, and how many of those are asked about. */
+const LATE_MS = 2 * 3600_000, LATE_COUNT = 4;
+
 /** The next few scheduled expresses the rider can still walk to, of the trip's own lines, between the same two stops, within the timetable's
- * seven days. Kept apart from the listed buses: it never adds or replaces a row. */
+ * seven days, after the last few due before that: one of those counts only while NJ Transit has it running late.
+ * Kept apart from the listed buses: it never adds or replaces a row. */
 export function upcomingExpresses(ds: Dataset, query: Omit<DepartureQuery, 'date'>, now: number, walkMin = 0, count = 3): Departure[] {
   const saved = new Set(query.routeIds), lines = new Set(ds.routes.filter(r => saved.has(r.id)).map(r => line(r.shortName)));
   const express = new Set(ds.patterns.filter(p => {
@@ -20,12 +24,14 @@ export function upcomingExpresses(ds: Dataset, query: Omit<DepartureQuery, 'date
     return route && (!saved.size || lines.has(line(route.shortName))) && isExpress({ route, pattern: p });
   }).map(p => p.routeId));
   if (!express.size) return [];
-  const catchableAt = now + walkMin * 60_000, today = localYmd(catchableAt, ds.meta.timezone), found: Departure[] = [];
-  for (let day = 0; day < 7 && found.length < count; day++) {
-    found.push(...departuresOn(ds, { ...query, routeIds: [...express], date: addDays(today, day) })
-      .filter(d => d.departs >= catchableAt && isExpress(d)));
+  const catchableAt = now + walkMin * 60_000, tz = ds.meta.timezone, last = addDays(localYmd(catchableAt, tz), 6);
+  const late: Departure[] = [], ahead: Departure[] = [];
+  for (let date = localYmd(now - LATE_MS, tz); date <= last && ahead.length < count; date = addDays(date, 1)) {
+    for (const d of departuresOn(ds, { ...query, routeIds: [...express], date })) {
+      if (d.departs >= now - LATE_MS && isExpress(d)) (d.departs < catchableAt ? late : ahead).push(d);
+    }
   }
-  return found.slice(0, count);
+  return [...late.slice(-LATE_COUNT), ...ahead.slice(0, count)];
 }
 
 const NOT_COMING = new Set<DepartureEvidence['kind']>(['cancelled', 'passed', 'boarding-skipped', 'destination-skipped']);
