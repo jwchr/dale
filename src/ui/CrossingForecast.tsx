@@ -65,7 +65,7 @@ export function CrossingForecast({ api, lang, now, direction, live }: { api: str
       {quick && slow && best(slow.cells) - best(quick.cells) >= 3 && <p className="car-best">
         <span>{s.quickest(clock(quick.hour), best(quick.cells), quickest.length === 1 ? s.on[quickest[0]!.id] : undefined)} </span>
         <span>{s.slowest(clock(slow.hour), best(slow.cells), Math.max(...slow.cells.map(cell => cell?.likely ?? 0)))}</span></p>}
-      <p className="small muted">{s.aheadRange}</p>
+      <p className="small muted">{rows.some(({ cells }) => cells.some(cell => cell && cell.low < cell.high)) ? s.aheadRange : s.aheadPlain}</p>
       <table className="car-hours">
         <thead><tr><th scope="col"><span className="sr-only">{s.time}</span></th>{columns.map(({ id }) => <th key={id} scope="col">{s[id]}</th>)}</tr></thead>
         <tbody>{rows.map(({ hour, cells }) => <tr key={hour}><th scope="row">{clock(hour)}</th>{cells.map((cell, index) => <td key={columns[index]!.id} data-pace={cell ? pace(cell, columns[index]!.fastest) : undefined}>

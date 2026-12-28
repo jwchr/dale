@@ -4,7 +4,7 @@ Updated 2026-12-27. Repository `jwchr/dale`; public app https://jwchr.github.io/
 
 ## Built and live
 - **Site:** CI publishes main after every merge that changes the app; docs-only merges do not build. The version stamp is top right.
-- **Worker:** last deployed Dec 27 from d55d380b (#640, with #636). Pins for the next deploy: `expected_worker_version=9bf95fa8-73b5-4f0f-8408-4be08cb054ea` (read again with `qualify-enabled` first, since setting or clearing the replay lease can change it; a normal deploy refuses while a lease is set), `canonical_context_key=46de297361cf:d89c424ca619057b145df59101e92a8caaa0f171bef8db842326c0f6c26f5dfa` (service through 2027-01-22). It cannot go back to 971b578d or older (the 1 TB archive limit).
+- **Worker:** last deployed Dec 27 from e3965778 (#642). Pins for the next deploy: `expected_worker_version=7c36b96e-17c1-4ccb-82c0-90bed68caff0` (read again with `qualify-enabled` first, since setting or clearing the replay lease can change it; a normal deploy refuses while a lease is set), `canonical_context_key=46de297361cf:d89c424ca619057b145df59101e92a8caaa0f171bef8db842326c0f6c26f5dfa` (service through 2027-01-22). It cannot go back to 971b578d or older (the 1 TB archive limit).
 - **Look:** one blue Household look with the helix photo, English only (Spanish strings kept but off, D109), tilted street map (D110), two columns from about 1,000 px wide (E11).
 - **Dashboard:** saved trips in the rider's order, next buses with NJ Transit's prediction and GPS or the schedule, on-time colors, usual range, fare zones, a late bus at the terminal counts to the board's time (D96), posted notices and detours for the first saved trip's lines, "Just left", last bus tonight, connection map. In New York (only when location is already allowed) the direction buttons give way to the buses home (D97).
 - **Bus check and Bus Lock:** exact-bus lock, road distance, speeds (also under the chase map, D98), the terminal board's gate and countdown until a bus's GPS starts (D96), Dale's own estimate beside NJ Transit's, "How sure are we?", stop alerts while Dale is open, last bus home. When the bus is late or loses its signal, one button opens one screen with other buses, the Penn Station guide, Uber and Lyft.
@@ -21,7 +21,7 @@ Updated 2026-12-27. Repository `jwchr/dale`; public app https://jwchr.github.io/
 ## Waiting on the owner
 - Same-hour "How sure are we?" (one site setting).
 - Locked-phone stop alerts: two Cloudflare secrets, set right after a weekly rollover, then a real ride.
-- TRANSCOM Data Exchange: his account is approved (Dec 17); he signs in, then its documents show whether live speeds cover I-80, I-95, the Henry Hudson and the FDR. New York City's own speed feed stopped Dec 18. Email to NJ Transit for fare zone data (D74; draft ready).
+- Email to NJ Transit for fare zone data (D74; draft ready).
 - Rider toggle (E12): what each side shows. Public or household only.
 - A read-only archive token for G1.
 - A phone test on both household phones (Android Chrome, iPhone Safari).
@@ -29,10 +29,11 @@ Updated 2026-12-27. Repository `jwchr/dale`; public app https://jwchr.github.io/
 
 ## Next
 0. The open rows of the roadmap, in its order (D108). E1 steps 4 and 5 (nightly score, one line on screen) follow the January scoring rerun. Packs for the other feeds follow two full days of weather packs and a restore drill (B9, G4).
-1. Bus history kept by day: written beside the old one. The replay of older days finished Dec 27 (354,014 missed arrivals put back, none failed); `backfill-check` compares both histories next (`docs/ARRIVAL_CONFIDENCE.md`), then the switch (`ANSWER_FROM_DAYS`) in its own PR.
+1. Bus history kept by day: written beside the old one. The replay of older days finished Dec 27 (354,014 missed arrivals put back, none failed); `backfill-check` is comparing both histories (Nov 8 to 25 match), then `backfill-clear` (`docs/ARRIVAL_CONFIDENCE.md`), then the switch (`ANSWER_FROM_DAYS`) in its own PR.
 2. Weekly rollover about Dec 31: `qualify-enabled` for fresh pins, then `rollover-enabled`, which needs Jeff's OK (`docs/HISTORY_COLLECTION.md`, D68). Then rerun `npm run check:real`.
 3. After Dec 31 remove the `20261231 355` entry in `KNOWN_DAY_TYPES` and the used holiday tables. Compare live buses with the table on Jan 1. Recheck weekend history Jan 4. Add the MLK Day table from Jan 11.
-4. Later: more lines (D99), unusual days (`docs/plans/2026-12-05-unusual-days.md`), simpler travel screens (#113), stop photos (#106), tour content (#99), CR2 and CR4 of #431.
+4. Parked, not to be raised again until the owner does: TRANSCOM Data Exchange, the likely source of live road speeds (his answer Dec 23: "not now", D118; account approved Dec 17). New York City's own speed feed stopped Dec 18.
+5. Later: more lines (D99), unusual days (`docs/plans/2026-12-05-unusual-days.md`), simpler travel screens (#113), stop photos (#106), tour content (#99), CR2 and CR4 of #431.
 
 ## Known problems
 - **Arrivals missed:** buses report under their next trip before it starts, and Dale counted those places as arrivals, so about 1 in 6 real arrivals were lost and Earlier buses listed buses that had not left. Fixed in #611, live since Dec 26 at 11:34 AM ET; wrong Earlier buses entries from before then clear within about a day. Raw positions are saved, and the replay of Dec 27 put the missed ones back (Next, item 1).
