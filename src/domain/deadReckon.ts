@@ -34,7 +34,7 @@ export type Line = readonly (readonly [number, number, number])[];
 /** What the last report says about the bus: how far along its line it was, how fast it was going, and when. */
 export interface Heading { line: Line; meters: number; metersPerMs: number; at: number }
 
-function spotAt(line: Line, meters: number): Spot {
+export function spotAt(line: Line, meters: number): Spot {
   const first = line[0]!, last = line[line.length - 1]!, m = Math.min(last[2], Math.max(first[2], meters));
   let lo = 0, hi = line.length - 1;
   while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (line[mid]![2] <= m) lo = mid; else hi = mid; }

@@ -1,6 +1,8 @@
-import { COAST_MS, coastMs, settleLeft, settleMs } from './deadReckon';
+import { COAST_MS, coastMs, lineBearing, settleLeft, settleMs, spotAt } from './deadReckon';
 import { distanceM } from './direction';
 import { FLEET_LIMIT_MS, fleetLimitMs, readAnyFleet, type FleetKind, type FleetPacket2, type FleetVehicle2 } from './fleet';
+import { bearingBetween } from './mapTilt';
+import { roadBetween, type MapRoads, type OnRoad } from './mapRoads';
 
 /** How long an old report's estimate takes to ease back to the reported place. */
 const EASE_BACK_MS = 2_000;
@@ -15,6 +17,8 @@ interface Track {
   /** When this position was first seen. Answers repeat a position until the bus reports a new one. */
   movedAt: number;
   velocity?: Point;
+  /** The road it is on, when Dale has its route's shape; without one it goes straight on. */
+  road?: OnRoad;
   /** The most travel to draw, once NJ Transit has sent the same place again: it has likely stopped. */
   most?: number;
   /** What was left between the drawn place and this report's estimate when it arrived, worked in over `settle`. */
@@ -45,7 +49,7 @@ export function fleetFreshness(packet: FleetPacket2, now: number): { stale: Flee
 
 /** Prepare only on a new packet. Drawn positions are the last ones actually handed to the map. */
 export function startFleetMotion(
-  previous: unknown, newest: unknown, now: number, current?: FleetMotion, drawn: readonly FleetVehicle2[] = [],
+  previous: unknown, newest: unknown, now: number, current?: FleetMotion, drawn: readonly FleetVehicle2[] = [], roads?: MapRoads,
 ): FleetMotion {
   const tracks = new Map<string, Track>();
   const packet = readAnyFleet(newest);
@@ -77,7 +81,8 @@ export function startFleetMotion(
     const from = drawnByKey.get(fix.key);
     // A report already past its prediction window is drawn where it was reported, never ahead of it.
     const velocity = now - fix.at > COAST_MS ? undefined : { lat: (fix.lat - last.lat) / gap, lon: (fix.lon - last.lon) / gap };
-    const moving: Track = { fix, movedAt: fix.at, velocity };
+    const road = velocity && fix.kind === 'bus' ? roadBetween(roads, fix.route, last, fix, gap) : undefined;
+    const moving: Track = { fix, movedAt: fix.at, velocity, road };
     // The bus is usually drawn a little ahead of or behind this report's own estimate. It works the difference in as it
     // drives, so it never hops back to the reported place and starts again (Jeff, Dec 28, 2026).
     if (from && isFreshFleetFix(from.at, now, from.kind)) {
@@ -90,13 +95,28 @@ export function startFleetMotion(
 }
 
 /** Where the last report says the vehicle should be by now: on at its measured speed, for at most a minute's worth (D114). */
-function expected({ fix, movedAt, velocity, most = COAST_MS }: Track, now: number): Point {
-  if (!velocity) return fix;
+function expected(track: Track, now: number): Point {
+  const { fix, velocity, road } = track, travel = travelMs(track, now);
+  if (!velocity || travel === 0) return fix;
+  if (!road) return { lat: fix.lat + velocity.lat * travel, lon: fix.lon + velocity.lon * travel };
+  // GPS puts the bus a little beside the mapped road. That small offset is kept, so it starts exactly where it was reported.
+  const start = spotAt(road.line, road.meters), place = spotAt(road.line, road.meters + road.metersPerMs * travel);
+  return { lat: fix.lat + place.lat - start.lat, lon: fix.lon + place.lon - start.lon };
+}
+
+/** How long the vehicle is given at its measured speed. */
+function travelMs({ movedAt, most = COAST_MS }: Track, now: number): number {
   // A place first reported over two minutes ago is shown where NJ Transit reported it, not at an estimate: it eases
   // back instead of jumping. Counted from the first sighting, so a repeat of the same place with a newer time never
   // brings the estimate back. A train outlives two minutes (D118); so does a parked bus.
-  const travel = Math.min(most, coastMs(now - movedAt)) * settleLeft(now - movedAt - FLEET_LIMIT_MS, EASE_BACK_MS);
-  return travel === 0 ? fix : { lat: fix.lat + velocity.lat * travel, lon: fix.lon + velocity.lon * travel };
+  return Math.min(most, coastMs(now - movedAt)) * settleLeft(now - movedAt - FLEET_LIMIT_MS, EASE_BACK_MS);
+}
+
+/** Which way a moving vehicle faces: along its road where it is drawn now, or the way it went between its last two reports. */
+export function fleetBearing(track: Track | undefined, now: number): number | undefined {
+  if (track?.road) return lineBearing(track.road.line, track.road.meters + track.road.metersPerMs * travelMs(track, now));
+  const { fix, velocity } = track ?? {};
+  return fix && velocity && (velocity.lat || velocity.lon) ? bearingBetween(fix, { lat: fix.lat + velocity.lat * 1000, lon: fix.lon + velocity.lon * 1000 }) : undefined;
 }
 
 export function fleetMotion(tracks: FleetMotion, now: number, reducedMotion = false): FleetVehicle2[] {

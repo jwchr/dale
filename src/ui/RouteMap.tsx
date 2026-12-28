@@ -18,6 +18,7 @@ import { liveNow, serverNow } from '../data/appClock';
 import { glideAt, glideMeters, glideTime } from '../domain/busGlide';
 import { driveSpot, startDrive, type Drive, type Heading, type Line } from '../domain/deadReckon';
 import { fleetMotion, startFleetMotion, type FleetMotion } from '../domain/fleetMotion';
+import type { MapRoads } from '../domain/mapRoads';
 import { FLEET_MAX_AGE_MS, type FleetPacket2, type FleetVehicle2 } from '../domain/fleet';
 import { TILT_MAX_PITCH, TILT_PITCH, TILT_ZOOM, bearingBetween, onMap, tiltStart, tripBearing } from '../domain/mapTilt';
 import { BUS_PICTURE_PX, drawBusPicture } from './busPicture';
@@ -28,7 +29,7 @@ const CONTEXT_RESTORE_MS = 5000;
 const COVERS: [number, number, number, number] = [-74.25, 40.7, -73.9, 41.1];
 
 export interface MapStop { id: string; city?: string; lat: number; lon: number; name: string; current?: boolean; state: 'passed' | 'next' | 'alight' | 'ahead' }
-export interface RouteMapProps { stops: MapStop[]; /** stale: GPS went quiet; drawn gray, without the glow, at its last reported spot. */ bus?: { lat: number; lon: number; stale?: boolean; /** Where the bus really is, but not yet on this trip: never placed between its stops. */ offTrip?: boolean; /** Its road, speed and report time: the bus keeps driving between reports (Dale's estimate). */ drive?: Heading }; /** Other reporting buses on Dale's routes, each with its route number. */ others?: OtherBus[]; /** The rider's own phone position, opt-in, never sent. */ you?: { lat: number; lon: number; stale?: boolean }; dark: boolean; label: string; failedText: string; text: MapStrings; presentation?: 'street' | 'transit'; /** Bus check: no view or camera buttons, just the map. */ simple?: boolean; /** The catch screen: stay close on the bus as it drives. */ chase?: boolean; /** The road the trip takes, instead of straight lines from stop to stop. */ path?: Line; /** Dale's clock, for a bus that drives between reports. */ now?: number }
+export interface RouteMapProps { stops: MapStop[]; /** stale: GPS went quiet; drawn gray, without the glow, at its last reported spot. */ bus?: { lat: number; lon: number; stale?: boolean; /** Where the bus really is, but not yet on this trip: never placed between its stops. */ offTrip?: boolean; /** Its road, speed and report time: the bus keeps driving between reports (Dale's estimate). */ drive?: Heading }; /** Other reporting buses on Dale's routes, each with its route number. */ others?: OtherBus[]; /** The rider's own phone position, opt-in, never sent. */ you?: { lat: number; lon: number; stale?: boolean }; dark: boolean; label: string; failedText: string; text: MapStrings; presentation?: 'street' | 'transit'; /** Bus check: no view or camera buttons, just the map. */ simple?: boolean; /** The catch screen: stay close on the bus as it drives. */ chase?: boolean; /** The road the trip takes, instead of straight lines from stop to stop. */ path?: Line; /** Dale's clock, for a bus that drives between reports. */ now?: number; /** The roads of Dale's routes, for the other buses. */ roads?: MapRoads }
 export interface OtherBus { lat: number; lon: number; route: string; /** With these two the dot drives on between reports. */ trip?: string; observedAt?: number }
 /** Close enough to read street names and see the major roads (D98). Turned a little, so the bus shows its side and not only its back. */
 const CHASE_ZOOM = 14.8, CHASE_PITCH = 58, CHASE_TURN = -35;
@@ -46,7 +47,7 @@ function followBus(m: MapLibreMap, bus: { lat: number; lon: number }, stops: Map
   m.jumpTo({ center: [bus.lon, bus.lat], zoom, padding });
 }
 
-export default function RouteMap({ stops, bus, others, you, dark, label, failedText, text, presentation = 'street', simple = false, chase = false, path, now }: RouteMapProps) {
+export default function RouteMap({ stops, bus, others, you, dark, label, failedText, text, presentation = 'street', simple = false, chase = false, path, now, roads }: RouteMapProps) {
   const [failed, setFailed] = useState(false);
   useEffect(() => { if (failed) resetMapProtocol(); }, [failed]);
   /** The tilted view with standing buildings (D110): the street map. The plain transit map stays flat. */
@@ -249,7 +250,7 @@ export default function RouteMap({ stops, bus, others, you, dark, label, failedT
   useEffect(() => {
     if (el.current) el.current.dataset.others = String(others?.length ?? 0);
     const at = appNow(), { packet, still } = othersPacket(others, at), motion = motionOn();
-    tracks.current = startFleetMotion(undefined, packet, at, tracks.current, drawnOthers.current);
+    tracks.current = startFleetMotion(undefined, packet, at, tracks.current, drawnOthers.current, roads);
     let frame = 0, last = -Infinity;
     const draw = () => {
       drawnOthers.current = fleetMotion(tracks.current, appNow(), !motion);
