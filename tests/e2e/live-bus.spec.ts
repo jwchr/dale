@@ -444,7 +444,7 @@ for (const lang of ['en', 'es']) test(`a place from NJ Transit's second bus feed
   }, lang);
   const card = page.getByTestId('live-bus-status');
   await expect(card).toContainText(lang === 'en' ? 'NJ TRANSIT GPS · LIVE REPORT' : 'GPS DE NJ TRANSIT · REPORTE EN VIVO');
-  await expect(card).toContainText(lang === 'en' ? 'the main NJ Transit feed is not listing this bus' : 'la fuente principal de NJ Transit no muestra este autobús');
+  await expect(card).toContainText(lang === 'en' ? 'its main one does not have this bus' : 'la principal no muestra este autobús');
   await expect.poll(async () => (await saved(page))?.session?.lock.vehicleId).toBe('bus-A');
   if (process.env.SHOT_DIR) { await card.scrollIntoViewIfNeeded(); await page.screenshot({ path: `${process.env.SHOT_DIR}/second-${lang}.png` }); }
 });
