@@ -37,10 +37,10 @@ export function costNow(r: Charger, now: number): Cost {
   if (r.perMin !== null && price === null) { big = money(r.perMin); unit = s.perMinute; }
   if (at >= 0) {
     price = times[at]![2]; big = money(price); unit = s.now;
-    // The last window of the day often carries on past midnight at the same price.
-    const next = times[(at + 1) % times.length]!, change = next[2] === price ? times[(at + 2) % times.length]! : next;
-    const says = s.next(money(change[2]), hour(change[0])), varies = tags.indexOf(s.varies);
-    if (varies >= 0) tags[varies] = says; else tags.unshift(says);
+    // Windows next to each other, and across midnight, can cost the same: the next change is the first one that doesn't.
+    const change = [...times.slice(at + 1), ...times.slice(0, at)].find(([, , other]) => other !== price), says = change && s.next(money(change[2]), hour(change[0])), varies = tags.indexOf(s.varies);
+    if (varies >= 0) tags.splice(varies, 1);
+    if (says) tags.splice(Math.max(varies, 0), 0, says);
   } else if (price !== null && (r.low !== null || r.top || r.times.length > 0)) {
     // Only the range is known, or only the highest price.
     big = r.low !== null && r.low < price ? `${money(r.low)}–${money(price)}` : s.upTo(money(price));

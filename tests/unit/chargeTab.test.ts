@@ -16,6 +16,10 @@ it('says the price right now and when it changes, on Eastern time', () => {
   expect(card(priced, now + 6 * 3_600_000)[0]).toBe('$0.60/kWh now');
   // At 9 PM the last window carries on past midnight at the same price, so the next change is 8 AM.
   expect(card(priced, now + 14 * 3_600_000).slice(0, 2)).toEqual(['$0.30/kWh now', '$0.60 from 8 AM · Idle fee']);
+  // Several windows in a row at one price: the change is the first different one. All the same: nothing changes, so nothing is said.
+  const flat = (...prices: number[]): Charger['times'] => prices.map((price, i) => [`${String(i * 6).padStart(2, '0')}:00`, `${String(i * 6 + 6).padStart(2, '0')}:00`, price]);
+  expect(card({ ...priced, times: flat(0.3, 0.3, 0.3, 0.6) }).slice(0, 2)).toEqual(['$0.30/kWh now', '$0.60 from 6 PM · Idle fee']);
+  expect(card({ ...priced, times: flat(0.3, 0.3, 0.3, 0.3) }).slice(0, 2)).toEqual(['$0.30/kWh now', 'Idle fee']);
   // Times past their date say nothing about now: only the highest price is known.
   expect(card({ ...priced, until: now - 1 }).slice(0, 2)).toEqual(['Up to $0.60/kWh', 'Varies by time · Idle fee']);
   expect([easternClock(now), easternClock(Date.parse('2026-07-01T04:05:00Z'))]).toEqual(['07:00', '00:05']);
