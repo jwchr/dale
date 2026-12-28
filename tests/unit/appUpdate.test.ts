@@ -15,7 +15,24 @@ let pageCheck: (() => Promise<boolean>) | undefined;
 const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
 const fire = async (type: 'visibility' | 'input' | 'controller') => { for (const fn of listeners[type] ?? []) fn(); await flush(); };
 const tick = async (ms: number) => { now += ms; for (const fn of ticks) fn(); await flush(); };
+/** The app script the served page names, when it is newer than this page's; and the ones this tab already tried. */
+let served: string | undefined, scriptCheck: (() => Promise<string | undefined>) | undefined;
+let tried: Set<string>;
+let installing: { state: string; addEventListener(type: 'statechange', fn: () => void): void } | null;
+let found: (() => void)[];
+/** The browser downloads a new worker, and is done with it `ms` later. */
+const install = async (ms: number) => {
+  const done: (() => void)[] = [];
+  installing = { state: 'installing', addEventListener: (_type, fn) => { done.push(fn); } };
+  for (const fn of found) fn();
+  now += ms;
+  installing.state = 'installed'; waiting = true;
+  for (const fn of done) fn();
+  await flush();
+};
 const reg = {
+  get installing() { return installing; },
+  addEventListener: (_type: 'updatefound', fn: () => void) => { found.push(fn); },
   get waiting() { return waiting ? { postMessage: (m: unknown) => { posted.push(m); } } : null; },
   update: async () => { updates++; },
 };
@@ -26,6 +43,8 @@ function env(): UpdateEnv {
     controlled: () => controlled,
     free: async () => !otherTabHolds,
     pageChanged: () => pageCheck ? pageCheck() : Promise.resolve(pageChanged),
+    newScript: () => scriptCheck ? scriptCheck() : Promise.resolve(served),
+    firstTry: (script) => !tried.has(script) && !!tried.add(script),
     reload: () => { reloads++; },
     on: (type, fn) => { (listeners[type] ??= []).push(fn); },
     every: (_ms, fn) => { ticks.push(fn); },
@@ -47,6 +66,7 @@ beforeEach(async () => {
   mod = await import('../../src/data/appUpdate');
   now = 1_000_000; visible = true; controlled = true; pageChanged = true; otherTabHolds = false;
   reloads = 0; posted = []; updates = 0; listeners = {}; ticks = []; waiting = false; pageCheck = undefined;
+  served = undefined; scriptCheck = undefined; tried = new Set(); installing = null; found = [];
 });
 
 describe('app update watcher', () => {
@@ -235,6 +255,89 @@ describe('app update watcher', () => {
     expect(updates).toBe(1);
     await tick(30_000);
     expect(updates).toBe(1);
+  });
+
+  const away = async (ms: number) => { visible = false; await fire('visibility'); now += ms; visible = true; await fire('visibility'); };
+
+  it('coming back after a deploy, reloads into the new app at once, before the new worker is even downloaded', async () => {
+    await start();
+    await fire('input');
+    served = 'index-new.js';
+    await away(30_000); // a quick app switch changes nothing
+    expect(reloads).toBe(0);
+    await away(60_000);
+    expect(reloads).toBe(1);
+    expect(updates).toBeGreaterThan(0);
+  });
+
+  it('opened from a saved old page, reloads into the new app at once, and only once if the old page comes back', async () => {
+    served = 'index-new.js';
+    await start();
+    expect(reloads).toBe(1);
+    // The reload brought the saved old page again (slow network): a fresh start in the same tab.
+    listeners = {}; ticks = [];
+    await start();
+    await away(60_000);
+    await tick(120_000);
+    expect(reloads).toBe(1);
+  });
+
+  it('does not reload into the new app under a touch, or while a bus is followed', async () => {
+    let answer!: (script: string) => void;
+    scriptCheck = () => new Promise((resolve) => { answer = resolve; });
+    const hold = await start();
+    await fire('input');
+    answer('index-new.js'); await flush();
+    expect(reloads).toBe(0);
+    scriptCheck = undefined; served = 'index-new.js';
+    const release = hold();
+    await away(60_000);
+    expect(reloads).toBe(0);
+    release();
+    await tick(61_000);
+    expect(reloads).toBe(1);
+  });
+
+  it('a build that finishes downloading while the page is compared does not take over under a touch or a followed bus', async () => {
+    for (const interrupt of ['touch', 'bus', 'touch after the download'] as const) {
+      let answer!: (script?: string) => void;
+      listeners = {}; ticks = []; found = []; posted = []; waiting = false; tried = new Set();
+      scriptCheck = () => new Promise((resolve) => { answer = resolve; });
+      const hold = await start();
+      const release = interrupt === 'bus' ? hold() : undefined;
+      if (interrupt === 'touch') await fire('input');
+      await install(1_000);
+      if (interrupt === 'touch after the download') await fire('input');
+      answer('index-new.js'); await flush();
+      expect(posted, interrupt).toHaveLength(0);
+      expect(reloads, interrupt).toBe(0);
+      release?.();
+      await tick(61_000);
+      expect(posted, interrupt).toHaveLength(1);
+    }
+  });
+
+  it('lets a build that finishes downloading just after the app was opened take over, unless it was touched', async () => {
+    await start();
+    await install(5_000);
+    expect(posted).toHaveLength(1);
+    await fire('controller');
+    expect(reloads).toBe(1);
+  });
+
+  it('a build that finishes downloading under a touch waits for a minute without one', async () => {
+    await start();
+    await fire('input');
+    await install(5_000);
+    expect(posted).toHaveLength(0);
+    await tick(60_000);
+    expect(posted).toHaveLength(1);
+  });
+
+  it('a build that finishes downloading long after the app was opened waits too', async () => {
+    await start();
+    await install(25_000);
+    expect(posted).toHaveLength(0);
   });
 
   it('reads the app script a page names', () => {
