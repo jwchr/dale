@@ -6,3 +6,4 @@
 - **Private:** the place is rounded to about a block, and Dale's Worker neither stores nor logs it.
 - **Limits:** one address gets about 10 answers a minute, on top of Dale's own limit. Cloudflare counts them (`PUBLIC_READS`, each question as 30 of 300), approximately and per Cloudflare location. DCFC Tracker allows showing prices to an app's own users and bars republishing the list in bulk (dcfctracker.com/developers, Fair use, read Dec 28, 2026 by the Dale Drive chat). The limits slow someone copying the list and cannot rule it out. The list, saved answers and the key never go into this public repository.
 - **Order of a release:** Dale Drive's entrypoint must be live before Dale's Worker is deployed, or Cloudflare refuses the upload.
+- **Road miles:** the phone's own road map first, then `/v1/road-times`, which answers for the same four states (`inServedArea`) inside its own daily limit.

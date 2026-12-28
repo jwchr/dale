@@ -1,5 +1,6 @@
 import pkg from '../package.json' with { type: 'json' };
 import { ROAD_BATCH_SIZE, ROAD_WORKER_DEADLINE, WALK_METERS, type Coordinates, type RoadAnswer, type RoadStop, type RoadTime } from '../src/domain/nyNow';
+import { inServedArea } from '../src/domain/chargers';
 
 export const ROAD_PATH = '/v1/road-times';
 const DALE_ORIGIN = 'https://jwchr.github.io';
@@ -43,7 +44,7 @@ const error = (status: number, code = 'routing_unavailable') => Response.json({ 
 const coordinate = (value: unknown): value is Coordinates => {
   if (!value || typeof value !== 'object') return false;
   const { lat, lon } = value as Coordinates;
-  return Number.isFinite(lat) && lat >= 39.5 && lat <= 41.5 && Number.isFinite(lon) && lon >= -75.6 && lon <= -73.3;
+  return inServedArea(lat, lon);
 };
 
 async function readTrip(request: Request, signal: AbortSignal): Promise<Trip | Response> {

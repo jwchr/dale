@@ -38,14 +38,14 @@ export interface Charger {
 }
 export interface ChargerAnswer { at: number; rows: Charger[] }
 
-/** Dale's Worker covers the four states of the list: New Jersey, New York, Connecticut and Pennsylvania. */
-const place = (lat: unknown, lon: unknown) => typeof lat === 'number' && lat >= 38.5 && lat <= 45.1 && typeof lon === 'number' && lon >= -80.6 && lon <= -71.7;
+/** Dale's Worker answers for New Jersey, New York, Connecticut and Pennsylvania: chargers and road times alike. */
+export const inServedArea = (lat: unknown, lon: unknown) => typeof lat === 'number' && lat >= 38.5 && lat <= 45.1 && typeof lon === 'number' && lon >= -80.6 && lon <= -71.7;
 
 /** The question as Dale's Worker passes it on, the place rounded to about a block, or undefined when it isn't one. */
 export function chargerQuery(value: unknown): ChargerQuery | undefined {
   if (!value || typeof value !== 'object') return undefined;
   const { lat, lon, miles, leaveOutNyc, order } = value as Partial<ChargerQuery>;
-  if (!place(lat, lon) || !Number.isInteger(miles) || miles! < 1 || miles! > CHARGER_MILES
+  if (!inServedArea(lat, lon) || !Number.isInteger(miles) || miles! < 1 || miles! > CHARGER_MILES
     || typeof leaveOutNyc !== 'boolean' || !ORDERS.includes(order!)) return undefined;
   const block = (n: number) => Math.round(n * 1000) / 1000;
   return { lat: block(lat!), lon: block(lon!), miles: miles!, leaveOutNyc, order: order! };
@@ -77,7 +77,7 @@ function chargerRow(value: unknown): Charger | undefined {
   if (!value || typeof value !== 'object') return undefined;
   const r = value as Record<string, unknown>;
   const id = typeof r.id === 'number' ? String(r.id) : r.id;
-  if (!text(id, 80) || !id || !text(r.company, 80) || !r.company || !text(r.street, 200) || !text(r.city, 80) || !place(r.lat, r.lon)
+  if (!text(id, 80) || !id || !text(r.company, 80) || !r.company || !text(r.street, 200) || !text(r.city, 80) || !inServedArea(r.lat, r.lon)
     || !count(r.stalls) || typeof r.nacs !== 'boolean' || typeof r.nyc !== 'boolean' || (r.price !== null && !money(r.price))) return undefined;
   const until = Number.isSafeInteger(r.until) ? r.until as number : undefined, times = until === undefined ? [] : dayOf(r.times);
   return { id, company: r.company, street: r.street, city: r.city, lat: r.lat as number, lon: r.lon as number, stalls: r.stalls,

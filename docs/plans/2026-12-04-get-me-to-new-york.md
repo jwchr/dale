@@ -93,7 +93,7 @@ sign must fit; Spanish "GPS en vivo" included).
     cover the preflight and the header on a 200 and a 4xx/5xx.
   - Checks: method POST (else 405), `Origin` present and equal to `https://jwchr.github.io` (stricter
     than the shared check at `worker/service.ts:861`, which lets a missing Origin through; else 403), body ≤ 8 KB (else 413), every coordinate finite
-    and inside lat 39.5–41.5, lon −75.6 to −73.3, 1–40 stops with unique short ids (else 400).
+    and inside the four states Dale answers for (`inServedArea`; until Dec 28, 2026 lat 39.5–41.5, lon −75.6 to −73.3), 1–40 stops with unique short ids (else 400).
   - Per-IP limit: 6 requests a minute per client IP, counted in memory in the Worker copy only, never
     written or logged (else 429). This route is a stateless exception to the "public shows totals
     only" check: it returns road times for the coordinates the caller sent, nothing stored.
