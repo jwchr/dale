@@ -20,3 +20,22 @@ it('never mixes another bus or another trip in, and has nothing without a report
   expect(remember('T1@20261104', [])).toBeUndefined();
   expect(remember('T1@20261104', undefined)).toBeUndefined();
 });
+it('has nothing for a demo report, and keeps a report sent twice only once', () => {
+  expect(remember('T3@20261104', [{ ...report(0), source: 'demo' }])).toBeUndefined();
+  expect(ages(remember('T3@20261104', [report(0), report(0), report(30)]))).toEqual([0, 30]);
+});
+it('never hands a screen a report newer than the one it shows the age of (Neon review of #675)', () => {
+  // The list of buses has heard a newer report than the screen that follows the bus.
+  expect(ages(remember('T4@20261104', [report(0), report(30)]))).toEqual([0, 30]);
+  const older = remember('T4@20261104', [report(0)]);
+  expect(ages(older)).toEqual([0]);
+  // The same list again, so the bus is not started over on every drawing.
+  expect(remember('T4@20261104', [report(0)])).toBe(older);
+  expect(ages(remember('T4@20261104', [report(30)]))).toEqual([0, 30]);
+});
+it('keeps the same list when a report is too old to keep', () => {
+  const kept = remember('T5@20261104', [report(400)]);
+  expect(remember('T5@20261104', [report(0), report(50)])).toBeUndefined();
+  expect(remember('T5@20261104', [report(400)])).toBe(kept);
+  expect(ages(kept)).toEqual([400]);
+});
