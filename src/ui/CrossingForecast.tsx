@@ -31,7 +31,7 @@ function useForecast(api: string) {
 export function CrossingForecast({ api, lang, now, direction, live }: { api: string; lang: Lang; now: number; direction: DriveDirection; live: Record<CrossingId, Crossing> }) {
   const s = carStrings[lang], { data, asking, retry } = useForecast(api);
   const [picked, setPicked] = useState<string>(), [pair, setPair] = useState<keyof typeof PAIRS>('bridge');
-  if (!data) return data === null ? <section className="dash-panel"><h2 className="car-title">{s.ahead}</h2><p className="small muted">{s.aheadFailed}</p><button type="button" onClick={retry}>{asking ? s.checking : s.retry}</button></section> : null;
+  if (!data) return data === null ? <section className="dash-panel"><h2 className="car-title">{s.ahead[direction]}</h2><p className="small muted">{s.aheadFailed}</p><button type="button" onClick={retry}>{asking ? s.checking : s.retry}</button></section> : null;
   const minuteOfDay = Math.floor(now / 60_000 + tzOffsetMinutes(now, EASTERN)) % 1440;
   // From 11 PM little of today is left to look at.
   const today = localYmd(now, EASTERN), nearest = minuteOfDay >= 23 * 60 ? 1 : 0;
@@ -49,24 +49,20 @@ export function CrossingForecast({ api, lang, now, direction, live }: { api: str
   };
   const monthDay = (day: string) => { const [y, m, d] = parseYmd(day); return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString(lang === 'es' ? 'es-US' : 'en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' }); };
   const clock = (minute: number, short = false) => new Date(Date.UTC(2026, 0, 1, 0, minute)).toLocaleTimeString(lang === 'es' ? 'es-US' : 'en-US', { timeZone: 'UTC', hour: 'numeric', ...(short ? {} : { minute: '2-digit' }) }).replace(/\s/g, ' ');
-  /** The quicker of the two at each time that has any guess. */
-  const best = Array.from({ length: SLOTS - first }, (_, index) => first + index).flatMap(slot => {
-    const known = lines.flatMap(({ id, slots }) => slots[slot] ? [{ id, likely: slots[slot][1] }] : []);
-    return known.length ? [{ slot, min: Math.min(...known.map(({ likely }) => likely)), max: Math.max(...known.map(({ likely }) => likely)), known }] : [];
-  });
-  const quick = best.reduce<typeof best[number] | undefined>((a, b) => !a || b.min < a.min ? b : a, undefined);
-  const slow = best.reduce<typeof best[number] | undefined>((a, b) => !a || b.min > a.min ? b : a, undefined);
-  const quickest = quick?.known.filter(({ likely }) => likely === quick.min) ?? [];
+  const minutes = lines.flatMap(({ slots }) => slots.slice(first).flatMap(slot => slot ? [slot[1]] : [])), low = Math.min(...minutes), high = Math.max(...minutes);
+  /** The first time any line on the graph reads this, and which one when it is the only one. */
+  const when = (value: number) => {
+    const slot = Array.from({ length: SLOTS - first }, (_, index) => first + index).find(slot => lines.some(({ slots }) => slots[slot]?.[1] === value))!, there = lines.filter(({ slots }) => slots[slot]?.[1] === value);
+    return [clock(slot * SLOT_MINUTES), value, there.length === 1 ? s.on[there[0]!.id] : undefined] as const;
+  };
   return <section className="dash-panel" aria-labelledby="car-ahead">
-    <h2 id="car-ahead" className="car-title">{s.ahead}</h2>
+    <h2 id="car-ahead" className="car-title">{s.ahead[direction]}</h2>
     <div className="car-days" role="group" aria-label={s.aheadDay}>{Array.from({ length: 7 - nearest }, (_, index) => index + nearest).map(offset => <button type="button" key={offset} aria-pressed={ahead === offset} onClick={() => setPicked(offset ? addDays(today, offset) : undefined)}
       aria-label={offset ? dayName(offset, 'long') : s.today}>{offset ? dayName(offset, 'short') : s.today}</button>)}</div>
     <div className="car-days car-pair" role="group" aria-label={s.aheadCrossing}>{(['bridge', 'tunnels'] as const).map(which => <button type="button" key={which} aria-pressed={pair === which} onClick={() => setPair(which)}>
       {which === 'bridge' ? s.bridge : s.tunnels}</button>)}</div>
-    {!quick || !slow ? <p className="small muted">{s.aheadNone}</p> : <>
-      {slow.min - quick.min >= 3 && <p className="car-best">
-        <span>{s.quickest(clock(quick.slot * SLOT_MINUTES), quick.min, quickest.length === 1 ? s.on[quickest[0]!.id] : undefined)} </span>
-        <span>{s.slowest(clock(slow.slot * SLOT_MINUTES), slow.min, slow.max)}</span></p>}
+    {minutes.length === 0 ? <p className="small muted">{s.aheadNone}</p> : <>
+      {high - low >= 3 && <p className="car-best"><span>{s.quickest(...when(low))} </span><span>{s.slowest(...when(high))}</span></p>}
       <DayGraph lines={lines} first={first} start={ahead ? MORNING_SLOT : first} clock={clock} words={{ min: s.min, pick: s.aheadPick, earlier: s.earlier, later: s.later, between: s.between, none: s.noGuess }} />
       <p className="small muted">{lines.some(({ slots }) => slots.slice(first).some(slot => slot && slot[0] < slot[2])) ? s.aheadRange : s.aheadPlain}</p>
       {pair === 'bridge' && direction === 'ToNY' && <p className="small muted">{s.lastMiles}</p>}

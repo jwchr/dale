@@ -69,6 +69,7 @@
 .car-scale { position: relative; inline-size: 1.4rem; }
 .car-scale span, .car-times span { position: absolute; color: var(--muted); font-size: min(.78rem, 15px); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .car-scale span { inset-inline-end: 0; transform: translateY(-50%); }
+.car-unit { padding-block-start: 6px; color: var(--muted); font-size: min(.78rem, 15px); text-align: end; }
 .car-times { grid-column: 2; position: relative; }
 .car-times span { inset-block-start: 6px; transform: translateX(-50%); }
 .car-area { position: relative; cursor: crosshair; touch-action: pan-y; user-select: none; -webkit-user-select: none; }

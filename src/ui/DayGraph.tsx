@@ -58,6 +58,7 @@ export function DayGraph({ lines, first, start, clock, words }: { lines: readonl
         </svg>
         {lines.map(({ id, slots }, index) => slots[at] && <i key={id} className="car-dot" data-line={index} style={{ insetInlineStart: `${x(at)}%`, insetBlockStart: `${y(slots[at][1])}%` }} />)}
       </div>
+      <span className="car-unit" aria-hidden="true">{words.min}</span>
       <div className="car-times" aria-hidden="true">{ticks.map(slot => <span key={slot} style={{ insetInlineStart: `${x(slot)}%` }}>{clock(slot * SLOT_MINUTES, true)}</span>)}</div>
     </div>
   </div>;

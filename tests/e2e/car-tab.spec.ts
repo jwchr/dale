@@ -71,7 +71,7 @@ for (const lang of ['en', 'es'] as const) test(`the bridge, the hours ahead, the
   await slider.press('End');
   await expect(slider).toHaveAttribute('aria-valuetext', new RegExp(`11:55.*${s.upper}: 15 min, ${s.between(12, 20)}\\. ${s.lower}: 15 min`));
   await expect(page.getByRole('button', { name: s.later })).toBeDisabled();
-  await expect(page.locator('.car-best')).toContainText(s.slowest(clock('8:00'), 56, 71));
+  await expect(page.locator('.car-best')).toContainText(s.slowest(clock('8:00'), 71, s.on.upper));
   await expect(page.getByText(s.lastMiles)).toBeVisible();
   await expect(page.getByText(s.aheadNote(lang === 'en' ? 'Oct 7' : '7 oct'))).toBeVisible();
   await expect(page.locator('.car-backup')).toHaveCount(0);
@@ -113,7 +113,7 @@ test('another day shows its usual hours, and a day with nothing saved says so', 
   await openCar(page);
   await page.getByRole('button', { name: 'Thursday', exact: true }).click();
   await expect(picked(page)).toHaveText('8:00 AM');
-  await expect(minutes(page)).toHaveText('Upper level15 min12 to 20');
+  await expect(minutes(page)).toHaveText('Upper level15 minLikely 12 to 20');
   await expect(page.getByText(carStrings.en.aheadRange)).toBeVisible();
   await page.getByRole('button', { name: 'Saturday', exact: true }).click();
   await expect(minutes(page)).toHaveText(/^Upper level15 min\s*$/);
@@ -171,7 +171,7 @@ test('a cut-off list of reports never says the way is clear', async ({ page }) =
 test('a server without a forecast shows none, and one that fails says so and can be asked again', async ({ page }) => {
   await openCar(page, { guess: 404 });
   await expect(page.getByText(carStrings.en.door)).toBeVisible();
-  await expect(page.getByText(carStrings.en.ahead)).toHaveCount(0);
+  await expect(page.getByText(carStrings.en.ahead.ToNY)).toHaveCount(0);
   await page.unroute(api + '/v2/crossing-forecast');
   await page.route(api + '/v2/crossing-forecast', route => route.fulfill({ status: 503, headers: cors, json: {} }));
   const modes = page.getByRole('navigation', { name: strings.en.journey.compare });
