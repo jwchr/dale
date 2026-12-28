@@ -2,7 +2,7 @@ import { earlierBusStrings } from '../../src/ui/earlierBusStrings';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
-import { EarlierBuses, earlierRows, followTitle } from '../../src/ui/EarlierBuses';
+import { EarlierBuses, earlierRows, followTitle, JUST_LEFT_MS } from '../../src/ui/EarlierBuses';
 import { strings } from '../../src/ui/i18n';
 import { lockableTrips } from '../../src/domain/schedule';
 import type { EarlierAnswer, EarlierBus } from '../../src/domain/earlierBuses';
@@ -52,17 +52,24 @@ for (const lang of ['en', 'es'] as const) {
     const render = (now: number) => renderToStaticMarkup(createElement(EarlierBuses, {
       ds, stop: '1', routeIds: ['10'], direction: 0, lang, now, onOpen: () => {},
     }));
-    const s = strings[lang].earlierBuses;
-    expect(render(NOW)).toContain(s.justLeft);
-    expect(render(NOW)).toContain(s.noGps);
-    expect(render(NOW)).not.toContain(s.scheduledLeft);
+    const s = strings[lang].earlierBuses, SOON = local.departs + JUST_LEFT_MS;
+    const chasing = (now: number) => renderToStaticMarkup(createElement(EarlierBuses, {
+      ds, stop: '1', routeIds: ['10'], direction: 0, lang, now, onOpen: () => {}, onChase: () => {},
+    }));
+    expect(render(SOON)).toContain(s.justLeft);
+    expect(render(SOON)).toContain(s.noGps);
+    expect(render(SOON)).not.toContain(s.scheduledLeft);
     // Neon Dec02 a: a schedule-only card still names its timetable source.
-    expect(render(NOW)).toMatch(new RegExp(`${s.demoSchedule}|${s.scheduleSource}`));
-    expect(render(NOW)).not.toContain(s.chase);
-    expect(renderToStaticMarkup(createElement(EarlierBuses, {
-      ds, stop: '1', routeIds: ['10'], direction: 0, lang, now: NOW, onOpen: () => {}, onChase: () => {},
-    }))).toContain(s.chase);
-    expect(render(NOW)).not.toContain(s.title);
+    expect(render(SOON)).toMatch(new RegExp(`${s.demoSchedule}|${s.scheduleSource}`));
+    expect(render(SOON)).not.toContain(s.chase);
+    expect(chasing(SOON)).toContain(s.chase);
+    expect(render(SOON)).not.toContain(s.title);
+    // Ten minutes on it has not "just left": the red card and its Chase button come down, and the list of today's buses stays.
+    for (const later of [SOON + 60_000, NOW]) {
+      expect(chasing(later)).not.toContain(s.justLeft);
+      expect(chasing(later)).not.toContain(s.chase);
+      expect(chasing(later)).toContain(s.seeAll);
+    }
     expect(render(Date.parse('2026-11-02T00:02:00-05:00'))).toBe('');
   });
 
