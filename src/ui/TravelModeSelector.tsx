@@ -2,9 +2,13 @@ import { ButtonLabel } from './BilingualButtons';
 import type { Ref } from 'react';
 import type { Strings } from './i18n';
 
+export type TravelMode = 'bus' | 'train' | 'car';
+
 /** Original vehicle silhouettes, not agency logos. Native buttons retain Enter/Space support. */
-export function TravelModeSelector({ mode, onChange, t, trainRef }: {
-  mode: 'bus' | 'train'; onChange: (mode: 'bus' | 'train') => void; t: Strings; trainRef?: Ref<HTMLButtonElement>;
+export function TravelModeSelector({ mode, onChange, t, trainRef, car = false }: {
+  mode: TravelMode; onChange: (mode: TravelMode) => void; t: Strings; trainRef?: Ref<HTMLButtonElement>;
+  /** The Car tab is all live readings, so it is offered only where Dale's server can be asked. */
+  car?: boolean;
 }) {
   return <nav className="travel-mode" aria-label={t.journey.compare}>
     <button type="button" aria-pressed={mode === 'bus'} onClick={() => onChange('bus')}>
@@ -19,10 +23,10 @@ export function TravelModeSelector({ mode, onChange, t, trainRef }: {
         <path d="m16 23-4 5m20-5 4 5M14 26h20" stroke="currentColor" strokeWidth="2" /></svg>
       <span><ButtonLabel translate={other => other.journey.trainMode}>{t.journey.trainMode}</ButtonLabel></span>
     </button>
-    <button type="button" className="travel-mode-soon" disabled title={t.journey.carSoon} aria-label={`${t.journey.carMode}: ${t.journey.carSoon}`}>
+    {car && <button type="button" aria-pressed={mode === 'car'} onClick={() => onChange('car')}>
       <svg viewBox="0 0 48 30" aria-hidden="true" focusable="false"><path d="M6 20v-5l4-7h24l5 7h3v5Z" fill="none" stroke="currentColor" strokeWidth="2" />
         <path d="M12 10h9v5h-12Zm12 0h9l3 5H24Z" fill="currentColor" /><circle cx="14" cy="22" r="4" fill="currentColor" /><circle cx="35" cy="22" r="4" fill="currentColor" /></svg>
-      <span>{t.journey.carMode}</span>
-    </button>
+      <span><ButtonLabel translate={other => other.journey.carMode}>{t.journey.carMode}</ButtonLabel></span>
+    </button>}
   </nav>;
 }

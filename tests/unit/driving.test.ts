@@ -1,0 +1,101 @@
+import { describe, expect, it } from 'vitest';
+import type { DriveDirection } from '../../src/domain/crossingForecast';
+import { drivingNow } from '../../src/domain/driving';
+import type { LatestItem, LatestResponse } from '../../src/domain/latestReadings';
+
+const now = Date.parse('2026-12-27T17:40:00-05:00'), minute = 17 * 60 + 40;
+const row = (crossingDisplayName: string, travelDirection: string, routeTravelTime: number, more: LatestItem = {}): LatestItem =>
+  ({ crossingDisplayName, travelDirection, routeTravelTime, routeTravelTimeHist: 20, routeSpeed: 40, timeStamp: '5:39 PM', isDataAvailable: true, isCrossingClosed: false, ...more });
+const bridge = (level: string, way: string, min: number, more: LatestItem = {}) => row('George Washington Bridge', way, min, { facilityModifier: level, ...more });
+const report = (title: string, description: string, pubDate = '2026-12-27T17:14:00-05:00'): LatestItem => ({ title, description, pubDate });
+function read({ times = [], incidents = [], congestion = [], construction = [], alerts = [] }: Record<string, LatestItem[]>, direction: DriveDirection = 'ToNY', age = 60_000) {
+  const source = (name: string, items: LatestItem[]) => ({ name, group: 'crossings' as const, agency: 'x', receivedAt: now - age, items });
+  const data: LatestResponse = { v: 1, at: now, sources: [source('crossingTimes', times), source('activeIncidents', incidents), source('activeCongestion', congestion), source('activeConstruction', construction), source('crossingAlerts', alerts)] };
+  return drivingNow(data, direction, now, minute);
+}
+
+describe('the bridge and tunnels', () => {
+  const times = [bridge('Upper', 'ToNY', 50, { routeSpeed: 6 }), bridge('Lower', 'ToNY', 33, { routeSpeed: 20 }), bridge('Upper', 'ToNJ', 12), bridge('Lower', 'ToNJ', 11), row('Lincoln Tunnel', 'ToNY', 43)];
+  it('gives each level its own minutes, usual minutes and pace, for the way the car is going', () => {
+    const ny = read({ times });
+    expect(ny.upper).toEqual({ id: 'upper', closed: false, minutes: 50, usual: 20, mph: 6, pace: 'jammed', at: '5:39 PM' });
+    expect(ny.lower).toMatchObject({ minutes: 33, pace: 'slow' });
+    expect(ny.lincoln.minutes).toBe(43);
+    expect(read({ times }, 'ToNJ').upper).toMatchObject({ minutes: 12, pace: 'moving' });
+  });
+  it('calls a level faster only when it is at least 2 minutes faster', () => {
+    expect(read({ times }).faster).toBe('lower');
+    expect(read({ times }, 'ToNJ').faster).toBeUndefined();
+    expect(read({ times: [times[1]!] }).faster).toBeUndefined();
+  });
+  it('shows no minutes for an old, missing or closed crossing', () => {
+    expect(read({ times }, 'ToNY', 16 * 60_000).upper).toEqual({ id: 'upper', closed: false });
+    expect(read({ times }).holland).toEqual({ id: 'holland', closed: false });
+    const closed = read({ times: [bridge('Upper', 'ToNY', 9, { isCrossingClosed: true }), times[1]!] });
+    expect(closed.upper).toEqual({ id: 'upper', closed: true, at: '5:39 PM' });
+    expect(closed.faster).toBeUndefined();
+  });
+});
+
+describe('reports on the way', () => {
+  const i95 = report('New Jersey Turnpike/I-95 northbound : Delays', 'NJ Turnpike Auth.: Delays on New Jersey Turnpike/I-95 local lanes northbound North of Exit 69 - I-80 (Teaneck Twp) to George Washington Bridge Lower Level (Fort Lee) all lanes open to traffic 3 mile delay due to volume');
+  const i80 = report('I-80 eastbound : Crash', 'NJ DOT - STMC: Crash on I-80 eastbound at Exit 62 - Garden State Parkway (Saddle Brook Twp) right lane closed');
+  const hudson = report('Henry Hudson Parkway southbound : Crash', 'Crash on Henry Hudson Parkway southbound at W 125th St');
+  it('come in the order the car meets them, and turn around for the drive home', () => {
+    expect(read({ incidents: [hudson, i80], congestion: [i95] }).reports.map(({ road }) => road)).toEqual(['I-80', 'I-95', 'Henry Hudson']);
+    expect(read({ incidents: [hudson, i80], congestion: [i95] }, 'ToNJ').reports).toEqual([]);
+    const home = [report('I-80 westbound : Crash', 'Crash on I-80 westbound at Exit 62'), report('FDR Drive northbound : Crash', 'Crash on FDR Drive northbound at E 96th St')];
+    expect(read({ incidents: home }, 'ToNJ').reports.map(({ road }) => road)).toEqual(['FDR', 'I-80']);
+  });
+  it('keeps a backup\'s length, lanes and place, and leaves any other wording whole', () => {
+    expect(read({ congestion: [i95] }).reports[0]).toMatchObject({ miles: '3', lanes: 'local', text: 'North of Exit 69 - I-80 (Teaneck Twp) to George Washington Bridge Lower Level (Fort Lee)' });
+    expect(read({ congestion: [{ ...i95, description: String(i95.description).replace('3 mile', '2 1/2 mile') }] }).reports[0]!.miles).toBe('2 1/2');
+    expect(read({ incidents: [i80] }).reports[0]!.text).toBe('Crash on I-80 eastbound at Exit 62 - Garden State Parkway (Saddle Brook Twp) right lane closed');
+    const partly = report('I-80 eastbound : Delays', 'Delays on I-80 eastbound from Exit 60 to Exit 64 right lane closed');
+    expect(read({ congestion: [partly] }).reports[0]!.text).toBe(partly.description);
+  });
+  it('leaves out other places, trucks, old posts and delays the live minutes already show', () => {
+    const out = [
+      report('I-80 eastbound : Crash', 'Crash on I-80 eastbound at Exit 34 (Wharton)'),
+      report('New Jersey Turnpike/I-95 northbound : Crash', 'Crash on I-95 northbound (Edison Twp)'),
+      report('I-95 northbound : Crash', 'ConnDOT: Crash on I-95 northbound (Leonia)'),
+      report('George Washington Bridge eastbound : Truck restrictions', 'No trucks over 80 tons'),
+      { ...i80, pubDate: '2026-12-26T17:00:00-05:00' },
+    ];
+    expect(read({ incidents: out }).reports).toEqual([]);
+  });
+  it('keeps older work that is still in the way, but not a closed ramp in town', () => {
+    const work = (words: string) => report('George Washington Bridge eastbound : Construction', words, '2026-12-04T08:42:58-05:00');
+    const lane = work('Construction on George Washington Bridge Upper Level eastbound 1 lane closed until further notice.');
+    const ramp = work('Construction on George Washington Bridge Upper Level eastbound ramp from Center Avenue (Fort Lee) All lanes closed');
+    expect(read({ construction: [lane, ramp] }).reports.map(({ text }) => text)).toEqual([lane.description]);
+  });
+  it('leaves a posted bridge or tunnel delay to the live minutes, and shows it when there are none', () => {
+    const posted = [report('George Washington Bridge eastbound : Delays', 'Delays on George Washington Bridge eastbound'), report('Lincoln Tunnel eastbound : Delays', 'Delays on Lincoln Tunnel eastbound')];
+    const times = [bridge('Upper', 'ToNY', 50), bridge('Lower', 'ToNY', 33), row('Lincoln Tunnel', 'ToNY', 43)];
+    expect(read({ congestion: posted, times })).toMatchObject({ reports: [], lincolnReports: [] });
+    expect(read({ congestion: posted })).toMatchObject({ reports: [{ road: 'GW Bridge' }], lincolnReports: [{ road: 'Lincoln Tunnel' }] });
+  });
+  it('tells apart two backups on the same stretch', () => {
+    const express = { ...i95, description: String(i95.description).replace('local', 'express') };
+    const { reports } = read({ congestion: [i95, express] });
+    expect(reports.map(({ text }) => text)).toEqual([reports[0]!.text, reports[0]!.text]);
+    expect(new Set(reports.map(({ id }) => id)).size).toBe(2);
+  });
+  it('keeps Lincoln Tunnel roads apart, says a report once, and says when reports are not coming in', () => {
+    const helix = report('NJ 495 eastbound : Delays', 'Delays on NJ 495 Eastbound from New Jersey Turnpike (Secaucus) to Lincoln Tunnel (Weehawken Twp), All lanes open');
+    const both = read({ incidents: [helix], congestion: [helix] });
+    expect(both.reports).toEqual([]);
+    expect(both.lincolnReports).toMatchObject([{ road: 'Route 495', kind: 'Delays', text: 'New Jersey Turnpike (Secaucus) to Lincoln Tunnel (Weehawken Twp)' }]);
+    expect(both.reportsUnavailable).toBe(false);
+    expect(read({ incidents: [i80] }, 'ToNY', 16 * 60_000)).toMatchObject({ reports: [], reportsUnavailable: true });
+  });
+  it('adds the Port Authority\'s own open bridge messages, but not "heavy traffic" ones', () => {
+    const alert = (SentMessage: string, more: LatestItem = {}): LatestItem => ({ SentMessage, SentDate: '12/27/2026', SentTime: '22:03:46', state: 'Open', ...more });
+    const crash = alert('GWB upper level to NY: 1 lane blocked due to an accident. Updates are posted when situations change.');
+    const tidyCrash = String(crash.SentMessage), both = alert('GWB upper level to NY: 2 lanes closed, heavy traffic on the approach.');
+    expect(read({ alerts: [both] }).reports.map(({ text }) => text)).toEqual([both.SentMessage]);
+    expect(read({ alerts: [crash, alert('GWB to NY: 40 minute delays due to heavy traffic volume'), alert('GWB to NJ: 1 lane blocked'), { ...crash, state: 'Closed' }, { ...crash, SentTime: '18:00:00' }] }).reports)
+      .toEqual([{ id: tidyCrash, source: 'Port Authority', road: 'GW Bridge', kind: '', text: 'GWB upper level to NY: 1 lane blocked due to an accident.', posted: Date.parse('2026-12-27T17:03:46-05:00') }]);
+  });
+});

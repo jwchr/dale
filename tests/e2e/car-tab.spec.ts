@@ -1,0 +1,166 @@
+import AxeBuilder from '@axe-core/playwright';
+import { devices, expect, test, type Page } from '@playwright/test';
+import type { CrossingKey, ForecastResponse, Guess } from '../../src/domain/crossingForecast';
+import type { LatestItem, LatestResponse } from '../../src/domain/latestReadings';
+import { carStrings } from '../../src/ui/carStrings';
+import { strings, type Lang } from '../../src/ui/i18n';
+
+const api = 'https://dale-live.test.workers.dev', cors = { 'access-control-allow-origin': '*' };
+const now = Date.parse('2026-11-04T12:50:00Z'); // Wednesday, 7:50 AM Eastern
+const time = (crossingDisplayName: string, travelDirection: string, routeTravelTime: number, more: LatestItem = {}): LatestItem =>
+  ({ crossingDisplayName, travelDirection, routeTravelTime, routeTravelTimeHist: 15, routeSpeed: 9, timeStamp: '7:48 AM', isDataAvailable: true, isCrossingClosed: false, ...more });
+const latest = (upper = 50, backup = false): LatestResponse => {
+  const source = (name: string, items: LatestItem[]) => ({ name, group: 'crossings' as const, agency: 'x', receivedAt: now - 60_000, items });
+  return { v: 1, at: now, sources: [
+    source('crossingTimes', [time('George Washington Bridge', 'ToNY', upper, { facilityModifier: 'Upper' }), time('George Washington Bridge', 'ToNY', 33, { facilityModifier: 'Lower' }),
+      time('George Washington Bridge', 'ToNJ', 12, { facilityModifier: 'Upper', routeSpeed: 45 }), time('George Washington Bridge', 'ToNJ', 11, { facilityModifier: 'Lower', routeSpeed: 45 }),
+      time('Lincoln Tunnel', 'ToNY', 43, { timeStamp: '7:46 AM' }), time('Holland Tunnel', 'ToNY', 9, { isCrossingClosed: true })]),
+    source('activeIncidents', []), source('activeCongestion', backup ? [{ title: 'I-95 northbound : Delays', pubDate: 'Wed, 04 Nov 2026 07:30:00 EST',
+      description: 'NJ DOT - STMC: Delays on I-95 local lanes northbound North of Exit 69 - I-80 (Teaneck Twp) to George Washington Bridge (Fort Lee) all lanes open to traffic 3 mile delay due to volume' }] : []), source('activeConstruction', []), source('crossingAlerts', []),
+  ] };
+};
+/** Usually 15 minutes, 40 from 8 to 9 AM on Wednesdays, and nothing known about Sundays. */
+const forecast = (): ForecastResponse => {
+  const week = Array.from({ length: 7 }, (_, weekday) => Array.from({ length: 48 }, (_, slot): Guess | null => weekday === 6 ? null : weekday === 2 && slot === 16 ? [30, 40, 60] : [12, 15, 20]));
+  const crossings = Object.fromEntries((['upper', 'lower', 'lincoln', 'holland'] as const).flatMap(id => (['ToNY', 'ToNJ'] as const).map(way => [`${id}-${way}` as CrossingKey, week])));
+  return { v: 1, at: now, from: '20261007', to: '20261103', dates: 26, crossings };
+};
+test.use({ ...devices['Pixel 7'], viewport: { width: 390, height: 820 }, serviceWorkers: 'block' });
+
+async function openCar(page: Page, { lang = 'en' as Lang, at = '2026-11-04T07:50', guess = 200 } = {}) {
+  await page.addInitScript(lang => localStorage.setItem('arriba.settings.v1', JSON.stringify({ skin: 'household', lang, theme: 'light' })), lang);
+  await page.route(api + '/**', route => route.fulfill({ status: 503, headers: cors, json: {} }));
+  await page.route(api + '/v1/latest', route => route.fulfill({ headers: cors, json: latest() }));
+  await page.route(api + '/v1/crossing-forecast', route => route.fulfill({ status: guess, headers: cors, json: forecast() }));
+  await page.goto(`/?printed=1&now=${at}`);
+  await page.getByRole('navigation', { name: strings[lang].journey.compare }).getByRole('button', { name: strings[lang].journey.carMode, exact: true }).click();
+  await expect(page.locator('.car-signs')).toBeVisible();
+}
+const hours = (page: Page) => page.locator('.car-hours tbody tr');
+
+for (const lang of ['en', 'es'] as const) test(`the bridge, the hours ahead, the drive and the tunnels, both ways (${lang})`, async ({ page }) => {
+  const s = carStrings[lang];
+  await openCar(page, { lang });
+  const signs = page.locator('.car-sign');
+  await expect(signs.first()).toContainText('50');
+  await expect(signs.nth(1)).toContainText(s.faster);
+  await expect(signs.nth(1)).toContainText('33');
+  await expect(page.getByText(s.clear.ToNY)).toBeVisible();
+  await expect(page.locator('.car-tunnels')).toContainText(s.closed);
+  // Only a time that differs from the one at the top is repeated.
+  await expect(page.locator('.car-tunnels li').first()).toContainText('7:46');
+  await expect(signs.first()).not.toContainText('7:48');
+  // 8 AM leans up from its usual 40, as the upper level runs 35 over its usual right now; the evening does not.
+  await expect(hours(page).first().locator('td').first()).toHaveText('66 56–86');
+  await expect(hours(page).last().locator('td').first()).toHaveText('15 12–20');
+  const clock = (hour: number) => lang === 'en' ? `${hour} AM` : `${hour} a.m.`;
+  await expect(page.locator('.car-best')).toHaveText(`${s.quickest(clock(11), 15)} ${s.slowest(clock(8), 54, 66)}`);
+  await expect(page.getByText(s.aheadNote(lang === 'en' ? 'Oct 7' : '7 oct'))).toBeVisible();
+  await expect(page.locator('.car-backup')).toHaveCount(0);
+  await expect(page.locator('.car-links a')).toHaveCount(2);
+  for (const href of await page.locator('.car-links a').evaluateAll(links => links.map(link => (link as HTMLAnchorElement).href))) {
+    expect(href).toMatch(/^https:\/\/www\.google\.com\/maps\/dir\/\?api=1&travelmode=driving&destination=.*&waypoints=George\+Washington\+Bridge$/);
+    expect(href).not.toContain('origin='); // Google uses the phone's own location; Dale never puts one in the address.
+  }
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 820 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([]);
+    for (const box of await page.locator('.car-tab button, .car-links a').evaluateAll(all => all.map(one => one.getBoundingClientRect().height))) expect(box).toBeGreaterThanOrEqual(44);
+  }
+  await page.getByRole('button', { name: s.toNJ }).click();
+  await expect(signs.first()).toContainText('12');
+  await expect(page.getByText(s.clear.ToNJ)).toBeVisible();
+  await expect(page.locator('.car-links a')).toHaveCount(1);
+  await page.getByRole('button', { name: strings[lang].findStop, exact: true }).click();
+  await expect(signs).toHaveCount(0);
+  await page.goBack();
+  await expect(page.getByRole('button', { name: s.toNJ })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('a posted backup shows with the bridge and leads to its details', async ({ page }) => {
+  await openCar(page);
+  await page.unroute(api + '/v1/latest');
+  await page.route(api + '/v1/latest', route => route.fulfill({ headers: cors, json: latest(50, true) }));
+  await page.locator('.car-refresh').click();
+  const link = page.locator('.car-backup');
+  await expect(link).toContainText('I-95 3 mile backup, local lanes');
+  await link.click();
+  await expect(page.locator('#car-way')).toBeInViewport();
+  await expect(page.locator('.car-reports li')).toContainText('North of Exit 69 - I-80 (Teaneck Twp) to George Washington Bridge (Fort Lee)');
+});
+
+test('another day shows its usual hours, and a day with nothing saved says so', async ({ page }) => {
+  await openCar(page);
+  await page.getByRole('button', { name: 'Thursday', exact: true }).click();
+  await expect(hours(page)).toHaveCount(19);
+  await expect(hours(page).first()).toContainText('5 AM');
+  await expect(hours(page).first().locator('td').first()).toHaveText('15 12–20');
+  await page.getByRole('button', { name: 'Tunnels', exact: true }).click();
+  await expect(page.locator('.car-hours thead')).toContainText('Lincoln Tunnel');
+  await page.getByRole('button', { name: 'Sunday', exact: true }).click();
+  await expect(page.getByText(carStrings.en.aheadNone)).toBeVisible();
+});
+
+test('from 11 PM the hours ahead start with tomorrow', async ({ page }) => {
+  await openCar(page, { at: '2026-11-04T23:10' });
+  await expect(page.locator('.car-days').first().getByRole('button')).toHaveText(['Thu', 'Fri', 'Sat', 'Sun', 'Mon', 'Tue']);
+  await expect(page.getByRole('button', { name: 'Thursday', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(hours(page)).toHaveCount(19);
+});
+
+test('a cut-off list of reports never says the way is clear', async ({ page }) => {
+  await openCar(page);
+  await expect(page.getByText(carStrings.en.clear.ToNY)).toBeVisible();
+  const short = latest();
+  Object.assign(short.sources.find(({ name }) => name === 'activeIncidents')!, { omitted: 3 });
+  await page.unroute(api + '/v1/latest');
+  await page.route(api + '/v1/latest', route => route.fulfill({ headers: cors, json: short }));
+  await page.locator('.car-refresh').click();
+  await expect(page.getByText(carStrings.en.reportsCut)).toBeVisible();
+  await expect(page.getByText(carStrings.en.clear.ToNY)).toHaveCount(0);
+});
+
+test('a server without a forecast shows none, and one that fails says so and can be asked again', async ({ page }) => {
+  await openCar(page, { guess: 404 });
+  await expect(page.getByText(carStrings.en.door)).toBeVisible();
+  await expect(page.getByText(carStrings.en.ahead)).toHaveCount(0);
+  await page.unroute(api + '/v1/crossing-forecast');
+  await page.route(api + '/v1/crossing-forecast', route => route.fulfill({ status: 503, headers: cors, json: {} }));
+  const modes = page.getByRole('navigation', { name: strings.en.journey.compare });
+  await modes.getByRole('button', { name: 'Bus', exact: true }).click();
+  await modes.getByRole('button', { name: 'Car', exact: true }).click();
+  const failed = page.getByText(carStrings.en.aheadFailed), again = page.getByRole('button', { name: carStrings.en.retry });
+  await expect(failed).toBeVisible();
+  await page.unroute(api + '/v1/crossing-forecast');
+  await page.route(api + '/v1/crossing-forecast', route => route.fulfill({ headers: cors, json: forecast() }));
+  await again.click();
+  await expect(hours(page).first()).toBeVisible();
+  await expect(failed).toHaveCount(0);
+});
+
+test('the time asks again on a tap and keeps the last minutes when that fails', async ({ page }) => {
+  await openCar(page);
+  let release: (() => void) | undefined, status = 200;
+  await page.unroute(api + '/v1/latest');
+  await page.route(api + '/v1/latest', async route => {
+    await new Promise<void>(go => { release = go; });
+    release = undefined;
+    await route.fulfill({ status, headers: cors, json: latest(21) });
+  });
+  const refresh = page.locator('.car-refresh'), upper = page.locator('.car-sign').first();
+  await expect(refresh).toContainText('Port Authority, 7:48 AM');
+  await refresh.click();
+  await expect(refresh).toContainText('Checking…');
+  await expect(upper).toContainText('50');
+  await expect.poll(() => !!release).toBe(true);
+  release!();
+  await expect(upper).toContainText('21');
+  status = 503;
+  await refresh.click();
+  await expect(refresh).toContainText('Checking…');
+  await expect.poll(() => !!release).toBe(true);
+  release!();
+  await expect(refresh).toContainText('Check failed · Port Authority, 7:48 AM');
+  await expect(upper).toContainText('21');
+});
