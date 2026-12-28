@@ -1040,7 +1040,6 @@ function Home({ ctx, favorites, count, setFavorites, reversedIds, toggleReversed
   printedCommutes?: string[]; onFind?: () => void; onMoveDone?: () => void;
   /** "Use my location": opens Find a stop and asks for the position there. Absent when stops have no coordinates. */
   onLocation?: (() => void) | undefined;
-  /** Opens the live map of every reporting bus (D117: it opens from the Dashboard). */
 }) {
   const { t, ds, now } = ctx;
   const [editing, setEditing] = useState(false);

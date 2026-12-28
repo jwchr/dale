@@ -169,7 +169,7 @@ test.describe('the home map', () => {
     // The GPS dot names its source and the age of that GPS report, not of the arrival prediction.
     await expect(page.locator('.map-bus-status')).toContainText(/Position from NJ Transit, 1\d s ago\./);
     // Only the kind of dot is announced (GPS or estimate), never each new position or age.
-    await expect(page.locator('.map-status > [role="status"]').first()).toHaveText(/^Bus .+: The dot is where GPS last saw the bus\.$/);
+    await expect(page.locator('.map-status > [role="status"]').first()).toHaveText(/^Bus .+: The bus is shown where GPS last saw it\.$/);
     await expect(page.getByTestId('map-you')).toHaveCount(0);
     await page.getByRole('button', { name: 'Open the map', exact: true }).click();
     await expect(page.getByTestId('map-you')).toHaveCount(0);

@@ -37,10 +37,10 @@ for (const lang of ['en', 'es'] as const) test(`home top polish (${lang})`, asyn
     });
     const detail = JSON.stringify({ width, layout });
     expect(layout.sameRow, detail).toBe(true);
-    // The four tabs (D132) take at least half. On a phone Find a stop is its magnifier; with room it keeps its words.
+    // The five tabs (D132, D134) take at least half. On a phone Find a stop is its magnifier; with room it keeps its words.
     expect(layout.mode - layout.find, detail).toBeGreaterThanOrEqual(-1);
     if (lang === 'en' && width === 390) expect(layout.find, detail).toBe(44);
-    if (lang === 'en' && width === 674) expect(layout.find, detail).toBeGreaterThan(200);
+    if (lang === 'en' && width === 674) expect(layout.find, detail).toBeGreaterThan(120);
     // HACKENSACK and NEW YORK each on one line, at the same size (owner requests 2026-11-11).
     expect(layout.words.length, detail).toBe(2);
     expect(layout.signSizes.length, detail).toBe(2);

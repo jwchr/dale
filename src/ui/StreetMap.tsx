@@ -18,7 +18,7 @@ class MapBoundary extends Component<{ fallback: ReactNode; children: ReactNode }
   static getDerivedStateFromError() { return { failed: true }; }
   render() { return this.state.failed ? this.props.fallback : this.props.children; }
 }
-export function StreetMap({ loadingText, fleet, ride, under, ...props }: Omit<RouteMapProps, 'path' | 'now' | 'roads' | 'others'> & { loadingText: string; /** The rider's own bus: keeps it moving along its road between reports. */ ride?: Ride; /** Shown right under the map, above its notes. */ under?: ReactNode; /** Show the other reporting buses; `ownTrip` is the rider's own bus, never drawn twice. */ fleet?: { ds: Dataset; ownTrip?: string } }) {
+export function StreetMap({ loadingText, fleet, ride, every, under, ...props }: Omit<RouteMapProps, 'path' | 'now' | 'roads' | 'others'> & { loadingText: string; /** The rider's own bus: keeps it moving along its road between reports. */ ride?: Ride; /** Offer the map of every bus and train under this one. Not on a ride's own screens, which stay on the ride. */ every?: boolean; /** Shown right under the map, above its notes. */ under?: ReactNode; /** Show the other reporting buses; `ownTrip` is the rider's own bus, never drawn twice. */ fleet?: { ds: Dataset; ownTrip?: string } }) {
   const other = useOtherBuses(fleet?.ds, fleet?.ownTrip), roads = useMapRoads(fleet?.ds, API);
   const openLiveMap = use(OpenLiveMap);
   const { path, drive, spot } = useRide(fleet?.ds, useRouteGeometry(fleet?.ds, API), ride);
@@ -33,6 +33,6 @@ export function StreetMap({ loadingText, fleet, ride, under, ...props }: Omit<Ro
     {under}
     {ride && !path && view !== 'line' && <p className="small muted">{text.straight}</p>}
     {other && view !== 'line' && <p className="small map-others"><SmallBus /> {text.others(other.buses.length, text.othersSource(other.source, other.buses.filter(b => b.via).length, other.buses.length), clock.format(other.newestAt))}</p>}
-    {fleet && openLiveMap && <button type="button" className="ghost map-every" onClick={openLiveMap}>{text.every}</button>}
+    {every && openLiveMap && <button type="button" className="map-every" onClick={openLiveMap}>{text.every}</button>}
   </div>;
 }

@@ -402,7 +402,7 @@ for (const still of [false, true]) {
   test(`bus dot ${still ? 'jumps when the phone asks for less motion' : 'glides on from one GPS report through the next'}`, async ({ page }) => {
     if (still) await page.emulateMedia({ reducedMotion: 'reduce' });
     const stop = liveDataset.stops.find(s => s.id === '2')!;
-    const first = { lat: stop.lat!, lon: stop.lon! }, second = { lat: stop.lat! + 0.002, lon: stop.lon! + 0.001 };
+    const first = { lat: stop.lat!, lon: stop.lon! }, second = { lat: stop.lat! + 0.002, lon: stop.lon! + 0.001 }, third = { lat: stop.lat! + 0.004, lon: stop.lon! + 0.002 };
     let at = first, age = 15_000;
     await page.route('**/v1/arrival-confidence?**', r => r.abort('failed'));
     await setup(page, async () => {
@@ -422,11 +422,15 @@ for (const still of [false, true]) {
     at = second; age = 5_000;
     await page.clock.fastForward(31_000);
     if (still) await expect(map).toHaveAttribute('data-bus-at', key(second), { timeout: 15000 });
-    else { await expect.poll(async () => Number((await map.getAttribute('data-bus-at'))!.split(',')[0]), { timeout: 15000 }).toBeGreaterThan(first.lat); await page.clock.fastForward(20_000); }
+    else {
+      await expect.poll(async () => Number((await map.getAttribute('data-bus-at'))!.split(',')[0]), { timeout: 15000 }).toBeGreaterThan(first.lat);
+      // A third report, as far on again: by then the bus has driven past the second.
+      at = third; await page.clock.fastForward(31_000); await page.clock.fastForward(20_000);
+    }
     const seen = await page.evaluate(() => (window as unknown as { busSeen: string[] }).busSeen);
     const lats = seen.map(v => Number(v.split(',')[0])), lons = seen.map(v => Number(v.split(',')[1]));
     // It only moves forward, on the line through the two reports, never as far again as they are apart.
-    for (const lat of lats) { expect(lat).toBeGreaterThanOrEqual(first.lat - 1e-6); expect(lat).toBeLessThanOrEqual(second.lat + 0.004); }
+    for (const lat of lats) { expect(lat).toBeGreaterThanOrEqual(first.lat - 1e-6); expect(lat).toBeLessThanOrEqual(third.lat + 0.004); }
     seen.forEach((_, i) => expect(lons[i]! - first.lon).toBeCloseTo((lats[i]! - first.lat) / 2, 5));
     if (!still) expect(lats.at(-1)).toBeGreaterThan(second.lat);
     expect([...lats].sort((a, b) => a - b)).toEqual(lats);

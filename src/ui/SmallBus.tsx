@@ -1,5 +1,8 @@
 /** A small NJ Transit bus from the side (colors only, D116), for the buses that are not the rider's: the same picture on the map and
  *  in the words under it, so no one takes a moving bus for a stop (Jeff, Dec 28, 2026: "what is this white circle that is moving?"). */
+import { useEffect, useRef } from 'react';
+import { BUS_PICTURE_PX, drawBusPicture } from './busPicture';
+
 export const SMALL_BUS = { width: 26, height: 17 };
 /** Color, left, top, width, height. */
 const PARTS: readonly (readonly [string, number, number, number, number])[] = [
@@ -20,4 +23,10 @@ export function SmallBus({ className = '' }: { className?: string }) {
     {PARTS.map(([color, x, y, w, h], i) => <rect key={i} fill={color} x={x} y={y} width={w} height={h} />)}
     {WHEELS.map(x => <circle key={x} fill={WHEEL.color} cx={x} cy={WHEEL.y} r={WHEEL.r} />)}
   </svg>;
+}
+/** The rider's own bus as the map draws it, small, for a map's key. `quiet`: its GPS went quiet, so it is gray there too. */
+export function BusPictureKey({ quiet = false, className = '' }: { quiet?: boolean; className?: string }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useEffect(() => { const c = canvas.current?.getContext('2d'); if (c) drawBusPicture(c, 62, 52, quiet, 2); }, [quiet]);
+  return <canvas ref={canvas} className={`bus-picture-key ${className}`.trim()} width={BUS_PICTURE_PX * 2} height={BUS_PICTURE_PX * 2} aria-hidden="true" />;
 }

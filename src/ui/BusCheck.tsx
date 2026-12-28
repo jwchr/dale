@@ -27,7 +27,7 @@ import { mapIsDark } from './SkinBackdrop';
 import { StreetMap } from './StreetMap';
 import { useDepartureDistances } from './useDepartureDistances';
 import { useLiveDepartures } from './useLiveDepartures';
-import { SmallBus } from './SmallBus';
+import { BusPictureKey, SmallBus } from './SmallBus';
 import { usePabtBoard } from './usePabtBoard';
 
 type Ready = Extract<ConfidenceAnswer, { state: 'ready' }>;
@@ -225,8 +225,8 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
         : <button className="primary wide bus-check-lock" onClick={lock.onLock}><ButtonLabel translate={other => other.lockBus}>{t.lockBus}</ButtonLabel></button>)}
       {/* Jeff, Dec 19, 2026: the map is always up, with no Show the map button. */}
       {!locked && mapStops.length >= 2 && <div className="bus-check-map">
-            <StreetMap fleet={{ ds, ownTrip: dep.tripInstanceId }} ride={{ dep, now, ...(alive && !otherBus && item?.gps ? { reports: [item.gps] } : {}) }} simple text={t.maps} key={dep.tripInstanceId} stops={mapStops} bus={bus} dark={!!mapIsDark()} label={t.live.mapLabel} loadingText={t.progress.mapLoading} failedText={s.mapFailed} />
-            <p className="bus-check-note bus-check-mapkey">{bus && <span className="bus-check-keyitem"><SmallBus className={`mine${lastSpot && !alive ? ' stale' : ''}`} /> {alive ? s.mapYourBus : s.mapLastSeen}</span>}<span className="bus-check-keyitem"><span className="bus-check-key stop" aria-hidden="true" /> {s.mapYourStop}</span></p>
+            <StreetMap fleet={{ ds, ownTrip: dep.tripInstanceId }} ride={{ dep, now, ...(alive && !otherBus && item?.gps ? { reports: [item.gps] } : {}) }} every simple text={t.maps} key={dep.tripInstanceId} stops={mapStops} bus={bus} dark={!!mapIsDark()} label={t.live.mapLabel} loadingText={t.progress.mapLoading} failedText={s.mapFailed} />
+            <p className="bus-check-note bus-check-mapkey">{bus && <span className="bus-check-keyitem"><BusPictureKey className="bus-check-key" quiet={!!lastSpot && !alive} /> {alive ? s.mapYourBus : s.mapLastSeen}</span>}<span className="bus-check-keyitem"><SmallBus className="bus-check-key" /> {s.mapOtherBuses}</span><span className="bus-check-keyitem"><span className="bus-check-key stop" aria-hidden="true" /> {s.mapYourStop}</span><span className="bus-check-keyitem"><span className="bus-check-key stop other" aria-hidden="true" /> {s.mapOtherStops}</span></p>
       </div>}
       {!locked && <History ds={ds} dep={dep} toStopId={toStopId} place={place} api={api} s={s} lang={lang} />}
     </section>

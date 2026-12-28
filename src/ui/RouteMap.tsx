@@ -175,6 +175,14 @@ export default function RouteMap({ stops, bus, others, you, dark, label, failedT
       m.addSource('you', { type: 'geojson', data: busData(latest.current.you) });
       m.addSource('others', { type: 'geojson', data: othersData(allOthers.current) });
       drawn.current = { stops: stopKeyOf(latest.current.stops, latest.current.path), bus: busKeyOf(latest.current.bus) };
+      // Other buses: small bus pictures with their route number, under the route's own line and stops, so they never hide them. Circles are only ever stops.
+      const picture = smallBusImage();
+      if (picture) m.addImage('small-bus', picture.data, { pixelRatio: picture.ratio });
+      m.addLayer({ id: 'others', type: 'symbol', source: 'others', layout: { 'icon-image': 'small-bus', 'icon-allow-overlap': true, 'icon-ignore-placement': true,
+        'icon-size': ['interpolate', ['linear'], ['zoom'], 10, 0.6, 14, 1] } });
+      m.addLayer({ id: 'others-route', type: 'symbol', source: 'others', minzoom: 11,
+        layout: { 'text-field': ['get', 'route'], 'text-font': ['Noto Sans Medium'], 'text-size': 11, 'text-offset': [0, -0.8], 'text-anchor': 'bottom', 'text-optional': true },
+        paint: { 'text-color': inkDark ? '#f2f4f7' : '#111827', 'text-halo-color': inkDark ? '#000000' : '#ffffff', 'text-halo-width': 2.2 } });
       m.addLayer({ id: 'route-casing', type: 'line', source: 'route', paint: { 'line-color': '#000000', 'line-width': 9, 'line-opacity': 0.55 }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
       m.addLayer({ id: 'route', type: 'line', source: 'route', paint: { 'line-color': presentation === 'transit' ? '#007e93' : '#ffb02e', 'line-width': 5 }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
       m.addLayer({
@@ -195,14 +203,6 @@ export default function RouteMap({ stops, bus, others, you, dark, label, failedT
         filter: ['!', ['in', ['get', 'state'], ['literal', ['next', 'alight']]]],
         layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Medium'], 'text-size': 11, 'text-offset': [0, 1.2], 'text-anchor': 'top', 'text-optional': true, 'text-padding': 8 },
         paint: { 'text-color': inkDark ? '#f2f4f7' : '#111827', 'text-halo-color': inkDark ? '#000000' : '#ffffff', 'text-halo-width': 1.6 } });
-      // Other buses: small bus pictures with their route number, under the rider's own bus and phone. Circles are only ever stops.
-      const picture = smallBusImage();
-      if (picture) m.addImage('small-bus', picture.data, { pixelRatio: picture.ratio });
-      m.addLayer({ id: 'others', type: 'symbol', source: 'others', layout: { 'icon-image': 'small-bus', 'icon-allow-overlap': true, 'icon-ignore-placement': true,
-        'icon-size': ['interpolate', ['linear'], ['zoom'], 10, 0.6, 14, 1] } });
-      m.addLayer({ id: 'others-route', type: 'symbol', source: 'others', minzoom: 11,
-        layout: { 'text-field': ['get', 'route'], 'text-font': ['Noto Sans Medium'], 'text-size': 11, 'text-offset': [0, -0.8], 'text-anchor': 'bottom', 'text-optional': true },
-        paint: { 'text-color': inkDark ? '#f2f4f7' : '#111827', 'text-halo-color': inkDark ? '#000000' : '#ffffff', 'text-halo-width': 2.2 } });
       // The rider's phone: a blue dot with a white ring, the usual "you are here" mark, under the bus.
       m.addLayer({ id: 'you', type: 'circle', source: 'you', paint: { 'circle-radius': 7, 'circle-color': ['case', ['==', ['get', 'stale'], true], '#9ca3af', '#1a73e8'], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 3 } });
       loaded.current = m;
