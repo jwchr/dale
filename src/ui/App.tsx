@@ -106,6 +106,8 @@ const LiveMap = lazy(() => import('./LiveMap'));
 const DataUsage = lazy(() => import('./DataUsage').then(({ DataUsage }) => ({ default: DataUsage })));
 const Stats = lazy(() => import('./Stats').then(({ Stats }) => ({ default: Stats })));
 const SavedData = lazy(() => import('./SavedData').then(({ SavedData }) => ({ default: SavedData })));
+// Its own module, managed apart from the rest of Dale: this is the only way in (docs/CHARGERS.md, D132).
+const ChargeTab = lazy(() => import('../charge/ChargeTab').then(({ ChargeTab }) => ({ default: ChargeTab })));
 const CarTab = lazy(() => import('./CarTab').then(({ CarTab }) => ({ default: CarTab })));
 const StormCenter = lazy(() => import('./StormCenter').then(({ StormCenter }) => ({ default: StormCenter })));
 
@@ -130,6 +132,7 @@ type Screen =
   | { name: 'stats' }
   | { name: 'storm' }
   | { name: 'car' }
+  | { name: 'charge' }
   | { name: 'data-feed'; source: string }
   | { name: 'guide' }
   | { name: 'penn'; railOnly?: boolean }
@@ -504,7 +507,7 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
     if (s.name === 'home') return [s];
     const top = st[st.length - 1]!;
     // Tapping Settings (or search, or the guide) again while already there does not stack copies.
-    if (top.name === s.name && ['settings', 'about', 'data', 'stats', 'storm', 'search', 'guide', 'penn', 'car', 'schedules', 'gates'].includes(s.name)) return st;
+    if (top.name === s.name && ['settings', 'about', 'data', 'stats', 'storm', 'search', 'guide', 'penn', 'car', 'charge', 'schedules', 'gates'].includes(s.name)) return st;
     // Keep the history short, but never drop home at the bottom: Back must always lead home.
     return st.length >= 20 ? [st[0]!, ...st.slice(2), s] : [...st, s];
   };
@@ -718,12 +721,15 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
   const followProps = activeLock && { ds, dep: activeLock.dep, session: activeLock.session, origin: activeLock.origin,
     lang: settings.lang, now: lockNow, live: liveBus, toStopId: activeLock.leg.toStopId, onChooseStop: chooseStop, onDrive };
 
-  const toolbar = <div className="home-toolbar"><TravelModeSelector
-    mode={screen.name === 'penn' ? 'train' : screen.name === 'car' ? 'car' : 'bus'} t={t} car={!!stormApi} onChange={(mode) => {
+  // With no saved trip, Find a stop is the way to start, so it keeps its words there.
+  const toolbar = <div className={`home-toolbar${!stormApi ? '' : favorites.length ? ' four-tabs' : ' four-tabs-words'}`}><TravelModeSelector
+    mode={screen.name === 'penn' ? 'train' : screen.name === 'car' || screen.name === 'charge' ? screen.name : 'bus'} t={t} live={!!stormApi} onChange={(mode) => {
       if (mode === 'train') { journey.selectMode('train'); setScreen({ name: 'penn', railOnly: true }); }
-      else if (mode === 'car') setScreen({ name: 'car' });
+      else if (mode === 'car' || mode === 'charge') setScreen({ name: mode });
       else if (screen.name !== 'home') setScreen({ name: 'home' });
-    }} /><button className="find-stop" onClick={() => setScreen({ name: 'search' })}><ButtonLabel translate={other => other.findStop}>{t.findStop}</ButtonLabel></button></div>;
+    }} />{screen.name !== 'charge' && <button className="find-stop" onClick={() => setScreen({ name: 'search' })}>
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5" /></svg>
+      <span className="find-stop-words"><ButtonLabel translate={other => other.findStop}>{t.findStop}</ButtonLabel></span></button>}</div>;
 
   return (
     <BilingualButtons enabled={settings.bilingualButtons} lang={settings.lang}><div className={`app${settings.bilingualButtons ? ' bilingual-buttons' : ''}${screen.name === 'live-map' ? ' app-live-map' : ''}`}>
@@ -750,7 +756,7 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
       <FeedStatus ctx={ctx} />
       {ds.meta.transcribed && isNjtHoliday(localYmd(now, tz)) && <p className="status-line" data-level="warn" role="note">{t.holidayToday}</p>}
       <main className={screen.name === 'live-map' ? 'live-map-main' : undefined}>
-        {(screen.name === 'home' || screen.name === 'car' || (screen.name === 'penn' && screen.railOnly)) && toolbar}
+        {(screen.name === 'home' || screen.name === 'car' || screen.name === 'charge' || (screen.name === 'penn' && screen.railOnly)) && toolbar}
         {resumable && !activeLock && <aside className="lock-return" role="note">
           <p>{t.busLock.resumePrompt(formatTime12(resumable.dep.departs, tz, settings.lang), routeLabel(resumable.dep.route.shortName, t.gateTurnpikeExpress), stopName(resumable.dep.pattern.stopIds[resumable.dep.stopIndex]!))}</p>
           <div className="row-between">
@@ -870,6 +876,7 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
         </LazyScreen>}
         {screen.name === 'stats' && LIVE_API && <section className="card"><LazyScreen t={t}><Stats page api={LIVE_API} lang={settings.lang} now={now} /></LazyScreen></section>}
         {screen.name === 'car' && stormApi && <LazyScreen t={t}><CarTab api={stormApi} lang={settings.lang} now={now} direction={carDirection} onDirection={setCarDirection} /></LazyScreen>}
+        {screen.name === 'charge' && stormApi && <LazyScreen t={t}><ChargeTab api={stormApi} lang={settings.lang} now={now} /></LazyScreen>}
         {screen.name === 'storm' && stormApi && <LazyScreen t={t}><StormCenter api={stormApi} lang={settings.lang} now={now} /></LazyScreen>}
         {screen.name === 'guide' && <RiderGuide t={t} />}
         {screen.name === 'boarding' && (
@@ -887,7 +894,7 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
         )}
       </main>
       {screen.name !== 'about' && screen.name !== 'live-map' && activeTab !== 'household' && <SourceFooter t={t} demo={ds.meta.demo} onAbout={() => setScreen({ name: 'about' })}
-        note={screen.name === 'storm' ? stormStrings[settings.lang].footer : screen.name === 'car' ? carStrings[settings.lang].footer : undefined}
+        note={screen.name === 'storm' ? stormStrings[settings.lang].footer : screen.name === 'car' ? carStrings[settings.lang].footer : screen.name === 'charge' ? t.footerCharge : undefined}
         links={screen.name === 'home' ? [...(stormApi ? [[stormStrings[settings.lang].title, () => setScreen({ name: 'storm' })] as const] : []),
           ...(LIVE_API ? [[t.stats.title, () => setScreen({ name: 'stats' })] as const] : []),
           [dataStrings[settings.lang].title, () => setScreen({ name: 'data' })]] : []} />}
@@ -2034,6 +2041,7 @@ function AboutSources({ ds, t, lang, tz, now, historyCount, onClearHistory }: {
       {!ds?.meta.demo && (liveMode || LIVE_API) && <a className="link" href={sourceHref(!liveMode)}>{liveMode ? t.live.backup : t.live.open}</a>}
       <h2>{t.dataSource}</h2>
       {NY_NOW && <p className="small">{t.nyNow.privacy}</p>}
+      {LIVE_API && !ds?.meta.demo && <p className="small">{t.chargePrivacy}</p>}
       {CONTACT_EMAIL && <p className="small">{t.nyNow.contact}{' '}<a className="link" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a></p>}
       {ds?.meta.realtime && <p className="small">{t.live.source}</p>}
       {ds && <p className="small">{ds.meta.source} · {ds.meta.feedVersion}</p>}

@@ -46,8 +46,8 @@ export default defineConfig(({ command, isPreview }) => ({
       }
       const assets = join(dir, 'assets');
       const files = existsSync(assets) ? readdirSync(assets).sort() : [];
-      // Chase downloads its routing worker on demand, and live PATH loads with its trip disclosure.
-      const small = files.filter((name) => !name.startsWith('roads.worker-') && !name.startsWith('livePath-')
+      // Chase downloads its routing worker on demand, live PATH loads with its trip disclosure, and the charging companies' icons with the Charge tab.
+      const small = files.filter((name) => !['roads.worker-', 'livePath-', 'logos-'].some(start => name.startsWith(start))
         && /\.(js|css|woff2)$/.test(name) && statSync(join(assets, name)).size <= SW_SMALL_BYTES);
       const list = (names: string[]) => names.map((name) => JSON.stringify(`assets/${name}`)).join(',');
       writeFileSync(path, source.replace('__DALE_SW_BUILD__', randomUUID())

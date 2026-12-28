@@ -471,10 +471,28 @@ main { flex: 1; padding-bottom: 24px; }
 .home-toolbar > .find-stop { flex: 1 1 0; }
 /* Buttons never shrink below their label; if Spanish or large text needs more room, the toggle takes it. */
 .home-toolbar .travel-mode button { flex: 1 1 0; min-width: max-content; gap: 4px; padding: 6px 4px; font-size: .875rem; }
-.home-toolbar .travel-mode svg { width: 20px; height: 18px; }
-/* Three tabs and Find a stop share one row on the narrowest phones: there the words stand alone. */
-@media (max-width: 359px) { .home-toolbar .travel-mode svg { display: none; } }
+.home-toolbar .travel-mode svg { width: 1.25rem; height: 1.125rem; }
+.home-toolbar .travel-mode .bolt { width: .8rem; }
+/* On a phone, four tabs and Find a stop share one row: Find a stop is its magnifier there, its words kept for screen
+   readers. On narrower phones the tab words stand alone. */
+.find-stop svg { display: none; }
+@media (max-width: 479px) {
+  .app:not(.bilingual-buttons) .four-tabs > .travel-mode { flex: 1 1 0; }
+  .app:not(.bilingual-buttons) .four-tabs > .find-stop { flex: 0 0 44px; min-width: 44px; display: grid; place-items: center; padding: 0; }
+  .app:not(.bilingual-buttons) .four-tabs > .find-stop svg { display: block; inline-size: 1.375rem; block-size: 1.375rem; }
+  .app:not(.bilingual-buttons) .four-tabs .find-stop-words { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* A rider with no saved stop keeps the words Find a stop, so there the tabs are words alone too. */
+  .four-tabs-words .travel-mode svg { display: none; }
+  .four-tabs-words > .travel-mode, .four-tabs-words > .find-stop { flex: 1 0 auto; }
+}
+@media (max-width: 379px) { .home-toolbar .travel-mode svg { display: none; } }
 .home-toolbar .find-stop { min-width: min(100%, 4.5rem); padding: 6px 8px; font-size: .875rem; }
+/* Room for a phone whose own font runs wide, such as Verdana. */
+@media (max-width: 399px) {
+  .home-toolbar .travel-mode button { gap: 3px; padding-inline: 3px; }
+  .home-toolbar .travel-mode svg:not(.bolt) { width: 1.125rem; }
+  .home-toolbar .find-stop { padding-inline: 6px; }
+}
 .travel-mode svg { width: 40px; height: 26px; flex: none; }
 @media (forced-colors: active) { .travel-mode button[aria-pressed="true"] { border-color: Highlight; color: Highlight; } }
 .penn-guide h1 { font-size: 1.15rem; margin-block: 10px; }
