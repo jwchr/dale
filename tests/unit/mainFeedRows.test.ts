@@ -1,0 +1,22 @@
+import { expect, it } from 'vitest';
+import { mainFeedRows } from '../../worker/main-feed-rows';
+import { binaryFeed, NOW, vehicle } from '../helpers/liveBus';
+
+const s = NOW / 1000;
+it('reads the main GPS answer as rows of the list of every bus', () => {
+  expect(mainFeedRows(binaryFeed([{ id: 'a', vehicle: vehicle() }], { timestamp: s }), NOW))
+    .toEqual([{ VehicleID: 'bus-A', VehicleLat: '40.89000', VehicleLong: '-74.04000', VehicleRoute: '10' }]);
+});
+it('leaves out a bus with an old report, no number or no place', () => {
+  const rows = mainFeedRows(binaryFeed([
+    { id: 'a', vehicle: vehicle() }, { id: 'b', vehicle: vehicle({ vehicle: { id: 'old' }, timestamp: s - 121 }) },
+    { id: 'c', vehicle: vehicle({ vehicle: {} }) }, { id: 'd', vehicle: vehicle({ vehicle: { id: 'nowhere' }, position: undefined }) },
+    { id: 'e', vehicle: vehicle({ vehicle: { id: 'early' }, timestamp: s + 60 }) },
+  ], { timestamp: s }), NOW);
+  expect(rows?.map(r => r.VehicleID)).toEqual(['bus-A']);
+});
+it('says nothing for an old answer, one with no current bus, or one it cannot read', () => {
+  expect(mainFeedRows(binaryFeed([{ id: 'a', vehicle: vehicle() }], { timestamp: s - 121 }), NOW)).toBeUndefined();
+  expect(mainFeedRows(binaryFeed([], { timestamp: s }), NOW)).toBeUndefined();
+  expect(mainFeedRows(Uint8Array.of(255), NOW)).toBeUndefined();
+});
