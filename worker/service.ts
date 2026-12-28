@@ -50,7 +50,7 @@ import { METHOD_VERSION, TROUBLE_PATH } from './transit-trouble-summary';
 import { parseConfidenceQuery } from '../src/domain/arrivalConfidence';
 import { checkedWeather } from '../src/domain/comparableDays';
 import { CHARGERS_PATH } from '../src/domain/chargers';
-import { createChargersHandler, type ChargersEnv } from './chargers';
+import { chargers, type ChargersEnv } from './chargers';
 import { createRoadTimesHandler, ROAD_PATH, roadTimesHealth, type RoutingEnv } from './road-times';
 import { STATS_PATH, STATS_TRAINS_ACCEPT, STATS_ZONE } from '../src/domain/stats';
 import { localHour } from '../src/domain/time';
@@ -1360,7 +1360,7 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
       if (new TextEncoder().encode(text).byteLength <= RESCUE_SCHEDULE_MAX_BYTES) { parseRescueSchedule(rawRescue, ds); rescue = text; }
     } catch { /* A malformed or mismatched wider schedule is not served; the corridor schedule is unaffected. */ }
   }
-  const roadTimes = createRoadTimesHandler(), chargers = createChargersHandler();
+  const roadTimes = createRoadTimesHandler();
   const schedule = JSON.stringify(ds), { trips } = departureIndex(ds);
   let scheduleVersion: Promise<string> | undefined;
   return {
