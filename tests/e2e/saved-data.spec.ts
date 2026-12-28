@@ -9,6 +9,9 @@ const body: LatestResponse = {
     { name: 'crossingTimes', group: 'crossings', agency: 'Port Authority', receivedAt: now - 120_000, items: [
       { crossingDisplayName: 'Lincoln Tunnel', travelDirection: 'ToNY', routeTravelTime: 12, routeTravelTimeHist: 9, timeStamp: '11:59 AM' },
     ] },
+    { name: 'crossingAlerts', group: 'crossings', agency: 'Port Authority', receivedAt: now - 60_000, items: [
+      { Subject: 'Sample notice', SentMessage: 'High winds.', SentDate: '12/19/2026', SentTime: '02:00:10', state: 'Open' },
+    ] },
     { name: 'incidents', group: 'incidents', agency: '511NJ', receivedAt: now - 60_000, omitted: 3, items: [] },
     { name: 'njtBusAdvisories', group: 'transit-notices', agency: 'NJ Transit', items: [], failedAt: now, lastFailure: 'http-error' },
     { name: 'pathArrivals', group: 'path', agency: 'Port Authority', items: [] },
@@ -100,3 +103,16 @@ for (const lang of ['en', 'es'] as const) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   });
 }
+
+test('shows a Port Authority alert at its Eastern time, on its Eastern day', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('arriba.settings.v1', JSON.stringify({ skin: 'household', lang: 'en', theme: 'light' })));
+  await page.route('**/*', route => new URL(route.request().url()).hostname === 'localhost' ? route.continue() : route.abort());
+  await page.route(api + '/v1/latest', route => route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: body }));
+  await page.goto('/?printed=1&now=2026-12-18T21:02');
+  await page.getByRole('button', { name: 'Saved data', exact: true }).click();
+  await page.getByRole('button', { name: /^Crossing alerts/ }).click();
+  await expect(page.getByRole('heading', { name: 'Sample notice' })).toBeVisible();
+  // Stamped 02:00:10 UTC on Dec 19, which is 9:00 PM on Dec 18 here.
+  await expect(page.locator('dl')).toContainText('Dec 18, 2026 · 9:00 PM');
+  await expect(page.locator('dl')).not.toContainText('12/19/2026');
+});

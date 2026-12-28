@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { dataset, NOW } from '../helpers/gates';
 import { strings } from '../../src/ui/i18n';
@@ -6,13 +7,13 @@ import { openMoreDetails } from '../helpers/moreDetails';
 const API = 'https://dale-live.test.workers.dev';
 test.use({ serviceWorkers: 'block', viewport: { width: 390, height: 844 } });
 // The default posted gate matches NJ Transit's printed 165 rule for this hour (212, door 1), so no mismatch warning.
-async function setup(page: Page, lang: 'en' | 'es', ageMs = 40_000, gate = '212', door = '1') {
+async function setup(page: Page, lang: 'en' | 'es', ageMs = 40_000, gate = '212', door = '1', trips = 1) {
   let calls = 0, fail = false;
   await page.clock.install({ time: NOW });
-  await page.addInitScript(({ lang }) => {
-    localStorage.setItem('arriba.favorites.v1.g2', JSON.stringify([{ id: 'gate-fixture', label: 'Commute', fromStopId: 'p', toStopId: 'd', routeIds: ['r'] }]));
+  await page.addInitScript(({ lang, trips }) => {
+    localStorage.setItem('arriba.favorites.v1.g2', JSON.stringify(Array.from({ length: trips }, (_, i) => ({ id: `gate-fixture${i || ''}`, label: `Commute${i || ''}`, fromStopId: 'p', toStopId: 'd', routeIds: ['r'] }))));
     localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang, skin: 'clean', theme: 'light', count: 3 }));
-  }, { lang });
+  }, { lang, trips });
   await page.route(API + '/**', async r => {
     if (r.request().url() === API + '/v1/schedule') return r.fulfill({ json: dataset, headers: { 'access-control-allow-origin': '*' } });
     if (r.request().url() === API + '/v1/gates') {
@@ -103,4 +104,14 @@ for (const lang of ['en', 'es'] as const) test(`a posted gate that differs from 
 test('a posted gate that matches the printed schedule gets no warning', async ({ page }) => {
   await setup(page, 'en');
   await expect(page.locator('.gate-disagree, .gate-disagree-card')).toHaveCount(0);
+});
+
+test('the gate warning is readable on the black boards of the other trips too', async ({ page }, info) => {
+  await setup(page, 'en', 40_000, '222', '3', 2);
+  const warning = page.locator('.fav:not(.fav-dashboard) .gate-disagree').first();
+  await expect(warning).toHaveText(strings.en.gateDisagreeRow('212'));
+  await page.clock.resume();
+  await warning.locator('xpath=ancestor::li[1]').screenshot({ path: info.outputPath('other-trip-warning.png') });
+  const { violations } = await new AxeBuilder({ page }).include('.fav:not(.fav-dashboard) .gate-disagree').withRules(['color-contrast']).analyze();
+  expect(violations).toEqual([]);
 });

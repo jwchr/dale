@@ -189,7 +189,7 @@ main { flex: 1; padding-bottom: 24px; }
 .timetable tr.past, .timetable tr.past .link-cell { color: var(--muted); }
 .timetable tr.past .link-cell { font-weight: 500; }
 .timetable tr.tt-row { cursor: pointer; }
-.link-cell { border: none; background: none; padding: 6px 0; font-weight: 700; font-size: 1.05rem; color: var(--text); min-height: 40px; }
+.link-cell { border: none; background: none; padding: 6px 0; font-weight: 700; font-size: 1.05rem; color: var(--text); min-height: 44px; }
 .chip[data-weekend='true'] { font-style: italic; }
 
 .sign { background: var(--led-bg); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
@@ -253,8 +253,8 @@ main { flex: 1; padding-bottom: 24px; }
 .lock-estimate-label { font-size: 0.75rem; font-weight: 900; letter-spacing: 0.04em; }
 .lock-history, .lock-demo { border-top: 1px solid var(--line); padding: 10px 0; }
 .lock-about { margin-block: 8px; }
-.lock-about summary { cursor: pointer; min-height: 34px; color: var(--muted); font-size: 0.9rem; font-weight: 600; }
-.lock-history summary, .lock-demo summary { cursor: pointer; min-height: 34px; font-weight: 700; }
+.lock-about summary { cursor: pointer; min-height: 44px; align-content: center; color: var(--muted); font-size: 0.9rem; font-weight: 600; }
+.lock-history summary, .lock-demo summary { cursor: pointer; min-height: 44px; align-content: center; font-weight: 700; }
 .lock-history ol { list-style: none; padding: 0; margin: 4px 0; max-height: 280px; overflow-y: auto; }
 .lock-history li { padding: 9px 0; border-bottom: 1px solid var(--line); }
 .lock-history li > span { display: block; color: var(--muted); font-size: 0.85rem; }

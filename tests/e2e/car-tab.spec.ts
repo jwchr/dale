@@ -174,6 +174,18 @@ test('a cut-off list of reports never says the way is clear', async ({ page }) =
   await expect(page.getByText(carStrings.en.clear.ToNY)).toHaveCount(0);
 });
 
+test('with only Port Authority messages missing, the way is not called clear', async ({ page }) => {
+  await openCar(page);
+  await expect(page.getByText(carStrings.en.clear.ToNY)).toBeVisible();
+  const quiet = latest();
+  Object.assign(quiet.sources.find(({ name }) => name === 'crossingAlerts')!, { receivedAt: now - 2 * 3_600_000 });
+  await page.unroute(api + '/v1/latest');
+  await page.route(api + '/v1/latest', route => route.fulfill({ headers: cors, json: quiet }));
+  await page.locator('.car-refresh').click();
+  await expect(page.getByText(carStrings.en.reportsDown)).toBeVisible();
+  await expect(page.getByText(carStrings.en.clear.ToNY)).toHaveCount(0);
+});
+
 test('a server without a forecast shows none, and one that fails says so and can be asked again', async ({ page }) => {
   await openCar(page, { guess: 404 });
   await expect(page.getByText(carStrings.en.door)).toBeVisible();

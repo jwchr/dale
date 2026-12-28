@@ -2,9 +2,9 @@
 import { expect, it } from 'vitest';
 import { CORRIDOR_LINES } from '../../src/domain/corridor';
 import type { Dataset } from '../../src/domain/types';
-import { catchingUp, countedDays, covers, dayTypeProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, limitProblems, lostGateProblems, missingTables, sameService, stuckJobProblems, tooEarlyProblems, type LimitHealth } from '../real/audit';
+import { catchingUp, countedDays, covers, dayTypeProblems, emptyAnswerProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, limitProblems, lostGateProblems, missingTables, sameService, stuckJobProblems, tooEarlyProblems, type LimitHealth } from '../real/audit';
 import { HOLIDAY_TABLES, type HolidayTable } from '../real/holidayTables';
-import { nyDataset, nyTrip } from '../helpers/nyNow';
+import { nyAt, nyDataset, nyTrip } from '../helpers/nyNow';
 
 const XMAS = '20261225', EVE = '20261224';
 const GARAGES = ['ONE', 'TWO', 'THREE', 'FOUR'];
@@ -116,6 +116,18 @@ it('catches buses that vanish from Dale while NJ Transit still has them', () => 
     "NJ Transit's all-bus feed has 8 buses on Dale's lines; Dale's trip screens show 5 of them.",
     'NJ Transit has 3 or more buses out on 164 and Dale shows none.']);
   expect(hiddenBusProblems(['165', '165'], [])).toEqual([]);
+});
+
+it('never calls an empty answer fine while the timetable has buses out', () => {
+  // 25 trips out at 7:00 AM, and 200 that finished before 6:30.
+  const ds = nyDataset(2, [...Array.from({ length: 25 }, (_, i) => nyTrip(`out-${i}`, [-i, 5, 30])), ...Array.from({ length: 200 }, (_, i) => nyTrip(`gone-${i}`, [-200, -190, -60]))]);
+  expect(emptyAnswerProblems(ds, nyAt(0), { fleet: 0, shown: 0 })).toEqual([
+    "The timetable has 25 buses out on Dale's lines and the live map's feed has none.",
+    "The timetable has 25 buses out on Dale's lines and Dale's trip screens show none."]);
+  expect(emptyAnswerProblems(ds, nyAt(0), { earlier: 0 })).toEqual(['200 buses have finished their trips today and Earlier buses lists none.']);
+  expect(emptyAnswerProblems(ds, nyAt(0), { fleet: 18, shown: 17, earlier: 3 })).toEqual([]);
+  // At 3 AM an empty answer is right.
+  expect(emptyAnswerProblems(ds, nyAt(-240), { fleet: 0, shown: 0, earlier: 0 })).toEqual([]);
 });
 
 it('catches a bus listed as gone long before its time, but not a prediction or a slightly early bus', () => {

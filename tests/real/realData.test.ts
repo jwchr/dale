@@ -17,7 +17,7 @@ import { parseRailSchedule } from '../../src/domain/railSchedule';
 import { departuresOn } from '../../src/domain/schedule';
 import { addDays, localYmd, weekdayType } from '../../src/domain/time';
 import type { Dataset, Departure } from '../../src/domain/types';
-import { catchingUp, covers, dayTypeProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, limitProblems, lostGateProblems, missingTables, stuckJobProblems, tooEarlyProblems, type HistoryAnswer, type JobHealth, type LimitHealth } from './audit';
+import { catchingUp, covers, dayTypeProblems, emptyAnswerProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, limitProblems, lostGateProblems, missingTables, stuckJobProblems, tooEarlyProblems, type HistoryAnswer, type JobHealth, type LimitHealth } from './audit';
 import { HOLIDAY_TABLES, KNOWN_DAY_TYPES } from './holidayTables';
 
 const api = process.env.DALE_WORKER_URL?.replace(/\/$/, '');
@@ -88,8 +88,9 @@ it('lists no bus as gone long before its trip could have got there', async () =>
     if (!Array.isArray(items)) throw new Error(`Dale's earlier-buses answer for the ${line} was not understood.`);
     return { line, items };
   })));
-  say(`Earlier buses: ${answers.reduce((n, a) => n + a.items.length, 0)} listed at ${answers.length} stops.`);
-  expect(tooEarlyProblems(answers)).toEqual([]);
+  const listed = answers.reduce((n, a) => n + a.items.length, 0);
+  say(`Earlier buses: ${listed} listed at ${answers.length} stops.`);
+  expect([...tooEarlyProblems(answers), ...emptyAnswerProblems(ds, Date.now(), { earlier: listed })]).toEqual([]);
 });
 
 it('shows the buses NJ Transit has on the road', async () => {
@@ -100,7 +101,7 @@ it('shows the buses NJ Transit has on the road', async () => {
     const fleet = await get('/v1/fleet') as { vehicles: { kind: string; route: string }[] };
     const shown = await get('/v1/buses') as { buses: { route: string }[] };
     const buses = fleet.vehicles.filter((v) => v.kind === 'bus' && corridorLine(v.route)).map((v) => v.route);
-    problems = hiddenBusProblems(buses, shown.buses.map((b) => b.route));
+    problems = [...hiddenBusProblems(buses, shown.buses.map((b) => b.route)), ...emptyAnswerProblems(ds, Date.now(), { fleet: buses.length, shown: shown.buses.length })];
     say(`Look ${look}: NJ Transit's all-bus feed has ${buses.length} buses on Dale's lines, Dale shows ${shown.buses.length}.`);
     if (!problems.length) break;
   }

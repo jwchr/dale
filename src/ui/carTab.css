@@ -28,7 +28,7 @@
 .car-pace[data-pace='jammed'] { background: #b3261e; color: #fff; }
 .car-pace[data-pace='slow'] { background: #ffb454; color: #2a1400; }
 .car-pace[data-pace='moving'] { background: #7fe0a0; color: #06210f; }
-.car-title { scroll-margin-block-start: 80px; margin: 0 0 6px; font-size: 1.15rem; font-weight: 800; }
+.car-title { scroll-margin-block-start: calc(80px + env(safe-area-inset-top)); margin: 0 0 6px; font-size: 1.15rem; font-weight: 800; }
 .car-reports { list-style: none; margin: 0; padding: 0; }
 .car-reports li { padding-block: 10px; border-block-start: 1px solid var(--line); }
 .car-reports:first-of-type li:first-child { border-block-start: 0; padding-block-start: 2px; }

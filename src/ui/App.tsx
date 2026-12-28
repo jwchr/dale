@@ -746,7 +746,7 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
         {/* Trailing controls wrap as one group, so settings never ends up alone on a row. */}
         <span className="top-actions">
           {screen.name === 'penn' ? (
-            <button className="icon-btn" onClick={back} aria-label={t.back}>‹</button>
+            <button className="icon-btn" data-back onClick={back} aria-label={t.back}>‹</button>
           ) : null}
           {/* The Household version pill, on every screen (Jeff, Dec 5 and Dec 17, 2026: version plus YYMMDD HHMM build time top right of every app); the other styles show the build stamp. */}
           <BetaPill parts={versionParts(tz)} title={versionLine(t, settings.lang, tz)} />
