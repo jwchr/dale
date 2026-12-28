@@ -1,6 +1,6 @@
 import type { DriveDirection } from '../domain/crossingForecast';
 import { drivingNow, type Crossing, type DriveReport } from '../domain/driving';
-import { formatTime12, localYmd, tzOffsetMinutes } from '../domain/time';
+import { addDays, formatTime12, localYmd, tzOffsetMinutes } from '../domain/time';
 import { carStrings } from './carStrings';
 import { CrossingForecast } from './CrossingForecast';
 import { readingTime } from './dataFormat';
@@ -45,6 +45,13 @@ const headline = (report: DriveReport, s: Strings) => {
   return what && [what, report.lanes && s.lanes[report.lanes]].filter(Boolean).join(', ');
 };
 
+/** "5:14 PM", "yesterday, 9:38 PM", or only the day for older work: "Dec 4". */
+function postedWhen(posted: number, now: number, lang: Lang) {
+  const day = localYmd(posted, EASTERN), today = localYmd(now, EASTERN), time = formatTime12(posted, EASTERN, lang);
+  if (day === today) return time;
+  return day === addDays(today, -1) ? `${carStrings[lang].yesterday}, ${time}` : new Date(posted).toLocaleDateString(lang === 'es' ? 'es-US' : 'en-US', { timeZone: EASTERN, month: 'short', day: 'numeric' });
+}
+
 function Reports({ reports, lang, now, s }: { reports: DriveReport[]; lang: Lang; now: number; s: Strings }) {
   const row = (report: DriveReport) => {
     const what = headline(report, s);
@@ -52,7 +59,7 @@ function Reports({ reports, lang, now, s }: { reports: DriveReport[]; lang: Lang
     <div className="car-report-head"><span className="car-road">{report.road}</span>
       {what ? <strong>{what}</strong> : /\w/.test(report.kind) && !/^other$/i.test(report.kind) && <strong lang="en">{report.kind}</strong>}</div>
     <p lang="en">{report.text}</p>
-    {report.posted !== undefined && <span className="small muted">{s.posted(formatTime12(report.posted, EASTERN, lang), localYmd(report.posted, EASTERN) !== localYmd(now, EASTERN))}</span>}
+    {report.posted !== undefined && <span className="small muted">{s.posted(postedWhen(report.posted, now, lang))}</span>}
     </li>;
   };
   const rest = reports.slice(SHOWN);
@@ -83,7 +90,6 @@ export function CarTab({ api, lang, now, direction, onDirection }: { api: string
           <button type="button" className="link car-refresh" onClick={refresh}>
             {read === 'reading' ? s.checking : [read === 'failed' && s.checkFailed, at && s.at(readingTime(at, lang))].filter(Boolean).join(' · ')}
             <span aria-hidden="true"> ↻</span><span className="sr-only">. {s.refresh}</span></button></div>
-        <p className="car-stretch">{s.bridgeStretch[direction]}</p>
         <ul className="car-signs" role="list">
           <Sign crossing={road.upper} name={s.upper} faster={road.faster === 'upper'} own={ownTime(road.upper, at, lang)} s={s} />
           <Sign crossing={road.lower} name={s.lower} faster={road.faster === 'lower'} own={ownTime(road.lower, at, lang)} s={s} />
@@ -94,7 +100,7 @@ export function CarTab({ api, lang, now, direction, onDirection }: { api: string
       <CrossingForecast api={api} lang={lang} now={now} direction={direction} live={{ upper: road.upper, lower: road.lower, lincoln: road.lincoln, holland: road.holland }} />
       <section className="dash-panel" aria-labelledby="car-way">
         <div className="car-head"><h2 id="car-way" className="car-title">{s.onTheWay}</h2><span className="small muted">{[...new Set(road.reports.length ? road.reports.map(report => report.source) : ['511NJ'])].join(', ')}</span></div>
-        {road.reports.length > 0 ? <Reports reports={road.reports} lang={lang} now={now} s={s} /> : !road.reportsUnavailable && <p className="car-clear">{s.clear[direction]}</p>}
+        {road.reports.length > 0 ? <Reports reports={road.reports} lang={lang} now={now} s={s} /> : !road.reportsUnavailable && !road.reportsCut && <p className="car-clear">{s.clear[direction]}</p>}
         {road.reportsUnavailable && <p className="small muted">{s.reportsDown}</p>}
         {road.reportsCut && <p className="small muted">{s.reportsCut}</p>}
       </section>

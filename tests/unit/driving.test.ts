@@ -64,6 +64,12 @@ describe('reports on the way', () => {
     ];
     expect(read({ incidents: out }).reports).toEqual([]);
   });
+  it('keeps older work that is still in the way, but not a closed ramp in town', () => {
+    const work = (words: string) => report('George Washington Bridge eastbound : Construction', words, '2026-12-04T08:42:58-05:00');
+    const lane = work('Construction on George Washington Bridge Upper Level eastbound 1 lane closed until further notice.');
+    const ramp = work('Construction on George Washington Bridge Upper Level eastbound ramp from Center Avenue (Fort Lee) All lanes closed');
+    expect(read({ construction: [lane, ramp] }).reports.map(({ text }) => text)).toEqual([lane.description]);
+  });
   it('leaves a posted bridge or tunnel delay to the live minutes, and shows it when there are none', () => {
     const posted = [report('George Washington Bridge eastbound : Delays', 'Delays on George Washington Bridge eastbound'), report('Lincoln Tunnel eastbound : Delays', 'Delays on Lincoln Tunnel eastbound')];
     const times = [bridge('Upper', 'ToNY', 50), bridge('Lower', 'ToNY', 33), row('Lincoln Tunnel', 'ToNY', 43)];

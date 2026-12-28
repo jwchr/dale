@@ -55,6 +55,7 @@ for (const lang of ['en', 'es'] as const) test(`the bridge, the hours ahead, the
   await expect(hours(page).last().locator('td').first()).toHaveText('15 12–20');
   const clock = (hour: number) => lang === 'en' ? `${hour} AM` : `${hour} a.m.`;
   await expect(page.locator('.car-best')).toHaveText(`${s.quickest(clock(11), 15)} ${s.slowest(clock(8), 54, 66)}`);
+  await expect(page.getByText(s.aheadNote(lang === 'en' ? 'Oct 7' : '7 oct'))).toBeVisible();
   await expect(page.locator('.car-backup')).toHaveCount(0);
   await expect(page.locator('.car-links a')).toHaveCount(2);
   for (const href of await page.locator('.car-links a').evaluateAll(links => links.map(link => (link as HTMLAnchorElement).href))) {
@@ -108,7 +109,19 @@ test('from 11 PM the hours ahead start with tomorrow', async ({ page }) => {
   await expect(hours(page)).toHaveCount(19);
 });
 
-test('a server without a forecast shows none, and one that fails says so', async ({ page }) => {
+test('a cut-off list of reports never says the way is clear', async ({ page }) => {
+  await openCar(page);
+  await expect(page.getByText(carStrings.en.clear.ToNY)).toBeVisible();
+  const short = latest();
+  Object.assign(short.sources.find(({ name }) => name === 'activeIncidents')!, { omitted: 3 });
+  await page.unroute(api + '/v1/latest');
+  await page.route(api + '/v1/latest', route => route.fulfill({ headers: cors, json: short }));
+  await page.locator('.car-refresh').click();
+  await expect(page.getByText(carStrings.en.reportsCut)).toBeVisible();
+  await expect(page.getByText(carStrings.en.clear.ToNY)).toHaveCount(0);
+});
+
+test('a server without a forecast shows none, and one that fails says so and can be asked again', async ({ page }) => {
   await openCar(page, { guess: 404 });
   await expect(page.getByText(carStrings.en.door)).toBeVisible();
   await expect(page.getByText(carStrings.en.ahead)).toHaveCount(0);
@@ -117,7 +130,13 @@ test('a server without a forecast shows none, and one that fails says so', async
   const modes = page.getByRole('navigation', { name: strings.en.journey.compare });
   await modes.getByRole('button', { name: 'Bus', exact: true }).click();
   await modes.getByRole('button', { name: 'Car', exact: true }).click();
-  await expect(page.getByText(carStrings.en.aheadFailed)).toBeVisible();
+  const failed = page.getByText(carStrings.en.aheadFailed), again = page.getByRole('button', { name: carStrings.en.retry });
+  await expect(failed).toBeVisible();
+  await page.unroute(api + '/v1/crossing-forecast');
+  await page.route(api + '/v1/crossing-forecast', route => route.fulfill({ headers: cors, json: forecast() }));
+  await again.click();
+  await expect(hours(page).first()).toBeVisible();
+  await expect(failed).toHaveCount(0);
 });
 
 test('the time asks again on a tap and keeps the last minutes when that fails', async ({ page }) => {

@@ -91,7 +91,8 @@ function roadReports(data: LatestResponse, direction: DriveDirection, now: numbe
       // Truck rules are not for a car.
       if (/^truck/i.test(kind) || timed.has(road.road) && /^delays?$/i.test(kind)) continue;
       const posted = agencyTime(pubDate);
-      if (posted !== undefined && now - posted > DAY_MS) continue;
+      // Work can go on for months and still be in the way; a closed ramp in town is not, for a car going through.
+      if (posted !== undefined && now - posted > DAY_MS && (!/^construction$/i.test(kind) || /\bramp\b/i.test(description))) continue;
       const words = tidy(description).replace(/^[^:]{2,40}: /, '');
       if (seen.has(words)) continue;
       seen.add(words);
