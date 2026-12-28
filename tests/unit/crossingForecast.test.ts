@@ -40,6 +40,11 @@ describe('the usual minutes for a time of day', () => {
     expect(withCrash).toEqual(guessAt(usual, '20261214', 3));
     expect(withCrash).toEqual([18, 21, 24]);
   });
+  it('calls neither of two dates the odd one, and gives no range when only two are left', () => {
+    expect(guessAt({ 20261207: day(10), 20261209: day(100) }, '20261214', 1)).toEqual([55, 55, 55]);
+    expect(guessAt({ 20261207: day(10), 20261209: day(100) }, '20261214', 0)).toEqual([10, 10, 10]);
+    expect(guessAt({ 20261207: day(10), 20261208: day(12), 20261209: day(100) }, '20261214', 3)).toEqual([11, 11, 11]);
+  });
   it('gives each date one say, however many of its half hours were read', () => {
     const wide = { 'upper-ToNY': Array.from({ length: SLOTS }, (_, i) => i >= 33 && i <= 35 ? [20, 30, 40][i - 33]! : null) };
     expect(guessAt({ 20261208: wide, 20261209: day(30) }, '20261214', 0)).toEqual([30, 30, 30]);
