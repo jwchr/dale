@@ -1752,7 +1752,7 @@ function Search({ ctx, onSave, nearMe }: { ctx: Ctx; onSave: (f: Favorite) => vo
       <summary>{group.city || t.selection.unknownCity} ({group.stops.length})</summary><div className="choice-list">{group.stops.map(destination)}</div>
     </details>)}</fieldset>}
     {!isNyTerminal(stop.terminal) && !destinations.some(s => isNyTerminal(s.terminal)) && <p className="warn small" role="note">{t.noTerminalFromHere}</p>}
-    {check && !check.ok && check.reason === 'wrong-side' && <div className="warn" role="alert"><p>{check.distanceM === undefined ? t.wrongSideNoDistance(`${displayStopName(check.useStop, t)}${check.useStop.code ? ' · ' + t.selection.stopNumber(check.useStop.code) : ''}`) : t.wrongSide(`${displayStopName(check.useStop, t)}${check.useStop.code ? ' · ' + t.selection.stopNumber(check.useStop.code) : ''}`, check.distanceM)}</p><button type="button" className="primary" onClick={() => pick(check.useStop)}>{t.useThatStop}</button></div>}
+    {check && !check.ok && check.reason === 'wrong-side' && <div className="warn" role="alert"><p>{t.wrongSide(`${displayStopName(check.useStop, t)}${check.useStop.code ? ' · ' + t.selection.stopNumber(check.useStop.code) : ''}`)}</p><button type="button" className="primary" onClick={() => pick(check.useStop)}>{t.useThatStop}</button></div>}
     {check && !check.ok && check.reason === 'not-served' && <div className="warn" role="alert">{t.notServed}</div>}
     {/* One Save trip, pinned to the bottom of the screen while the destinations scroll (owner, #155). */}
     {saveButton()}

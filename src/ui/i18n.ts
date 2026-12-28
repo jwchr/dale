@@ -257,7 +257,7 @@ const en = {
   gateTurnpikeExpress: 'Turnpike Express',
   gatePublishedNote: (effective: string) =>
     `NJ Transit's printed timetable lists this gate for this kind of trip and time (gate change effective ${effective}). It is a general rule, not a gate posted for this bus.`,
-  wrongSideNoDistance: (stop: string) => `Wrong side of the street for this trip. Use ${stop}.`,
+  wrongSide: (stop: string) => `Wrong side of the street for this trip. Use ${stop}.`,
   stopNotes: {
     'westwood-pickup':
       "Westwood pickups to New York: NJ Transit's timetable says the first pick-ups on local, T, R and P trips are stop #14025 (Kinderkamack Rd., 100 ft north of Old Hook Rd.) and stop #14026 (Kinderkamack Rd., 160 ft north of Lotus Ave.), served about 5 minutes before the time listed for Broadway at Irvington St.",
@@ -279,7 +279,6 @@ const en = {
   noResults: 'No stops match.',
   whereTo: 'Where are you going?',
   busesHereGoTo: 'Buses from this stop go to',
-  wrongSide: (stop: string, m: number) => `Wrong side of the street for this trip. Use ${stop}, about ${m} m away.`,
   useThatStop: 'Use that stop',
   notServed: 'No bus from this stop goes there.',
   noTerminalFromHere: 'No bus from this stop goes to New York. To go to New York, search for the stop on the New York-bound side of the street.',
@@ -1096,7 +1095,7 @@ const es: Strings = {
   gateTurnpikeExpress: 'Expreso por Turnpike',
   gatePublishedNote: (effective: string) =>
     `El horario impreso de NJ Transit indica esta puerta para este tipo de viaje y hora (cambio de puerta vigente desde ${effective}). Es una regla general, no una puerta publicada para este autobús.`,
-  wrongSideNoDistance: (stop: string) => `Lado equivocado de la calle para este viaje. Usa ${stop}.`,
+  wrongSide: (stop: string) => `Lado equivocado de la calle para este viaje. Usa ${stop}.`,
   stopNotes: {
     'westwood-pickup':
       'Recogida en Westwood hacia Nueva York: el horario de NJ Transit indica que las primeras recogidas de los viajes locales, T, R y P son la parada n.º 14025 (Kinderkamack Rd., 100 pies al norte de Old Hook Rd.) y la parada n.º 14026 (Kinderkamack Rd., 160 pies al norte de Lotus Ave.), unos 5 minutos antes de la hora indicada para Broadway en Irvington St.',
@@ -1118,7 +1117,6 @@ const es: Strings = {
   noResults: 'Ninguna parada coincide.',
   whereTo: '¿A dónde vas?',
   busesHereGoTo: 'Los autobuses de esta parada van a',
-  wrongSide: (stop: string, m: number) => `Lado equivocado de la calle para este viaje. Usa ${stop}, a unos ${m} m.`,
   useThatStop: 'Usar esa parada',
   notServed: 'Ningún autobús de esta parada va allí.',
   noTerminalFromHere: 'Ningún autobús de esta parada va a Nueva York. Para ir a Nueva York, busca la parada del lado de la calle donde pasan los autobuses hacia Nueva York.',
