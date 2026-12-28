@@ -61,27 +61,41 @@ describe('weather rows', () => {
     expect(h.db.prepare('SELECT COUNT(*) AS n FROM dale_weather_days').get()!.n).toBe(0);
   });
 
-  it('tries a refused save again with the next list, and reports it after half an hour', () => {
-    let room = false;
+  it('tries a refused save again with every list, also when the day is over, and reports it after half an hour', () => {
+    let room = true;
     const { stopped, days, again } = store(() => room);
-    for (let m = 0; m < 30; m++) days.observe(at(DAY, '12:00') + m * MINUTE, list('Ice Storm Warning'));
-    expect(stopped).not.toHaveBeenCalled();
-    expect(days.on(DAY, at(NEXT, '12:00'))).toBe('unknown');
-    days.observe(at(DAY, '12:30'), list('Ice Storm Warning'));
-    expect(stopped).toHaveBeenCalledExactlyOnceWith('write-budget', at(DAY, '12:30'));
+    watch(days, START, list());
+    // No room from 9 PM on: four quarter hours are missing until a list after 10 PM saves them.
+    watch(days, DAY, m => { room = m < 960; return list(); });
+    expect(again().on(DAY, at(NEXT, '12:00'))).toBe('unknown');
+    expect(stopped.mock.calls[0]).toEqual(['write-budget', at(DAY, '21:30')]);
+    days.observe(at(NEXT, '05:00'), list());
     room = true;
-    days.observe(at(DAY, '12:31'), list('Ice Storm Warning'));
-    expect(again().on(DAY, at(NEXT, '12:00'))).toBe('left_out');
+    days.observe(at(NEXT, '05:01'), list());
+    expect(again().on(DAY, at(NEXT, '12:00'))).toBe('clear');
   });
 
-  it('keeps a warning that ended while saves were refused, also when the day is over by then', () => {
+  it('writes a new warning without spare writes, so a restart right after it does not turn the day clear', () => {
     let room = true;
     const { days, again } = store(() => room);
     watch(days, START, list());
-    watch(days, DAY, m => { room = m < 960; return m === 990 ? list('Flash Flood Warning') : list(); });
-    expect(again().on(DAY, at(NEXT, '12:00'))).toBe('unknown');
+    watch(days, DAY, m => { if (m > 425) return; room = m !== 425; return m === 425 ? list('Flash Flood Warning') : list(); });
     room = true;
-    days.observe(at(DAY, '22:00'), list());
+    const after = again();
+    watch(after, DAY, m => m > 425 ? list() : undefined);
+    expect(after.on(DAY, at(NEXT, '12:00'))).toBe('left_out');
+  });
+
+  it('keeps a warning that a failing store could not take, and saves it later, with or without spare writes', () => {
+    let room = true;
+    const { h, days, again } = store(() => room);
+    watch(days, START, list());
+    const exec = vi.spyOn(h.storage.sql, 'exec').mockImplementation(() => { throw new Error('full'); });
+    days.observe(at(DAY, '12:00'), list('Ice Storm Warning'));
+    expect(days.on(DAY, at(DAY, '12:01'))).toBe('left_out');
+    exec.mockRestore();
+    room = false;
+    days.observe(at(DAY, '12:20'), list());
     expect(again().on(DAY, at(NEXT, '12:00'))).toBe('left_out');
   });
 

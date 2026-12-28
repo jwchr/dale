@@ -12,7 +12,8 @@ const REPORT_AFTER_MS = 30 * 60_000;
 export class WeatherDays {
   /** Every row, kept because one question asks for all of them. An unreadable row stays, and its date is not known. */
   private readonly rows = new Map<string, WeatherDay | undefined>();
-  private unsaved?: { date: string; day: WeatherDay };
+  /** Dates whose row in memory is not saved yet, and whether it holds a new warning. */
+  private readonly unsaved = new Map<string, boolean>();
   private refusedSince?: number;
 
   constructor(private readonly storage: HistoryStorage, private readonly reserve: (units: number, now: number) => boolean,
@@ -28,28 +29,32 @@ export class WeatherDays {
   /** One saved NWS list, about once a minute. Never throws: the raw archive must not wait for this. */
   observe(at: number, text: string): void {
     this.note(at, text);
-    if (!this.unsaved) return;
-    const { date, day } = this.unsaved;
-    // Kept only once it is written. A refused save is tried again with every list, also after 10 PM.
-    if (this.write(date, day, at)) { this.rows.set(date, day); this.unsaved = this.refusedSince = undefined; return; }
-    this.refusedSince ??= at;
-    if (at - this.refusedSince >= REPORT_AFTER_MS) this.stopped('write-budget', at);
+    // A refused save is tried again with every list, also after 10 PM.
+    for (const [date, warned] of this.unsaved) {
+      if (this.write(date, warned, at)) { this.unsaved.delete(date); this.refusedSince = undefined; continue; }
+      this.refusedSince ??= at;
+      if (at - this.refusedSince >= REPORT_AFTER_MS) this.stopped('write-budget', at);
+    }
   }
-  /** Adds the list to the date's row. What a refused save held stays in it, so a warning that has ended since is not lost. */
   private note(at: number, text: string): void {
     const now = weatherQuarter(at);
     if (!now || (this.rows.has(now.date) && !this.rows.get(now.date))) return;
     let warnings: string[] | undefined;
     try { warnings = stormWarningsNow(JSON.parse(text), at); } catch { /* An unreadable list says nothing. */ }
     if (!warnings) return;
-    const before = this.unsaved?.date === now.date ? this.unsaved.day : this.rows.get(now.date);
-    const day = noteWeather(before, now.quarter, warnings, this.rows.size === 0);
-    if (day !== before) this.unsaved = { date: now.date, day };
+    const before = this.rows.get(now.date), day = noteWeather(before, now.quarter, warnings, this.rows.size === 0);
+    if (day === before) return;
+    this.rows.set(now.date, day);
+    this.unsaved.set(now.date, this.unsaved.get(now.date) || day.warnings.length > (before?.warnings.length ?? 0));
   }
-  private write(date: string, day: WeatherDay, now: number): boolean {
+  /**
+   * A new warning is written even when no spare writes are left, a few rows a storm day at most: with only memory holding it,
+   * a restart would turn that day clear. A quarter hour can wait, since a day with too many missing is not known.
+   */
+  private write(date: string, warned: boolean, now: number): boolean {
     try {
-      if (!this.reserve(1, now)) return false;
-      this.storage.sql.exec('INSERT INTO dale_weather_days(date,body) VALUES(?,?) ON CONFLICT(date) DO UPDATE SET body=excluded.body', date, JSON.stringify(day));
+      if (!this.reserve(1, now) && !warned) return false;
+      this.storage.sql.exec('INSERT INTO dale_weather_days(date,body) VALUES(?,?) ON CONFLICT(date) DO UPDATE SET body=excluded.body', date, JSON.stringify(this.rows.get(date)));
       return true;
     } catch { return false; }
   }
