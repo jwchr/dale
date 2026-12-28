@@ -50,13 +50,14 @@ function readRoadAnswer(value: unknown, stops: readonly RoadStop[]): RoadAnswer 
 
 /** `mapDate` is the date of Dale's own road map, when the drives come from it. `limited` when some nearby stops were never asked about. */
 export type RoadResult = { state: 'complete' | 'partial' | 'saved' | 'unavailable'; answer?: Pick<RoadAnswer, 'askedAt' | 'stops'>; outage?: boolean; limited?: boolean; mapDate?: string };
-type RoadInput = { api?: string; origin: Coordinates; stops: readonly RoadStop[]; home: boolean; store: Store; signal: AbortSignal; now: number };
+/** `walk: false` leaves the walks out, which is several seconds faster. Not with `home`: the saved copy must hold them. */
+type RoadInput = { api?: string; origin: Coordinates; stops: readonly RoadStop[]; walk?: boolean; home: boolean; store: Store; signal: AbortSignal; now: number };
 
 // Keyed by both ends of every drive, so a stop that moves under the same ID asks again.
 export const nyRoadKey = (origin: Coordinates, stops: readonly RoadStop[]) =>
   JSON.stringify([origin.lat, origin.lon, stops.map(s => [s.id, s.lat, s.lon]).sort((a, b) => String(a[0]).localeCompare(String(b[0])))]);
 
-export async function loadNyRoads({ api, origin, stops, home, store, signal, now }: RoadInput, fetchImpl: typeof fetch = fetch): Promise<RoadResult> {
+export async function loadNyRoads({ api, origin, stops, walk, home, store, signal, now }: RoadInput, fetchImpl: typeof fetch = fetch): Promise<RoadResult> {
   const key = nyRoadKey(origin, stops);
   let stored: RoadAnswer | undefined;
   if (home) {
@@ -73,7 +74,7 @@ export async function loadNyRoads({ api, origin, stops, home, store, signal, now
     for (let index = 0; index < stops.length; index += ROAD_BATCH_SIZE) {
       if (!api) throw new Error('road_times_unconfigured');
       const batch = stops.slice(index, index + ROAD_BATCH_SIZE).map(({ id, lat, lon }) => ({ id, lat, lon }));
-      const body = JSON.stringify({ origin: { lat: origin.lat, lon: origin.lon }, stops: batch });
+      const body = JSON.stringify({ origin: { lat: origin.lat, lon: origin.lon }, stops: batch, ...(walk === false && { walk }) });
       if (new TextEncoder().encode(body).byteLength > 8192) throw new Error('road_times_size');
       const batchSignal = AbortSignal.any([signal, AbortSignal.timeout(ROAD_PHONE_TIMEOUT)]);
       const response = await fetchImpl(new URL('/v1/road-times', api), {

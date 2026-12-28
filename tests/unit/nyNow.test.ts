@@ -49,6 +49,13 @@ it('routes a distant sole catchable stop under the cap, even if nearer stops exi
   expect(nyNowOptions(departures(ds), nowWindow, withinRoadMiles(road.answer!.stops)).map(row => row.stopId)).toEqual(['stop-78']);
 });
 
+it('sends walk only when the walks are not wanted', async () => {
+  const bodies: Record<string, unknown>[] = [];
+  for (const walk of [undefined, true, false]) await loadNyRoads({ api: NY_API, origin: NY_ORIGIN, stops: [roadStop(1)], walk, home: false, store: undefined, signal: signal(), now: NY_NOW },
+    async (url, init) => { bodies.push(JSON.parse(String(init?.body))); return goodRoads(url, init); });
+  expect(bodies.map(body => 'walk' in body ? body.walk : 'none')).toEqual(['none', 'none', false]);
+});
+
 it('without the road map asks about 80 stops, with the three nearest of every line, both batches nearest first', async () => {
   const ds = nyDataset(98, [nyTrip('local', [...Array(98).fill(15), 75]), nyTrip('express', [25, 26, 27, 28, 72], 'express')]);
   ds.patterns[1]!.stopIds = ['stop-90', 'stop-91', 'stop-92', 'stop-93', 'pabt'];
