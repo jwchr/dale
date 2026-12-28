@@ -61,8 +61,10 @@ type Doc = Pick<Document, 'visibilityState' | 'addEventListener' | 'removeEventL
  * say how old a held fix is (the steady clock pauses, and the wall clock can be set back on waking), so a hidden page drops
  * the fix. On return the watch starts again asking for a new position only (no cached one), and anything still queued by
  * the old watch is ignored (Codex reviews of #455). Returns the stop function.
+ * `quick`: the exact position can take many seconds, longest on a computer, so a rougher one is asked for beside it and used only
+ * until the exact one comes. Its own accuracy still says whether it is good enough. Only for a screen that keeps watching.
  */
-export function watchPhoneFix(geo: Geo, doc: Doc, onFix: (fix: ReceivedFix | undefined) => void, onError: (e: GeolocationPositionError) => void): () => void {
+export function watchPhoneFix(geo: Geo, doc: Doc, onFix: (fix: ReceivedFix | undefined) => void, onError: (e: GeolocationPositionError) => void, quick = false): () => void {
   let id: number | undefined;
   let generation = 0;
   const start = (maximumAge: number) => {
@@ -72,9 +74,7 @@ export function watchPhoneFix(geo: Geo, doc: Doc, onFix: (fix: ReceivedFix | und
       if (mine !== generation || doc.visibilityState === 'hidden') return;
       onFix(receiveFix(pos, Date.now(), mono(), serverOffset(), serverOffsetConfirmed()));
     };
-    // The exact position can take many seconds to arrive, longest on a computer. A quicker, rougher one is asked for beside it
-    // and used only until the exact one comes; its own accuracy still says whether it is good enough.
-    if (maximumAge) geo.getCurrentPosition?.(pos => { if (!found) take(pos); }, () => {}, { enableHighAccuracy: false, maximumAge: 30_000, timeout: 10_000 });
+    if (quick && maximumAge) geo.getCurrentPosition?.(pos => { if (!found) take(pos); }, () => {}, { enableHighAccuracy: false, maximumAge: 30_000, timeout: 10_000 });
     id = geo.watchPosition(
       (pos) => { found = true; take(pos); },
       (e) => { if (mine === generation && doc.visibilityState !== 'hidden') onError(e); },
@@ -99,8 +99,8 @@ export function watchPhoneFix(geo: Geo, doc: Doc, onFix: (fix: ReceivedFix | und
   return () => { stop(); doc.removeEventListener('visibilitychange', onVisibility); };
 }
 
-/** A new `attempt` starts the watch over, for a rider who has just turned location on. */
-export function usePhoneFix(enabled: boolean, now: number, attempt = 0): { phone?: Fix; gps: GpsState } {
+/** A new `attempt` starts the watch over, for a rider who has just turned location on. `quick`: see watchPhoneFix. */
+export function usePhoneFix(enabled: boolean, now: number, attempt = 0, quick = false): { phone?: Fix; gps: GpsState } {
   const [received, setReceived] = useState<ReceivedFix | undefined>();
   const [gps, setGps] = useState<GpsState>(enabled ? 'asking' : 'off');
   useEffect(() => {
@@ -109,9 +109,9 @@ export function usePhoneFix(enabled: boolean, now: number, attempt = 0): { phone
     setGps('asking');
     // The fix's own age is kept (a cached or delayed fix is not "now").
     const stop = watchPhoneFix(navigator.geolocation, document, (fix) => { if (fix) setGps('on'); setReceived(fix); },
-      (e) => setGps(e.code === e.PERMISSION_DENIED ? 'denied' : 'failed'));
+      (e) => setGps(e.code === e.PERMISSION_DENIED ? 'denied' : 'failed'), quick);
     return () => { stop(); setReceived(undefined); };
-  }, [enabled, attempt]);
+  }, [enabled, attempt, quick]);
   const phone = useMemo(() => received && fixOnAppClock(received, now, mono(), serverOffset(), serverOffsetConfirmed()), [received, now]);
   return { phone, gps };
 }

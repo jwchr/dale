@@ -119,7 +119,7 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
   const closeDrive = useCallback(() => setTracking(undefined), []);
   const cardId = useId();
   const [locationTry, setLocationTry] = useState(0);
-  const { phone, gps } = usePhoneFix(locationOn, now, locationTry);
+  const { phone, gps } = usePhoneFix(locationOn, now, locationTry, true);
   const usablePhone = locationOn && gps === 'on' ? phone : undefined;
   const carOpen = locationMode === 'car';
   const targets = {

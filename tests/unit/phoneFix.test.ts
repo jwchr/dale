@@ -84,7 +84,7 @@ describe('phone fixes after the phone clock is set back (Codex review of #455)',
       watchPosition: (ok: PositionCallback) => exact.push(ok), clearWatch: () => {},
     };
     const at = (accuracy: number) => ({ timestamp: Date.now(), coords: { latitude: 40.8, longitude: -74.1, accuracy } }) as GeolocationPosition;
-    const stop = watchPhoneFix(geo as never, doc as never, fix => { if (fix) seen.push(fix.accuracyM); }, () => {});
+    const stop = watchPhoneFix(geo as never, doc as never, fix => { if (fix) seen.push(fix.accuracyM); }, () => {}, true);
     expect(quick).toHaveLength(1);
     quick[0]!(at(900));
     exact[0]!(at(8));
@@ -94,6 +94,10 @@ describe('phone fixes after the phone clock is set back (Codex review of #455)',
     doc.visibilityState = 'visible'; listeners.forEach(f => f());
     expect(quick).toHaveLength(1);
     stop();
+    // A screen that takes one look (Charge) never settles for the rough one.
+    doc.visibilityState = 'visible';
+    watchPhoneFix(geo as never, doc as never, () => {}, () => {})();
+    expect(quick).toHaveLength(1);
   });
 
   it('starts a new watch with no cached fix when the page comes back, and ignores the old watch', () => {
