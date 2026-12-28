@@ -126,8 +126,7 @@ type ArrivalObserver = (event: ArrivalEvent, observation: ObservedArrival, sched
 type PassObserver = (event: ArrivalEvent, observation: ObservedArrival, scheduledAt: number, busTag: string) => void;
 /** Match each observed arrival to its scheduled time. Only NJ Transit's own times count, never Dale's estimates. */
 export function arrivalEvents(ds: Dataset, arrivals: readonly ObservedArrival[], observe?: ArrivalObserver): { events: ArrivalEvent[]; skipped: Partial<Record<SkipReason, number>> } {
-  const trips = new Map(ds.trips.map((t) => [t.id, t])), patterns = new Map(ds.patterns.map((p) => [p.id, p]));
-  const routes = new Map(ds.routes.map((r) => [r.id, r]));
+  const { trips, patterns, routes } = byId(ds);
   const events: ArrivalEvent[] = [], skipped: Partial<Record<SkipReason, number>> = {};
   const skip = (reason: SkipReason) => { skipped[reason] = (skipped[reason] ?? 0) + 1; };
   for (const a of arrivals) {
@@ -179,8 +178,7 @@ const bounded = <T extends [number, ...unknown[]]>(map: Record<string, T>, newes
  * that reports a trip is followed on its own, and the first one at a stop counts.
  */
 function gpsArrivals(ds: Dataset, samples: readonly VehicleObservation[], gps: GpsContinuity, allPasses?: Map<ObservedArrival, string>) {
-  const trips = new Map(ds.trips.map((t) => [t.id, t])), patterns = new Map(ds.patterns.map((p) => [p.id, p]));
-  const routes = new Map(ds.routes.map((r) => [r.id, r])), stops = new Map(ds.stops.map((s) => [s.id, s]));
+  const { trips, patterns, routes, stops } = byId(ds);
   const byTrip = new Map<string, Map<string, GpsFix[]>>();
   for (const s of samples) {
     if (!validFix(s) || !Number.isSafeInteger(s.observedAt)) continue;
