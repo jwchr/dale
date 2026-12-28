@@ -168,14 +168,14 @@ export class StatsStore {
     return this.addVehicleRows(vehicleLocationRows(bytes), at, now);
   }
 
-  async addVehicleRows(rows: unknown[] | undefined, at: number, now = at) {
+  async addVehicleRows(rows: unknown[] | undefined, at: number, now = at, ownTimes = false) {
     if (!this.ready) {
       // Retry the startup read first; while it keeps failing, skip counting rather than replace saved history.
       try { await this.restore(now); } catch { return; }
     }
     while (this.saving) await this.saving;
     const day = this.tally.serviceDay();
-    if (!this.tally.addVehicleRows(rows, at)) return;
+    if (!this.tally.addVehicleRows(rows, at, ownTimes)) return;
     const rolled = this.tally.serviceDay() !== day;
     if (!rolled && !this.trainsUnsaved && this.lastCheckpointAttempt !== undefined && now - this.lastCheckpointAttempt < CHECKPOINT_MS) return;
     const days = this.tally.finishedDays().filter(finished => !rolled || finished.date < day);

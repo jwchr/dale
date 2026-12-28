@@ -859,7 +859,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       // D84: BUSDV2 (every bus stop's departure board, bus and light rail vehicle locations) is its own
       // NJ Transit API with its own 40,000 a day; it shares only the raw archive's guards.
       const busDvDue = rawOpen && this.env.BUSDV_RAW === 'enabled';
-      let statsAnswer: { rows: unknown[]; at: number } | undefined;
+      let statsAnswer: { rows: unknown[]; at: number; ownTimes?: boolean } | undefined;
       /** The main GPS answer, for a poll whose list of every bus never came. */
       let mainAnswer: { bytes: Uint8Array; receivedAt: number } | undefined;
       const busDvState = busDvDue ? this.saved.busDv ??= newBusDvState() : undefined;
@@ -1101,9 +1101,9 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       await this.ctx.storage.put('state-v1', this.saved);
       if (!statsAnswer && mainAnswer && this.stats && this.env.BUSDV_RAW === 'enabled') {
         const rows = mainFeedRows(mainAnswer.bytes, mainAnswer.receivedAt);
-        if (rows) statsAnswer = { rows, at: mainAnswer.receivedAt };
+        if (rows) statsAnswer = { rows, at: mainAnswer.receivedAt, ownTimes: true };
       }
-      if (statsAnswer) await this.stats?.addVehicleRows(statsAnswer.rows, statsAnswer.at, clock())
+      if (statsAnswer) await this.stats?.addVehicleRows(statsAnswer.rows, statsAnswer.at, clock(), statsAnswer.ownTimes)
         .catch(() => { /* Derived stats cannot interrupt raw collection. */ });
       await this.stats?.saveTrains(clock()).catch(() => { /* The next train answer is saved instead. */ });
       this.saveTrainUpdates(clock());

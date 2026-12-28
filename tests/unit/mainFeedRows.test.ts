@@ -18,5 +18,8 @@ it('leaves out a bus with an old report, no number or no place', () => {
 it('says nothing for an old answer, one with no current bus, or one it cannot read', () => {
   expect(mainFeedRows(binaryFeed([{ id: 'a', vehicle: vehicle() }], { timestamp: s - 121 }), NOW)).toBeUndefined();
   expect(mainFeedRows(binaryFeed([], { timestamp: s }), NOW)).toBeUndefined();
+  // Only places the count would refuse, or a blank number: no answer, so the gap still shows.
+  expect(mainFeedRows(binaryFeed([{ id: 'a', vehicle: vehicle({ position: { latitude: 0, longitude: 0 } }) },
+    { id: 'b', vehicle: vehicle({ vehicle: { id: '  ' } }) }, { id: 'c', vehicle: vehicle({ position: { latitude: 95, longitude: -74 } }) }], { timestamp: s }), NOW)).toBeUndefined();
   expect(mainFeedRows(Uint8Array.of(255), NOW)).toBeUndefined();
 });

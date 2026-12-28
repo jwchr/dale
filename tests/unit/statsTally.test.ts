@@ -323,26 +323,55 @@ it('restores a tally saved a little after the current clock, but not one far ahe
   expect(createStatsTally({ now: start - STATS_CLOCK_SKEW_MS - 1, counties }).restore(tally.serialize())).toBe(false);
 });
 
+it('reads a report time only from rows Dale built itself', () => {
+  const start = at('08:00:00'), tally = createStatsTally({ now: start });
+  const seen = (now: number) => tally.fleet(now)?.vehicles.map(v => [v.kind, v.route, v.lon, v.at]);
+  // NJ Transit's own list with a field of that name, in seconds: never read, so the map is not emptied.
+  tally.addVehicleAnswer(giveAnswer([{ ...bus('1'), reportedAt: start / 1000 }]), start);
+  expect(seen(start)).toEqual([['bus', '165', 0.1, start]]);
+  tally.addVehicleRows([{ ...bus('1', 0.101), reportedAt: start / 1000 }], start + 30_000);
+  expect(seen(start + 30_000)).toEqual([['bus', '165', 0.101, start + 30_000]]);
+  // Even from Dale's own rows, a time far older than the answer is no report at all.
+  tally.addVehicleRows([{ ...bus('1', 0.2), reportedAt: start / 1000 }], start + 60_000, true);
+  expect(seen(start + 60_000)).toEqual([['bus', '165', 0.101, start + 30_000]]);
+  expect(tally.snapshot(start + 60_000).regions.nj?.now).toBe(0);
+});
+
+it('keeps a light rail car at its newer place, and a bus on its route through a report that names none', () => {
+  const start = at('08:00:00'), tally = createStatsTally({ now: start });
+  const seen = (now: number) => tally.fleet(now)?.vehicles.map(v => [v.kind, v.route, v.lon, v.at]);
+  tally.addVehicleRows([bus('car-1', 0.1, 0, 'RL'), bus('7', 0.1)], start);
+  tally.addVehicleRows([{ ...bus('car-1', 0.09, 0, 'RL'), reportedAt: start - 40_000 }, { ...bus('car-1', 0.08, 0, 'RL'), reportedAt: start + 10_000 },
+    { ...bus('7', 0.101, 0, ''), reportedAt: start + 20_000 }], start + 30_000, true);
+  expect(seen(start + 30_000)?.sort()).toEqual([['bus', '165', 0.101, start + 20_000], ['lightrail', 'RL', 0.08, start + 10_000]]);
+  // Two rows for one car in one answer: the first still stands.
+  tally.addVehicleRows([bus('car-1', 0.07, 0, 'RL'), bus('car-1', 0.06, 0, 'RL')], start + 60_000);
+  expect(seen(start + 60_000)?.sort()).toEqual([['bus', '165', 0.101, start + 20_000], ['lightrail', 'RL', 0.07, start + 60_000]]);
+  // The list itself naming no route still takes the bus off the map.
+  tally.addVehicleRows([bus('7', 0.102, 0, '')], start + 90_000);
+  expect(seen(start + 90_000)).toEqual([['lightrail', 'RL', 0.07, start + 60_000]]);
+});
+
 it('keeps a report\'s own time, and never swaps a place for an older one', () => {
   const start = at('08:00:00'), tally = createStatsTally({ now: start });
   const listed = (lon: number) => ({ ...bus('1', lon) }), reported = (lon: number, seenAt: number) => ({ ...bus('1', lon), reportedAt: seenAt });
   const seen = (now: number) => tally.fleet(now)?.vehicles.map(v => [v.lon, v.at]);
   tally.addVehicleRows([listed(0.1)], start);
   // The main feed still names a report from before the list's answer: the bus stays where the list had it.
-  tally.addVehicleRows([reported(0.09, start - 40_000)], start + 30_000);
+  tally.addVehicleRows([reported(0.09, start - 40_000)], start + 30_000, true);
   expect(seen(start + 30_000)).toEqual([[0.1, start]]);
-  tally.addVehicleRows([reported(0.105, start + 10_000)], start + 60_000);
+  tally.addVehicleRows([reported(0.105, start + 10_000)], start + 60_000, true);
   expect(seen(start + 60_000)).toEqual([[0.105, start + 10_000]]);
   // It leaves the map two minutes after its own report, not after the answer.
   expect(seen(start + 115_000)).toEqual([[0.105, start + 10_000]]);
   expect(seen(start + 131_000)).toEqual([]);
   // A report time ahead of its answer counts as the answer's own.
-  tally.addVehicleRows([reported(0.11, start + 95_000)], start + 90_000);
+  tally.addVehicleRows([reported(0.11, start + 95_000)], start + 90_000, true);
   expect(seen(start + 90_000)).toEqual([[0.11, start + 90_000]]);
   // A report time that is no whole number of milliseconds is not one: the answer's time stands, and the saved tally stays readable.
   for (const bad of [NaN, -5, 1.5, Infinity, '1798400000000']) {
     const other = createStatsTally({ now: start });
-    other.addVehicleRows([{ ...bus('1'), reportedAt: bad }], start);
+    other.addVehicleRows([{ ...bus('1'), reportedAt: bad }], start, true);
     expect(other.fleet(start)?.vehicles.map(v => v.at)).toEqual([start]);
     const again = createStatsTally({ now: start });
     expect(again.restore(other.serialize())).toBe(true);

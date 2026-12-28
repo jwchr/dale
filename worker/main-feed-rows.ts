@@ -1,5 +1,6 @@
 import bindings from 'gtfs-realtime-bindings';
 import { LIVE_MAX_AGE_MS } from '../src/domain/liveBus';
+import { locationFix } from './busdv-archive';
 import { CLOCK_SKEW_MS } from './normalize';
 
 /**
@@ -19,8 +20,10 @@ export function mainFeedRows(bytes: Uint8Array, receivedAt: number): Record<stri
     if (!current(header.timestamp)) return;
     const rows = entity.flatMap(({ vehicle }) => {
       const id = vehicle?.vehicle?.id, place = vehicle?.position;
-      if (!vehicle || !id || !place || !current(vehicle.timestamp)) return [];
-      return [{ VehicleID: id, VehicleLat: place.latitude.toFixed(5), VehicleLong: place.longitude.toFixed(5), VehicleRoute: vehicle.trip?.routeId ?? '', reportedAt: Number(vehicle.timestamp) * 1000 }];
+      if (!vehicle || !id?.trim() || !place || !current(vehicle.timestamp)) return [];
+      const row = { VehicleID: id, VehicleLat: place.latitude.toFixed(5), VehicleLong: place.longitude.toFixed(5), VehicleRoute: vehicle.trip?.routeId ?? '', reportedAt: Number(vehicle.timestamp) * 1000 };
+      // A place the count would refuse (0,0 or off the globe) is no report: an answer of only those must leave the gap showing.
+      return locationFix(row) ? [row] : [];
     });
     // An answer with no current bus cannot say the roads are empty.
     return rows.length ? rows : undefined;

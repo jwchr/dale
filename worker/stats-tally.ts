@@ -65,7 +65,8 @@ type StatsTally = {
   fleet(now: number): FleetPacket | undefined | null;
   fleet2(now: number, trains?: TrainFleet, trainMaxAgeMs?: number): FleetPacket2 | undefined | null;
   addVehicleAnswer(bytes: Uint8Array, at: number): boolean;
-  addVehicleRows(rows: unknown[] | undefined, at: number): boolean;
+  /** `ownTimes` is set only for rows Dale built from the main GPS feed: only those carry a report time that is trusted. */
+  addVehicleRows(rows: unknown[] | undefined, at: number, ownTimes?: boolean): boolean;
   serviceDay(): string;
   serialize(): string;
   /** `at` is the current time for the clock-skew check (defaults to the time the tally was made). */
@@ -151,7 +152,7 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
 
   const newTime = (at: number) => Number.isSafeInteger(at) && at >= 0 && at <= 8.64e15 && (sourceAt === null || at > sourceAt);
 
-  function addVehicleRows(rows: unknown[] | undefined, at: number) {
+  function addVehicleRows(rows: unknown[] | undefined, at: number, ownTimes = false) {
     if (!newTime(at)) return false;
     if (!rows || (rows.length > 0 && !rows.some(isVehicleLocationRow))) return false;
     fleetSeed ??= crypto.randomUUID();
@@ -193,16 +194,21 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
       if (!isVehicleLocationRow(row)) continue;
       const id = locationVehicleId(row), route = locationRoute(row), fix = locationFix(row);
       if (!id || !fix) continue;
-      // The list of every bus gives no report time, so its answer's own time stands in; the main GPS feed's rows carry theirs.
-      const seenAt = Number.isSafeInteger(row.reportedAt) && (row.reportedAt as number) > 0 ? Math.min(row.reportedAt as number, at) : at;
-      const place = { ...fix, at: seenAt, route: isFleetRoute(route) ? route : undefined };
+      // The list of every bus gives no report time, so its answer's own time stands in. Rows Dale built from the main GPS
+      // feed carry theirs; a field of that name in NJ Transit's own list is never read (Neon on #673).
+      const reported = ownTimes ? row.reportedAt : undefined;
+      const seenAt = Number.isSafeInteger(reported) && (reported as number) > 0 ? Math.min(reported as number, at) : at;
+      if (at - seenAt > MAX_FIX_GAP) continue;
+      const previous = fixes.get(id);
+      // The main feed names no route for a bus between trips: for those minutes the bus keeps the route the list gave it.
+      const place = { ...fix, at: seenAt, route: isFleetRoute(route) ? route : ownTimes ? previous?.route : undefined };
       if (isRailLocation(route, id)) {
-        if (railFixes.get(id)?.at !== at) railFixes.set(id, place);
+        const held = railFixes.get(id);
+        if (!held || seenAt > held.at) railFixes.set(id, place);
         continue;
       }
       if (seen.has(id)) continue;
       seen.add(id);
-      const previous = fixes.get(id);
       const load = secondFeedLoad(row.VehiclePassengerLoad);
       // A report no newer than the place already held never replaces it, so the bus is not put back and no distance is counted twice.
       const newer = !previous || seenAt > previous.at;
