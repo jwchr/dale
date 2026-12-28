@@ -29,7 +29,7 @@ export function TravelModeSelector({ mode, onChange, t, trainRef, live = false }
       <span><ButtonLabel translate={other => other.journey.carMode}>{t.journey.carMode}</ButtonLabel></span>
     </button>}
     {live && <button type="button" aria-pressed={mode === 'charge'} onClick={() => onChange('charge')}>
-      <svg viewBox="0 0 48 30" aria-hidden="true" focusable="false"><path d="M27 1 13 17h9l-2 12 15-17h-9Z" fill="currentColor" /></svg>
+      <svg className="bolt" viewBox="12 0 24 30" aria-hidden="true" focusable="false"><path d="M27 1 13 17h9l-2 12 15-17h-9Z" fill="currentColor" /></svg>
       <span><ButtonLabel translate={other => other.journey.chargeMode}>{t.journey.chargeMode}</ButtonLabel></span>
     </button>}
   </nav>;
