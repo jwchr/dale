@@ -11,19 +11,19 @@ export const isExpress = (d: Pick<Departure, 'route' | 'pattern'>) =>
 /** 165, 165T, 165P and 165R are one line to a rider. */
 const line = (shortName: string) => /^\d+/.exec(shortName)?.[0] ?? shortName;
 
-/** The next few scheduled expresses of the trip's own lines between the same two stops, within the timetable's
+/** The next few scheduled expresses the rider can still walk to, of the trip's own lines, between the same two stops, within the timetable's
  * seven days. Kept apart from the listed buses: it never adds or replaces a row. */
-export function upcomingExpresses(ds: Dataset, query: Omit<DepartureQuery, 'date'>, now: number, count = 3): Departure[] {
+export function upcomingExpresses(ds: Dataset, query: Omit<DepartureQuery, 'date'>, now: number, walkMin = 0, count = 3): Departure[] {
   const saved = new Set(query.routeIds), lines = new Set(ds.routes.filter(r => saved.has(r.id)).map(r => line(r.shortName)));
   const express = new Set(ds.patterns.filter(p => {
     const route = ds.routes.find(r => r.id === p.routeId);
     return route && (!saved.size || lines.has(line(route.shortName))) && isExpress({ route, pattern: p });
   }).map(p => p.routeId));
   if (!express.size) return [];
-  const today = localYmd(now, ds.meta.timezone), found: Departure[] = [];
+  const catchableAt = now + walkMin * 60_000, today = localYmd(catchableAt, ds.meta.timezone), found: Departure[] = [];
   for (let day = 0; day < 7 && found.length < count; day++) {
     found.push(...departuresOn(ds, { ...query, routeIds: [...express], date: addDays(today, day) })
-      .filter(d => d.departs >= now && isExpress(d)));
+      .filter(d => d.departs >= catchableAt && isExpress(d)));
   }
   return found.slice(0, count);
 }

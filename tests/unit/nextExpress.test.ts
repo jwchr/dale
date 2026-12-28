@@ -10,7 +10,7 @@ const now = zonedWallTime(2026, 11, 4, 7, 0, 'America/New_York');
 const query = { stopId: 'D1', toStopId: 'PABT', routeIds: [] as string[] };
 type Query = Parameters<typeof upcomingExpresses>[1];
 const nextExpress = (ds: Dataset, q: Query, shown: Departure[], at: number, walk = 0, evidence?: (d: Departure) => DepartureEvidence | undefined) =>
-  pick(upcomingExpresses(ds, q, at), shown, at, walk, evidence);
+  pick(upcomingExpresses(ds, q, at, walk), shown, at, walk, evidence);
 const rows = (ds = expressDataset()) => nextDepartures(ds, query, now, 3);
 describe('compact next express', () => {
   it('finds the next scheduled 165T beyond the displayed locals without changing them', () => {
@@ -75,6 +75,9 @@ describe('compact next express', () => {
     ds.trips.push({ ...ds.trips[3]!, id: 'later-express', times: ds.trips[3]!.times.map((t) => t + 1800) });
     const later = nextExpress(ds, query, rows(ds), now + 40 * 60_000 + 1);
     expect(later?.tripId).toBe('later-express');
+    expect(nextExpress(ds, query, rows(ds), now, 41)?.tripId).toBe('later-express');
+    // Many earlier expresses the rider cannot reach never use up the search.
+    ds.trips.push(...Array.from({ length: 6 }, (_, i) => ({ ...ds.trips[3]!, id: 'too-soon-' + i, times: ds.trips[3]!.times.map((t) => t - i * 60) })));
     expect(nextExpress(ds, query, rows(ds), now, 41)?.tripId).toBe('later-express');
   });
   it('keeps the previous service date on after-midnight trips', () => {

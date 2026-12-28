@@ -1048,7 +1048,7 @@ function Home({ ctx, favorites, count, setFavorites, reversedIds, toggleReversed
     const leg = legFor(ds, f, reversedIds.has(f.id));
     if (!leg) return { leg, set: { ahead: [], candidates: [] } };
     const query = { stopId: leg.fromStopId, toStopId: leg.toStopId, routeIds: leg.routeIds };
-    return { leg, set: { ...upcomingCandidates(ds, query, now, count), expresses: upcomingExpresses(ds, query, now) } };
+    return { leg, set: { ...upcomingCandidates(ds, query, now, count), expresses: upcomingExpresses(ds, query, now, f.leave?.[reversedIds.has(f.id) ? 'back' : 'out']?.walkMin) } };
   }), [favorites, reversedIds, ds, now, count]);
   // One browser batch/poll for all cards; the private relay still fetches NJ Transit globally once.
   const requests = upcomingRequests(ds, models, now);
