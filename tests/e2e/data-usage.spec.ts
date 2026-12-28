@@ -17,7 +17,7 @@ const collection = {
       records: { getVehiclePositions: { at: NOW - 60_000, records: 512 }, 'rail-getVehiclePositions': { at: NOW - 20 * 60_000, records: 30 } },
     },
     // Every feed checked ok except bus predictions; PATH alerts left unchecked.
-    dataChecks: { at: NOW - 30_000, flags: ['river-line-low'], feeds: Object.fromEntries(FEEDS.filter(k => k !== 'traffic-poll/pathAlerts').map(k => [k, k === 'getTripUpdates' ? 'no-answer' : 'ok'])) },
+    dataChecks: { at: NOW - 30_000, flags: ['busdv-repeats', 'river-line-low'], feeds: Object.fromEntries(FEEDS.filter(k => k !== 'traffic-poll/pathAlerts').map(k => [k, k === 'getTripUpdates' ? 'no-answer' : 'ok'])) },
   },
   arrivalConfidence: { arrivals: 900 },
 };
@@ -65,7 +65,8 @@ for (const lang of ['en', 'es'] as const) test(`About & sources shows everything
   await expect(health).toContainText(es ? '1 problema' : '1 problem');
   await expect(health).toContainText(es ? 'Llegan 40 de 42 tipos de datos (1 aún sin revisar)' : '40 of 42 kinds of data coming in (1 not checked yet)');
   await expect(health.getByRole('listitem').filter({ hasText: es ? 'Horarios previstos de llegada' : 'Predicted arrival times' })).toContainText(es ? 'No responde' : 'Not answering');
-  await expect(health).toContainText(es ? 'El GPS de River Line muestra menos trenes' : 'River Line GPS shows fewer trains');
+  await expect(health).toContainText(es ? 'NJ Transit envía el GPS de menos trenes de River Line' : 'NJ Transit is sending GPS for fewer River Line trains');
+  await expect(health.locator('.health-list').last().locator('li')).toHaveCount(1);
   // Every source has a card, and each item shows its light word and newest count.
   for (const name of es ? ['Autobuses de NJ Transit', 'Trenes de NJ Transit', 'Tren ligero de NJ Transit', 'Port Authority', '511NJ', 'Servicio Meteorológico Nacional'] : ['NJ Transit buses', 'NJ Transit trains', 'NJ Transit light rail', 'Port Authority', '511NJ', 'National Weather Service'])
     await expect(page_.locator('.source-title', { hasText: new RegExp(`^${name}$`) })).toBeVisible();
