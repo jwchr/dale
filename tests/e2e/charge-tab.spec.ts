@@ -85,7 +85,7 @@ test('an old price is marked on the card, and ChargePoint and Tesla cards link t
     charger(3, { company: 'Tesla', lat: 40.870689, lon: -74.004883, price: 0.48 }),
   ] });
   const live = s.live('ChargePoint');
-  const old = cards(page).first(), recent = cards(page).nth(1);
+  const old = cards(page).first(), recent = cards(page).filter({ hasText: 'Example Charge' });
   await expect(old.locator('summary')).toContainText('Price is 7 months old');
   await expect(recent).not.toContainText('old');
   await expect(old.getByRole('link', { name: live })).toBeHidden(); // under Details, so Send to Tesla stays the one button
@@ -94,7 +94,7 @@ test('an old price is marked on the card, and ChargePoint and Tesla cards link t
   expect((await old.getByRole('link', { name: live }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await recent.locator('summary').click();
   await expect(recent.getByRole('link')).toHaveCount(2);
-  const tesla = cards(page).filter({ hasText: 'Tesla' }).first();
+  const tesla = cards(page).filter({ has: page.getByRole('heading', { name: 'Tesla', exact: true }) }); // every card says Send to Tesla
   await tesla.locator('summary').click();
   await expect(tesla.getByRole('link', { name: s.live('Tesla') })).toHaveAttribute('href', 'https://www.tesla.com/findus?bounds=40.8737,-74.0009,40.8677,-74.0089');
 });
