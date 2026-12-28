@@ -15,7 +15,7 @@ import { isServiceActive, tripStopTimes, tripTimeAt } from './schedule';
 import { weekdayType, type WeekdayType } from './time';
 import type { Dataset, Departure, ServiceCalendar, Trip } from './types';
 import { onCorridorLine } from './corridor';
-import { isOrdinaryDate, seasonsIn } from './comparableDays';
+import { comparedWith, isOrdinaryDate, seasonsIn } from './comparableDays';
 import { dropIndex } from './place';
 
 export type ServiceDayType = WeekdayType;
@@ -438,9 +438,9 @@ export function historyDeparture<D extends Pick<Departure, 'tripId' | 'serviceDa
 }
 
 /** The endpoint's query string for a key, in the parameter order `parseConfidenceQuery` accepts. */
-export const confidenceQueryString = (key: ConfidenceKey, pool = false) =>
+export const confidenceQueryString = (key: ConfidenceKey, pool = false, date?: string) =>
   new URLSearchParams({ route: key.route, stop: key.stopId, dir: String(key.direction), sched: hhmm(key.schedMinute), day: key.dayType,
-    ...(pool ? { pool: 'hour' } : {}) }).toString();
+    ...(date !== undefined ? { date } : pool ? { pool: 'hour' } : {}) }).toString();
 
 const isInt = (v: unknown, min: number, max: number): v is number => Number.isSafeInteger(v) && (v as number) >= min && (v as number) <= max;
 const isDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && validServiceDate(v.replaceAll('-', ''));
@@ -468,22 +468,34 @@ function measuredDays(d: MeasuredDays | undefined): { scheduledDays?: MeasuredDa
   return { scheduledDays: { measured: d.measured, scheduled: d.scheduled, from: d.from, to: d.to } };
 }
 
+/** What the answer says it was compared with. Undefined when that is not what was asked: another day's numbers, never shown. */
+function comparison(a: ConfidenceAnswer, date: string | undefined): Comparison | undefined {
+  const stormDate = typeof a.stormDate === 'string' && validServiceDate(a.stormDate) ? { stormDate: a.stormDate } : {};
+  // An older server names nothing: its answer to the ordinary question still shows, without the "Based on" line.
+  if (date === undefined) return a.pastSeasons === undefined && (a.compared === undefined || a.compared === 'ordinary') ? { ...(a.compared ? { compared: a.compared } : {}), ...stormDate } : undefined;
+  return a.compared === comparedWith(date) && isInt(a.pastSeasons, 0, a.samples) && (a.pastSeasons > 0 || a.samples === 0) ? { compared: a.compared, pastSeasons: a.pastSeasons, ...stormDate } : undefined;
+}
+
 /**
- * Strict check of the Worker's answer for the asked key. Anything else (another stop or time, a missing field,
+ * Strict check of the Worker's answer for the asked key, and for `date` when a holiday or Christmas-week day was asked. Anything else (another stop or time, a missing field,
  * counts that do not add up) is rejected, so the card shows "unavailable" instead of someone else's pattern.
  */
-export function parseConfidenceAnswer(raw: unknown, key: ConfidenceKey): ConfidenceAnswer | undefined {
+export function parseConfidenceAnswer(raw: unknown, key: ConfidenceKey, date?: string): ConfidenceAnswer | undefined {
   const a = raw as ConfidenceAnswer | null;
   if (!a || typeof a !== 'object' || a.v !== 1 || !isInt(a.samples, 0, 1e6) || a.minimumSamples !== MIN_CONFIDENCE_SAMPLES) return;
   const scope = (a as { scope?: unknown }).scope;
   if (scope !== undefined && scope !== 'trip' && scope !== 'hour') return;
   const q = a.query, want = confidenceKeyEcho(key);
   if (!q || q.route !== want.route || q.direction !== want.direction || q.stopId !== want.stopId || q.scheduled !== want.scheduled || q.dayType !== want.dayType) return;
+  const compared = comparison(a, date);
+  if (!compared) return;
   if (a.state === 'insufficient') return scope !== 'hour' && a.samples < MIN_CONFIDENCE_SAMPLES
-    ? { v: 1, state: 'insufficient', samples: a.samples, minimumSamples: a.minimumSamples, query: want, ...measuredDays(a.scheduledDays) } : undefined;
+    ? { v: 1, state: 'insufficient', samples: a.samples, minimumSamples: a.minimumSamples, query: want, ...compared, ...measuredDays(a.scheduledDays) } : undefined;
   if (a.state !== 'ready' || a.samples < MIN_CONFIDENCE_SAMPLES || !MEASUREMENTS.includes(a.measurement)) return;
+  if (date !== undefined && a.scope !== 'hour') return;
   if (a.scope === 'hour') {
-    if (!isInt(a.days, MIN_CONFIDENCE_SAMPLES, a.samples) || a.hour !== rowId(key).hour
+    // Past seasons: five buses are enough, also when all of them ran on one day.
+    if (!isInt(a.days, date === undefined ? MIN_CONFIDENCE_SAMPLES : compared.pastSeasons!, a.samples) || a.hour !== rowId(key).hour
       || ['worst', 'best', 'earliest'].some((field) => Object.hasOwn(a, field))) return;
   } else if (!isRecord(a.worst) || !isRecord(a.best) || !isRecord(a.earliest)) return;
   if (typeof a.source !== 'string' || a.source.length > 120 || !isDate(a.firstServiceDate) || !isDate(a.lastServiceDate) || a.firstServiceDate > a.lastServiceDate) return;
@@ -502,7 +514,7 @@ export function parseConfidenceAnswer(raw: unknown, key: ConfidenceKey): Confide
     || !(u.boundedSamples === 0 ? u.meanWindowSeconds === null : isInt(u.meanWindowSeconds, 0, 86400))) return;
   const bucket = ({ fromMinute, toMinute, count }: ConfidenceBucket): ConfidenceBucket => ({ fromMinute, toMinute, count });
   const copyRecord = ({ minutes, delaySeconds, serviceDate, arrivedAt }: ConfidenceRecord): ConfidenceRecord => ({ minutes, delaySeconds, serviceDate, arrivedAt });
-  const ready: ReadyConfidence = { v: 1, state: 'ready', samples: a.samples, minimumSamples: a.minimumSamples, query: want,
+  const ready: ReadyConfidence & Comparison = { v: 1, state: 'ready', ...compared, samples: a.samples, minimumSamples: a.minimumSamples, query: want,
     measurement: a.measurement, source: a.source, firstServiceDate: a.firstServiceDate, lastServiceDate: a.lastServiceDate,
     oneMinute: a.oneMinute.map(bucket), fiveMinute: a.fiveMinute.map(bucket), uncertainty: { boundedSamples: u.boundedSamples, meanWindowSeconds: u.meanWindowSeconds } };
   return a.scope === 'hour' ? { ...ready, scope: 'hour', days: a.days, hour: a.hour }

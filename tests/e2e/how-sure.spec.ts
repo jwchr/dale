@@ -92,7 +92,7 @@ for (const lang of ['en', 'es'] as const) for (const scope of ['hour', 'trip'] a
       e: [-120, '20261031', Date.parse('2026-10-31T14:04:00-04:00')], u: [0, 0] }, key, 'Synthetic fixture');
     if (measured.state !== 'ready' || measured.scope !== 'trip') throw new Error('Invalid exact trip test fixture');
     const { worst: _worst, best: _best, earliest: _earliest, ...totals } = measured;
-    const trip = { ...measured, measurement: 'first-official-stopped-at-sample', scheduledDays: { measured: 9, scheduled: 10, from: '2026-09-05', to: '2026-11-07' } };
+    const trip = { ...measured, compared: 'ordinary', stormDate: '20261107', measurement: 'first-official-stopped-at-sample', scheduledDays: { measured: 9, scheduled: 10, from: '2026-09-05', to: '2026-11-07' } };
     const query = new URLSearchParams({ route: '165', stop: 'D2', dir: '0', sched: '14:06', day: 'saturday' });
     await page.route('https://dale-live.test.workers.dev/v1/arrival-confidence?**', (route) => {
       expect(new URL(route.request().url()).searchParams.toString()).toBe(query.toString());
@@ -122,7 +122,11 @@ for (const lang of ['en', 'es'] as const) for (const scope of ['hour', 'trip'] a
         ? ['(2:11 p. m.)', '(2:04 p. m.)']
         : ['(2:11 PM)', '(2:04 PM)']);
     }
-    await expect(card.getByText(es ? 'Medido en 9 de los últimos 10 sábados programados.' : 'Measured on 9 of the last 10 scheduled Saturdays.', { exact: true })).toHaveCount(pooled ? 0 : 1);
+    await expect(card.getByText(es ? 'Aviso de mal tiempo hoy: los días de tormenta no cuentan en este historial.' : 'Weather warning today: storm days are left out of this history.', { exact: true })).toHaveCount(pooled ? 0 : 1);
+    // An older server names nothing, so its numbers are not called ordinary days.
+    await expect(card.getByText(es ? 'Basado en sábados normales, sin días de tormenta. Medido en 9 de los últimos 10 sábados programados.'
+      : 'Based on ordinary Saturdays, without storm days. Measured on 9 of the last 10 scheduled Saturdays.', { exact: true })).toHaveCount(pooled ? 0 : 1);
+    if (pooled) await expect(card).not.toContainText(es ? 'Basado en' : 'Based on ordinary');
     await expect(card.locator('.how-sure-source')).toHaveCount(pooled ? 1 : 2);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     if (pooled) expect((await new AxeBuilder({ page }).include('.how-sure').analyze()).violations).toEqual([]);
@@ -143,3 +147,30 @@ test('too few measured days: the card says how many of the scheduled days were m
   await expect(card.locator('.how-sure-source')).toHaveText('Measured on 3 of the last 8 scheduled Saturdays.');
   await testInfo.attach('Too few days', { body: await card.screenshot(), contentType: 'image/png' });
 });
+
+for (const lang of ['en', 'es'] as const) {
+  test(`a holiday with no past year says so (${lang})`, async ({ page }, testInfo) => {
+    const es = lang === 'es';
+    await page.setViewportSize({ width: 390, height: 900 });
+    const ds = { ...demoDataset, meta: { ...demoDataset.meta, demo: false } };
+    await page.route('**/data/corridor.json', (route) => route.fulfill({ json: ds }));
+    const asked: (string | null)[] = [];
+    await page.route('https://dale-live.test.workers.dev/v1/arrival-confidence?**', (route) => {
+      const q = new URL(route.request().url()).searchParams;
+      asked.push(q.get('date'));
+      const [hour, minute] = q.get('sched')!.split(':').map(Number);
+      const key: ConfidenceKey = { route: q.get('route')!, direction: Number(q.get('dir')) as 0 | 1, stopId: q.get('stop')!, schedMinute: hour! * 60 + minute!, dayType: q.get('day') as ConfidenceKey['dayType'] };
+      return route.fulfill({ json: { ...summarize(undefined, key, 'Synthetic fixture'), compared: 'named:black-friday', pastSeasons: 0, stormDate: '20261127' } });
+    });
+    await lockMapleTrip(page, lang, '/?printed=1&now=2026-11-27T07:50');
+    const card = page.locator('.how-sure');
+    await expect(card.locator('.how-sure-lead')).toHaveText(es ? 'Todavía no hay datos de años anteriores para el Black Friday.' : 'No past Black Friday recorded yet.');
+    // No history, so nothing was left out of it.
+    await expect(card).not.toContainText(es ? 'Aviso de mal tiempo' : 'Weather warning');
+    await expect(card).not.toContainText(es ? 'Reuniendo datos' : 'Building confidence');
+    expect(new Set(asked)).toEqual(new Set(['20261127']));
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    expect((await new AxeBuilder({ page }).include('.how-sure').analyze()).violations).toEqual([]);
+    await testInfo.attach('Holiday card', { body: await card.screenshot(), contentType: 'image/png' });
+  });
+}

@@ -21,11 +21,11 @@ export function UsualRange({ ds, dep, api, lang }: { ds: Dataset; dep: Departure
   useEffect(() => {
     if (!key) return;
     let active = true;
-    void loadArrivalConfidence(api, key).then(result => {
+    void loadArrivalConfidence(api, key, serviceDate).then(result => {
       if (active) setHistory({ api, key, range: result.state === 'answer' ? usualRange(result.answer) : undefined });
     });
     return () => { active = false; };
-  }, [api, key]);
+  }, [api, key, serviceDate]);
 
   if (!history?.range || history.key !== key || history.api !== api) return null;
   const { fromMinute, toMinute, days, first, last, scheduledDays } = history.range;
