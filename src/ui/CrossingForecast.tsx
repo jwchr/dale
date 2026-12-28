@@ -69,7 +69,7 @@ export function CrossingForecast({ api, lang, now, direction, live }: { api: str
       <table className="car-hours">
         <thead><tr><th scope="col"><span className="sr-only">{s.time}</span></th>{columns.map(({ id }) => <th key={id} scope="col">{s[id]}</th>)}</tr></thead>
         <tbody>{rows.map(({ hour, cells }) => <tr key={hour}><th scope="row">{clock(hour)}</th>{cells.map((cell, index) => <td key={columns[index]!.id} data-pace={cell ? pace(cell, columns[index]!.fastest) : undefined}>
-          {cell ? <><strong>{cell.likely}</strong> <span>{cell.low}–{cell.high}</span></> : <span>–</span>}</td>)}</tr>)}</tbody>
+          {cell ? <><strong>{cell.likely}</strong>{cell.low < cell.high && <> <span>{cell.low}–{cell.high}</span></>}</> : <span>–</span>}</td>)}</tr>)}</tbody>
       </table>
       <p className="small muted">{s.aheadNote(monthDay(data.from))}{isHolidayTime(date) && ` ${s.holiday}`}</p>
     </>}
