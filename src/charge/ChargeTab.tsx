@@ -26,6 +26,9 @@ function kept(): Settings {
 const sendLink = (id: string) => `https://drive.jeffchristman.com/my/chargers?id=${encodeURIComponent(id)}`;
 const directions = ({ lat, lon }: Spot) => `https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=${lat},${lon}`;
 
+/** ChargePoint's own map, close in on this place: one more tap there shows the price and every fee. */
+const chargePoint = ({ lat, lon }: Spot) => `https://driver.chargepoint.com/mapCenter/${lat}/${lon}/18`;
+
 /** The phone's place once it says, and Hackensack when it won't or hasn't yet. */
 function useStart(now: number) {
   const [here, setHere] = useState<Spot>(), [looking, setLooking] = useState(true), [attempt, setAttempt] = useState(0), [waited, setWaited] = useState(false);
@@ -99,13 +102,15 @@ function Station({ item: { row, cost, miles }, logo }: { item: Listed; logo?: st
     {row.closed && <p className="charge-closed">{s.closed}</p>}
     <details>
       <summary>
-        <span className="charge-cost"><strong data-none={cost.rank === Infinity && !cost.unit}>{cost.big}</strong>{cost.unit}</span>{' '}
+        <span className="charge-cost"><strong data-none={cost.rank === Infinity && !cost.unit} data-old={!!cost.old}>{cost.big}</strong>{cost.unit}</span>{' '}
         {miles === undefined ? <span>{s.noMiles}</span> : <b>{miles.toFixed(1)} {s.roadMiles}</b>}{' '}
         <span className="charge-open">{s.details}</span>{' '}
+        {cost.old && <><span className="charge-old">{cost.old}</span>{' '}</>}
         {cost.note && <span className="charge-note">{cost.note}</span>}
       </summary>
       <p>{[s.chargers(row.stalls), row.kw && s.power(row.kw), row.nacs ? s.nacs : s.ccs].filter(Boolean).join(', ')}</p>
       {cost.more && <p>{cost.more}</p>}
+      {row.company === 'ChargePoint' && <a className="charge-live" href={chargePoint(row)} target="_blank" rel="noreferrer">{s.live}</a>}
     </details>
     <a className="charge-send" href={sendLink(row.id)} target="_blank" rel="noreferrer" aria-label={s.sendTo(`${row.company}, ${row.street}`)}>{s.send}</a>
   </li>;

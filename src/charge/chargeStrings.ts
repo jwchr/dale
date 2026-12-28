@@ -7,7 +7,7 @@ export const chargeStrings = {
   found: (n: number) => `${n} ${n === 1 ? 'charging place' : 'charging places'}`, none: (miles: number) => `No fast chargers within ${miles} miles. Try a longer distance.`,
   failed: 'The charger list didn’t load.', busy: 'That was a lot of looks at once. Wait a minute, then try again.', retry: 'Try again', more: 'Show more',
   noPrice: 'Price not listed', free: 'Free', upTo: (price: string) => `Up to ${price}`, now: '/kWh now', kwh: '/kWh', perMinute: '/min', varies: 'Varies by time',
-  next: (price: string, time: string) => `${price} from ${time}`, priceFrom: (day: string) => `Price from ${day}`, mayDiffer: 'so it may have changed', checked: (day: string) => `Checked ${day}`,
+  next: (price: string, time: string) => `${price} from ${time}`, priceFrom: (day: string) => `Price from ${day}`, mayDiffer: 'so it may have changed', old: (months: number) => `Price is ${months} ${months === 1 ? 'month' : 'months'} old`, live: 'See today’s price at ChargePoint', checked: (day: string) => `Checked ${day}`,
   tesla: 'Price for Tesla owners', closed: 'Closed right now', roadMiles: 'mi', noMiles: 'No miles', someMissing: 'Some road miles didn’t load.', details: 'Details',
   chargers: (n: number) => `${n} ${n === 1 ? 'charger' : 'chargers'}`, power: (kw: number) => `up to ${kw} kW`, nacs: 'NACS plug', ccs: 'CCS plug',
   maps: (address: string) => `${address}, in Google Maps`, send: 'Send to Tesla', sendTo: (place: string) => `Send to Tesla: ${place}`,

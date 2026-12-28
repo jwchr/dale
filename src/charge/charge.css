@@ -28,6 +28,9 @@
 .charge-cost strong[data-none='true'] { font-size: .95rem; font-weight: 500; color: var(--muted); }
 .charge-list summary b { font-size: .95rem; font-weight: 700; color: var(--text); }
 .charge-note { grid-column: 1 / -1; }
+.charge-old { grid-column: 1 / -1; justify-self: start; padding: 1px 8px; border-radius: 6px; background: #b34700; color: #fff; font-size: .8rem; font-weight: 750; }
+.charge-cost strong[data-old='true'] { color: var(--muted); }
+.charge-live { display: flex; align-items: center; min-block-size: 44px; font-size: .92rem; font-weight: 700; color: var(--brand-text); }
 .charge-open { flex: none; font-weight: 700; color: var(--brand-text); }
 .charge-open::after { content: ''; display: inline-block; inline-size: 7px; block-size: 7px; margin-inline: 7px 2px; border: solid; border-width: 0 2px 2px 0; transform: translateY(-3px) rotate(45deg); }
 .charge-list details[open] .charge-open::after { transform: translateY(1px) rotate(225deg); }
