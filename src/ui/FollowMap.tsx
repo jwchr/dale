@@ -56,7 +56,7 @@ export function FollowMap({ ds, dep, session, lang, now, from, predictionFor, fi
     .reduce<RoadSample[]>(addRoadSample, []), [ds, geometry, dep.tripId, dep.serviceDate, lock.vehicleId, session.history]);
   // Speed belongs to the report whose age shows above it; when that report is off the road shape, the speed is unknown.
   const speeds = last && samples[samples.length - 1]?.observedAt === last.observedAt ? roadSpeeds(samples, now) : {};
-  const bus = last ? { lat: last.lat, lon: last.lon, ...(live ? {} : { stale: true }) } : undefined;
+  const bus = last ? { lat: last.lat, lon: last.lon, ...(live ? {} : { stale: `${dep.tripInstanceId}@${last.observedAt}` }) } : undefined;
   const mapPhone = phone && { lat: phone.lat, lon: phone.lon, stale: carOpen && (gps !== 'on' || !!chaseFixProblem(phone, now)) };
   if (mapStops.length < 2) return <>{children}</>;
   const meText = gps === 'asking' ? s.meAsking : gps === 'denied' ? s.meDenied : gps === 'failed' || gps === 'unsupported' ? s.meFailed : undefined;

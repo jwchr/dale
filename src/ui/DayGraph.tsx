@@ -1,8 +1,9 @@
 import { useState, type PointerEvent } from 'react';
 import { SLOT_MINUTES, SLOTS, type CrossingId, type Guess } from '../domain/crossingForecast';
 
-export interface DayLine { id: CrossingId; name: string; slots: readonly (Guess | null)[] }
-interface Words { min: string; pick: string; earlier: string; later: string; between: (low: number, high: number) => string; none: string }
+/** `closed` is a crossing that is shut right now: it has no line today and its reading says so. */
+export interface DayLine { id: CrossingId; name: string; slots: readonly (Guess | null)[]; closed?: boolean }
+interface Words { min: string; pick: string; earlier: string; later: string; between: (low: number, high: number) => string; none: string; closed: string }
 
 /** A step for the minutes scale that leaves two to four lines. */
 const scaleStep = (most: number) => [5, 10, 20, 30, 60].find(step => most / step <= 4) ?? 120;
@@ -28,9 +29,9 @@ export function DayGraph({ lines, first, start, clock, words }: { lines: readonl
     const box = event.currentTarget.getBoundingClientRect();
     setPicked(first + Math.round(Math.min(1, Math.max(0, (event.clientX - box.left) / box.width)) * span));
   };
-  const said = lines.map(({ name, slots }) => {
+  const said = lines.map(({ name, slots, closed }) => {
     const guess = slots[at];
-    return `${name}: ${guess ? `${guess[1]} ${words.min}${guess[0] < guess[2] ? `, ${words.between(guess[0], guess[2])}` : ''}` : words.none}`;
+    return `${name}: ${guess ? `${guess[1]} ${words.min}${guess[0] < guess[2] ? `, ${words.between(guess[0], guess[2])}` : ''}` : closed ? words.closed : words.none}`;
   }).join('. ');
   return <div className="car-graph">
     <div className="car-pick">
@@ -38,11 +39,11 @@ export function DayGraph({ lines, first, start, clock, words }: { lines: readonl
       <strong className="car-picked">{clock(at * SLOT_MINUTES)}</strong>
       <button type="button" aria-label={words.later} disabled={at === last} onClick={() => setPicked(at + 1)}><span aria-hidden="true">›</span></button>
     </div>
-    <div className="car-reads">{lines.map(({ id, name, slots }, index) => {
+    <div className="car-reads">{lines.map(({ id, name, slots, closed }, index) => {
       const guess = slots[at];
       return <div key={id} data-line={index}><span className="car-key"><i aria-hidden="true" />{name}</span>
         {guess ? <><strong className="car-min">{guess[1]}<small> {words.min}</small></strong>
-          <span className="small muted">{guess[0] < guess[2] ? words.between(guess[0], guess[2]) : ' '}</span></> : <span className="small muted">{words.none}</span>}</div>;
+          <span className="small muted">{guess[0] < guess[2] ? words.between(guess[0], guess[2]) : ' '}</span></> : closed ? <strong className="car-none">{words.closed}</strong> : <span className="small muted">{words.none}</span>}</div>;
     })}</div>
     <div className="car-plot">
       <div className="car-scale" aria-hidden="true">{Array.from({ length: top / step + 1 }, (_, index) => index * step).map(minutes => <span key={minutes} style={{ insetBlockStart: `${y(minutes)}%` }}>{minutes}</span>)}</div>

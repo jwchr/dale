@@ -117,6 +117,16 @@ test('a posted backup shows with the bridge and leads to its details', async ({ 
 
 test('another day shows its usual hours, and a day with nothing saved says so', async ({ page }) => {
   await openCar(page);
+  // The Holland is closed right now: today's graph leaves it out and says Closed, and another day keeps its usual hours.
+  await page.locator('.car-pair').getByRole('button', { name: 'Tunnels', exact: true }).click();
+  await expect(minutes(page, 1)).toHaveText('Holland TunnelClosed');
+  await expect(page.locator('.car-plot [data-line="0"] path').first()).toBeAttached();
+  await expect(page.locator('.car-plot [data-line="1"] path')).toHaveCount(0);
+  expect((await page.locator('.car-best').allInnerTexts()).join(' ')).not.toContain('Holland');
+  await page.getByRole('button', { name: 'Thursday', exact: true }).click();
+  await expect(minutes(page, 1)).toHaveText('Holland Tunnel15 minLikely 12 to 20');
+  await page.getByRole('button', { name: 'Today', exact: true }).click();
+  await page.locator('.car-pair').getByRole('button', { name: 'GW Bridge', exact: true }).click();
   await page.getByRole('button', { name: 'Thursday', exact: true }).click();
   await expect(picked(page)).toHaveText('8:00 AM');
   await expect(minutes(page)).toHaveText('Upper level15 minLikely 12 to 20');

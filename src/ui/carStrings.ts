@@ -20,7 +20,7 @@ export const carStrings = {
     quickest: (at: string, min: number, where?: string) => `Quickest around ${at}: about ${min} min${where ? ` ${where}` : ''}.`, on: { upper: 'on the upper level', lower: 'on the lower level', lincoln: 'in the Lincoln Tunnel', holland: 'in the Holland Tunnel' },
     slowest: (at: string, min: number, where?: string) => `Slowest around ${at}: about ${min} min${where ? ` ${where}` : ''}.`,
     aheadRange: 'Slide along the graph. The shading shows how much a normal day varies.', aheadPlain: 'Slide along the graph. A range comes once more days like this are saved.', lastMiles: 'Bridge times cover the last 5 miles, from where I-80 meets I-95.', aheadNote: (since: string) => `Dale's guess from the Port Authority times it has saved since ${since}. Holidays and odd days are left out.`, holiday: 'Days around a holiday can be very different.',
-    aheadNone: 'Not enough saved days yet.', aheadFailed: 'The forecast is not coming in right now.',
+    aheadNone: 'Not enough saved days yet.', aheadClosed: 'Closed right now.', aheadFailed: 'The forecast is not coming in right now.',
     loading: 'Getting the bridge times…', failed: 'The bridge times are not coming in right now.', retry: 'Try again',
   },
   es: {
@@ -42,7 +42,7 @@ export const carStrings = {
     quickest: (at: string, min: number, where?: string) => `Lo más rápido, cerca de las ${at}: unos ${min} min${where ? ` ${where}` : ''}.`, on: { upper: 'por el nivel superior', lower: 'por el nivel inferior', lincoln: 'por el Lincoln Tunnel', holland: 'por el Holland Tunnel' },
     slowest: (at: string, min: number, where?: string) => `Lo más lento, cerca de las ${at}: unos ${min} min${where ? ` ${where}` : ''}.`,
     aheadRange: 'Deslice el dedo por la gráfica. La sombra muestra cuánto varía un día normal.', aheadPlain: 'Deslice el dedo por la gráfica. El rango llega cuando haya más días como este guardados.', lastMiles: 'Los tiempos del puente cubren las últimas 5 millas, desde donde la I-80 se une a la I-95.', aheadNote: (since: string) => `Cálculo de Dale con los tiempos de Port Authority guardados desde el ${since}. No cuentan los feriados ni los días raros.`, holiday: 'Los días cerca de un feriado pueden ser muy distintos.',
-    aheadNone: 'Aún no hay suficientes días guardados.', aheadFailed: 'El pronóstico no está llegando ahora.',
+    aheadNone: 'Aún no hay suficientes días guardados.', aheadClosed: 'Cerrado ahora.', aheadFailed: 'El pronóstico no está llegando ahora.',
     loading: 'Buscando los tiempos del puente…', failed: 'Los tiempos del puente no están llegando ahora.', retry: 'Reintentar',
   },
 } satisfies Record<Lang, unknown>;
