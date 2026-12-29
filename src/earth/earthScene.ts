@@ -231,7 +231,7 @@ export function createEarthScene({ map, api, opening, onShown, onCredits, onFail
       for (const [key, { vehicle, body, sign }] of standing) if (!wanted.has(builtAs(vehicle))) { scene.remove(body, sign); standing.delete(key); }
       for (const vehicle of vehicles) {
         const had = standing.get(vehicle.key);
-        if (had) { had.vehicle = vehicle; continue; }
+        if (had) { had.vehicle = vehicle; had.sign.material = pictureOf(vehicle); continue; }
         const body = new Mesh(shapeOf(vehicle.kind, vehicle.color), paint), sign = new Sprite(pictureOf(vehicle));
         sign.center.set(0.5, 0);
         const behind = new Mesh(body.geometry, hidden), shadow = new Mesh(patch, shade); // a shadow on the ground sets it down

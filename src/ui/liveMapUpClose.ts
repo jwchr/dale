@@ -68,19 +68,24 @@ export function withPhoto(detail: readonly LayerSpecification[]): LayerSpecifica
 const onPhoto = (layer: SymbolLayerSpecification): SymbolLayerSpecification =>
   ({ ...layer, paint: { ...layer.paint, 'text-color': '#111111', 'text-halo-color': 'rgba(255,255,255,0.92)', 'text-halo-width': 2 } });
 
-const SIGN = 'sign';
+/** The followed vehicle's sign is bigger and framed in Dale's gold, so it stands out from another bus's right behind it. */
+const SIGN = 'sign', MY_SIGN = 'mysign', MINE_BIGGER = 1.35, MINE_FRAME = '#ffc928';
 const roofPixels = (zoom: number): number => -Math.round(REAL_SIZE.bus.tall * enlarged('bus', 40.8, zoom) / metersPerPixel(40.8, zoom) * Math.sin(60 * Math.PI / 180));
+/** The name of the picture on each vehicle's sign: the followed one, by its key, has its own. */
+export const signImage = (mine?: string): ExpressionSpecification => ['concat', ['case', ['==', ['get', 'key'], mine ?? ''], MY_SIGN, SIGN], '|', ['get', 'color'], '|', ['get', 'ink'], '|', ['get', 'route']];
 /** The route on a sign, on a thin stem that stands on the vehicle's roof. One picture for each route and color, made when it is first needed. */
 export const signLayer: SymbolLayerSpecification = { id: 'fleet-signs', type: 'symbol', source: 'boxes', minzoom: CLOSE_ZOOM, filter: ['==', ['geometry-type'], 'Point'],
-  layout: { 'icon-image': ['concat', `${SIGN}|`, ['get', 'color'], '|', ['get', 'ink'], '|', ['get', 'route']], 'icon-anchor': 'bottom', 'icon-allow-overlap': true, 'icon-ignore-placement': true,
+  layout: { 'icon-image': signImage(), 'icon-anchor': 'bottom', 'icon-allow-overlap': true, 'icon-ignore-placement': true,
     'icon-size': ['interpolate', ['linear'], ['zoom'], CLOSE_ZOOM, 0.7, 17, 1] },
   paint: { 'icon-translate-anchor': 'viewport', 'icon-translate': ['interpolate', ['exponential', 2], ['zoom'], ...[CLOSE_ZOOM, 16.7, 19.5].flatMap(zoom => [zoom, ['literal', [0, roofPixels(zoom)]]])] as unknown as ExpressionSpecification } };
 
-export const signName = ({ color, ink, route }: { color: string; ink: string; route: string }) => [SIGN, color, ink, route].join('|');
+export const signName = ({ color, ink, route, mine }: { color: string; ink: string; route: string; mine?: boolean }) => [mine ? MY_SIGN : SIGN, color, ink, route].join('|');
 /** The picture for a sign's name, or nothing when the name is not a sign's. */
 export function drawSign(id: string, ratio: number): ImageData | undefined {
   const [kind, color, ink, ...rest] = id.split('|'), route = rest.join('|');
-  if (kind !== SIGN || !color || !ink) return undefined;
+  if ((kind !== SIGN && kind !== MY_SIGN) || !color || !ink) return undefined;
+  const mine = kind === MY_SIGN, frame = mine ? 3 : 2;
+  if (mine) ratio *= MINE_BIGGER;
   const canvas = document.createElement('canvas'), font = '700 15px system-ui, Roboto, Helvetica, Arial, sans-serif', high = 27, stem = 44, edge = 4;
   const measure = canvas.getContext('2d');
   if (!measure) return undefined;
@@ -91,12 +96,12 @@ export function drawSign(id: string, ratio: number): ImageData | undefined {
   const c = canvas.getContext('2d', { willReadFrequently: true })!;
   c.scale(ratio, ratio);
   c.shadowColor = 'rgba(0,0,0,.55)'; c.shadowBlur = 3 * ratio;
-  c.fillStyle = '#ffffff';
+  c.fillStyle = mine ? MINE_FRAME : '#ffffff';
   c.fillRect(edge + wide / 2 - 1, edge + high - 2, 2, stem + 2);
   c.beginPath(); c.roundRect(edge, edge, wide, high, 9); c.fill();
   c.shadowColor = 'transparent';
   c.fillStyle = color;
-  c.beginPath(); c.roundRect(edge + 2, edge + 2, wide - 4, high - 4, 7); c.fill();
+  c.beginPath(); c.roundRect(edge + frame, edge + frame, wide - frame * 2, high - frame * 2, 9 - frame); c.fill();
   c.fillStyle = ink; c.font = font; c.textAlign = 'center'; c.textBaseline = 'middle';
   c.fillText(route, edge + wide / 2, edge + high / 2 + 0.5);
   return c.getImageData(0, 0, canvas.width, canvas.height);
