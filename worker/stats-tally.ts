@@ -21,8 +21,6 @@ const OWN_LOST_MS = 75_000;
 /** With no report of a vehicle in the main GPS feed for this long, the list may show it driving on: after midnight that feed drops most
  *  buses still on the road, and the list keeps them. */
 const OWN_QUIET_MS = 45_000;
-/** A place on the list this far from the one before, and from the main feed's last, is a move and not a repeat. */
-const LIST_MOVED_M = 50;
 /** A vehicle that stopped reporting is remembered this long, so the list, which goes on repeating its last place, cannot bring it back. */
 const OWN_KEPT_MS = 3600_000;
 /** The fleet's source while its places come from the main GPS feed: true of that feed and of the list. */
@@ -204,11 +202,12 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
     return true;
   }
 
-  /** Follows a vehicle the main GPS feed dropped by its moves on the list. One that only stands there is left to age: the list repeats a silent one for hours. */
+  /** Follows a vehicle the main GPS feed dropped by its new places on the list, however slowly it drives. A repeat of the very same place is no
+   *  report, so that one is left to age: the list repeats a silent vehicle for hours. */
   function followOnList(id: string, before: Fix | undefined, { lat, lon, route }: { lat: number; lon: number; route?: string }, at: number) {
     const held = owns.get(id);
     if (!held || !before || (held.at !== before.at && at - held.at < OWN_QUIET_MS)) return;
-    if (distanceM(before, { lat, lon }) < LIST_MOVED_M || distanceM(held, { lat, lon }) < LIST_MOVED_M) return;
+    if ([before, held].some(was => round5(was.lat) === round5(lat) && round5(was.lon) === round5(lon))) return;
     owns.set(id, { lat: round5(lat), lon: round5(lon), at, route: route ?? held.route, was: placesBefore(held, at) });
   }
 
@@ -371,8 +370,8 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
       ownAt = Number.isSafeInteger(saved.ownAt) && saved.ownAt > 0 && saved.ownAt <= at + STATS_CLOCK_SKEW_MS ? saved.ownAt : undefined;
       for (const row of ownAt !== undefined && Array.isArray(saved.owns) ? saved.owns : []) {
         if (!Array.isArray(row) || typeof row[0] !== 'string' || !row[0]) continue;
-        // Read like an earlier place: whole, on the globe, and no newer than the answer that brought it.
-        const place = readWas([row.slice(1, 4)], ownAt! + 1, 0).was?.[0];
+        // Read like an earlier place: whole, on the globe, and no newer than the answer that brought it, which was the list's for a vehicle followed there.
+        const place = readWas([row.slice(1, 4)], Math.max(ownAt!, data.sourceAt) + 1, 0).was?.[0];
         if (place) owns.set(row[0], { lat: place[0], lon: place[1], at: place[2], route: isFleetRoute(row[4]) ? row[4] : undefined, ...readWas(row[5], place[2], place[2] - FLEET_LIMIT_MS) });
       }
       fleetSeed = typeof saved.fleetSeed === 'string' && /^[0-9a-f-]{36}$/.test(saved.fleetSeed) ? saved.fleetSeed : undefined;

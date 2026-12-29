@@ -311,20 +311,24 @@ it('takes no older or unreadable main feed place, and drops a bus that stopped r
   expect(tally.fleet(noon + 120_000)!.vehicles.map(v => v.kind)).toEqual(['lightrail']);
 });
 
-it('follows a bus the main feed dropped by its moves on the list, as after midnight, until it only repeats (Codex on #706)', () => {
-  const tally = createStatsTally({ now: noon }), at = (now: number) => tally.fleet(now)!.vehicles.find(v => v.kind === 'bus');
-  tally.addOwnPlaces([own(0.1, noon - 5_000)], noon - 1_000);
-  tally.addVehicleRows(rows(0.1), noon);
-  // The feed goes on answering, without this bus. The list first repeats it, then has it driving on, then repeats again.
-  const step = (i: number, lon: number) => { tally.addOwnPlaces([own(0.5, noon + i * 30_000 - 5_000, '61999')], noon + i * 30_000 - 1_000); tally.addVehicleRows([bus(busId, lon, 0.234567, ' 165 ')], noon + i * 30_000); };
-  const bused = (now: number) => tally.fleet(now)!.vehicles.filter(v => v.kind === 'bus' && v.lon !== 0.5);
-  step(1, 0.1); expect(bused(noon + 30_000)).toMatchObject([{ lon: 0.1, at: noon - 5_000 }]);
-  step(2, 0.102); step(3, 0.104); step(4, 0.106);
-  expect(bused(noon + 120_000)).toMatchObject([{ lon: 0.106, at: noon + 120_000, route: '165' }]);
-  for (const i of [5, 6, 7, 8]) step(i, 0.106);
-  expect(bused(noon + 240_000)).toEqual([]);
-  expect(at(noon + 240_000)).toMatchObject({ lon: 0.5 });
-});
+it.each([['at speed', 0.002, false], ['in slow traffic', 0.0002, false], ['with a restart after every answer', 0.002, true]] as const)(
+  'follows a bus the main feed dropped by its new places on the list, %s, as after midnight, until it only repeats (Codex and Greptile on #706)', (_, pace, restarts) => {
+    let tally = createStatsTally({ now: noon });
+    const bused = (now: number) => tally.fleet(now)!.vehicles.filter(v => v.kind === 'bus' && v.lon !== 0.5);
+    tally.addOwnPlaces([own(0.1, noon - 5_000)], noon - 1_000);
+    tally.addVehicleRows(rows(0.1), noon);
+    // The feed goes on answering, without this bus. The list first repeats it, then has it driving on, then repeats again.
+    const step = (i: number, lon: number) => {
+      const at = noon + i * 30_000;
+      tally.addOwnPlaces([own(0.5, at - 5_000, '61999')], at - 1_000); tally.addVehicleRows([bus(busId, lon, 0.234567, ' 165 ')], at);
+      if (restarts) { const saved = tally.serialize(); tally = createStatsTally({ now: at }); expect(tally.restore(saved, at)).toBe(true); }
+    };
+    step(1, 0.1); expect(bused(noon + 30_000)).toMatchObject([{ lon: 0.1, at: noon - 5_000 }]);
+    for (const i of [2, 3, 4]) step(i, 0.1 + i * pace);
+    expect(bused(noon + 120_000)).toMatchObject([{ lon: +(0.1 + 4 * pace).toFixed(5), at: noon + 120_000, route: '165' }]);
+    for (const i of [5, 6, 7, 8]) step(i, 0.1 + 4 * pace);
+    expect(bused(noon + 240_000)).toEqual([]);
+  });
 
 it('keeps every bus on the map from the halfway answers alone while the polls between them fail (CodeRabbit on #706)', () => {
   const tally = createStatsTally({ now: noon });
