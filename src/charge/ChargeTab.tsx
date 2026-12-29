@@ -4,7 +4,7 @@ import { distanceM } from '../domain/direction';
 import { formatTime12 } from '../domain/time';
 import type { Lang } from '../ui/i18n';
 import { usePhoneFix } from '../ui/usePhoneFix';
-import { takeCode } from './backFromSignIn';
+import { hasCode, takeCode } from './backFromSignIn';
 import { askChargers, drivesTo } from './chargeData';
 import { easternClock, HACKENSACK, listed, type Listed, type Spot } from './chargeList';
 import { chargeStrings as s } from './chargeStrings';
@@ -75,7 +75,7 @@ function useChargers(api: string, start: Spot | undefined, { miles, noNyc, order
   const query = start && chargerQuery({ ...start, miles, leaveOutNyc: noNyc, order, key }), hour = Math.floor(now / HOUR);
   const question = query ? JSON.stringify([query, hour]) : '', latest = useRef({ query, now });
   latest.current = { query, now };
-  const saved = useRef<Memory>(undefined);
+  const saved = useRef<Memory>(undefined), lastAsked = useRef(0);
   useEffect(() => {
     const { query, now } = latest.current;
     if (!query) return;
@@ -84,10 +84,12 @@ function useChargers(api: string, start: Spot | undefined, { miles, noNyc, order
     const memory: Memory = saved.current?.from === at ? saved.current : { from: at, drives: new Map(), answers: new Map() };
     saved.current = memory;
     void (async () => {
-      const asked = performance.now(), had = memory.answers.get(question), got = had ?? await askChargers(api, query, stop.signal);
+      const asked = performance.now(), had = memory.answers.get(question), got = had ?? (lastAsked.current = asked, await askChargers(api, query, stop.signal));
       if (stop.signal.aborted) return;
       if (!got || got === 'busy') { setTrouble(got ?? 'failed'); setReady(question); return; }
       const known = 'answer' in got ? got : { asked, answer: got }, { answer } = known;
+      // The key stopped working: its question comes back, so there is nothing to measure or keep.
+      if (query.key && !answer.signedIn) { setFound({ ...known, drives: new Map() }); setTrouble(undefined); setReady(question); return; }
       memory.answers.set(question, known);
       const missing = answer.rows.filter(row => !memory.drives.has(row.id));
       if (missing.length) for (const [id, drive] of await drivesTo(api, { lat, lon }, missing, stop.signal, now)) memory.drives.set(id, drive);
@@ -98,8 +100,14 @@ function useChargers(api: string, start: Spot | undefined, { miles, noNyc, order
     })();
     return () => stop.abort();
   }, [api, question, again]);
-  return { found, trouble: ready === question ? trouble : undefined, waiting: ready !== question, retry: () => { setReady(''); setAgain(n => n + 1); },
-    /** After a change, so the next question brings the list as it is now. */ forget: () => saved.current?.answers.clear() };
+  const retry = () => { setReady(''); setAgain(n => n + 1); };
+  return { found, trouble: ready === question ? trouble : undefined, waiting: ready !== question,retry,
+    /** After a change sent at `sent`, so the next question brings the list as it is now. An answer still on its way goes into the old store, which nobody reads.
+        True when a list was asked for while the change was on its way: it may be from before it, or have someone's newer one. */
+    changed: (sent: number) => {
+      if (saved.current) saved.current = { ...saved.current, answers: new Map() };
+      return lastAsked.current >= sent;
+    } };
 }
 
 /** What to call a place where only its name shows. */
@@ -169,11 +177,10 @@ function WhoIsIt({ said, guest }: { said: string; guest: () => void }) {
 
 /** Fast chargers of every company near the phone, with what each costs right now (D132). Signed in with Google, with the prices people here typed in (D137). */
 export function ChargeTab({ api, now }: { api: string; lang: Lang; now: number }) {
-  const [me, setMe] = useState(who), [said, setSaid] = useState(''), [arriving, setArriving] = useState(false);
+  const [me, setMe] = useState(who), [said, setSaid] = useState(''), [arriving, setArriving] = useState(hasCode);
   useEffect(() => {
     const code = takeCode();
     if (!code) return;
-    setArriving(true);
     void finishSignIn(api, code).then(ok => { const now = who(); setMe(ok || now.as === 'member' ? now : { as: 'ask' }); setSaid(ok ? '' : s.signInFailed); setArriving(false); });
   }, [api]);
   const ask = (why: string) => { setSaid(why); setMe({ as: 'ask' }); };
@@ -181,14 +188,14 @@ export function ChargeTab({ api, now }: { api: string; lang: Lang; now: number }
     <h1 className="sr-only">{s.title}</h1>
     {arriving ? <p className="dash-panel charge-said" role="status">{s.signingIn}</p>
       : me.as === 'ask' ? <WhoIsIt said={said} guest={() => { beGuest(); setMe({ as: 'guest' }); }} />
-        : <Chargers api={api} now={now} memberKey={me.as === 'member' ? me.key : undefined} leave={() => { if (me.as === 'member') void signOut(api, me.key); ask(''); }} ended={() => { forgetKey(); ask(s.signInEnded); }} />}
+        : <Chargers api={api} now={now} memberKey={me.as === 'member' ? me.key : undefined} leave={() => { if (me.as === 'member') void signOut(api, me.key); else forgetKey(); ask(''); }} ended={() => { forgetKey(); ask(s.signInEnded); }} />}
   </div>;
 }
 
 /** `leave` signs out, or takes a guest back to the question. `ended` is for a key that no longer works. */
 function Chargers({ api, now, memberKey, leave, ended }: { api: string; now: number; memberKey: string | undefined; leave: () => void; ended: () => void }) {
   const [settings, setSettings] = useState(kept), [open, setOpen] = useState(false), [shown, setShown] = useState(PAGE), [logos, setLogos] = useState<ReadonlyMap<string, string>>(new Map());
-  const { start, said, look } = useStart(now), { found, trouble, waiting, retry, forget } = useChargers(api, start, settings, now, memberKey);
+  const { start, said, look } = useStart(now), { found, trouble, waiting, retry, changed: listChanged } = useChargers(api, start, settings, now, memberKey);
   // The key it was asked with is not one any more: signed out everywhere, or 90 days old.
   const over = !!memberKey && !!found && !found.answer.signedIn;
   useEffect(() => { if (over) ended(); }, [over]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -203,22 +210,20 @@ function Chargers({ api, now, memberKey, leave, ended }: { api: string; now: num
   const [prices, setPrices] = useState<Made<SeenPrice>>({}), [marks, setMarks] = useState<Made<string>>({});
   const yours = useMemo(() => withMade(Object.fromEntries((found?.answer.rows ?? []).flatMap(({ id, mine }) => mine ? [[id, mine]] : [])), prices, found), [found, prices]);
   const off = useMemo(() => withMade(Object.fromEntries((found?.answer.off ?? []).map(({ id, name }) => [id, name])), marks, found), [found, marks]);
-  const send = async (change: Change): Promise<Changed> => {
-    const changed = await sendChange(api, { key: memberKey ?? '', ...change });
-    if (changed.ok) forget(); else if (changed.why === 'key') ended();
+  const send = async (change: Change, show?: (at: number, changed: Changed & { ok: true }) => void): Promise<Changed> => {
+    const sent = performance.now(), changed = await sendChange(api, { key: memberKey ?? '', ...change });
+    if (!changed.ok) { if (changed.why === 'key') ended(); return changed; }
+    show?.(performance.now(), changed);
+    if (listChanged(sent) && show) retry();
     return changed;
   };
   const why = (changed: Changed) => changed.ok ? undefined : WHY[changed.why];
   const save = async (id: string, price: Typed | undefined) => {
-    const changed = await send({ id, price: price ?? null });
-    if (changed.ok) setPrices(all => ({ ...all, [id]: { at: performance.now(), value: changed.mine } }));
-    return why(changed);
+    return why(await send({ id, price: price ?? null }, (at, { mine }) => setPrices(all => ({ ...all, [id]: { at, value: mine } }))));
   };
   const gear = useRef<HTMLButtonElement>(null);
   const mark = async (id: string, name: string | undefined) => {
-    const changed = await send({ id, off: name !== undefined });
-    if (changed.ok) setMarks(all => ({ ...all, [id]: { at: performance.now(), value: name } }));
-    return why(changed);
+    return why(await send({ id, off: name !== undefined }, at => setMarks(all => ({ ...all, [id]: { at, value: name } }))));
   };
   const [offSaid, setOffSaid] = useState(''), [waitingHere, setWaitingHere] = useState(() => memberKey ? leftovers() : []), [shareSaid, setShareSaid] = useState(''), [sharing, setSharing] = useState(false), [refused, setRefused] = useState<Change[]>([]);
   const putBack = async (id: string) => {

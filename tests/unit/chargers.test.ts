@@ -41,6 +41,7 @@ it('takes a price with parts of the day that don\'t overlap, up to six, within w
   expect(typedOf({ power: [day, { ...day, hours: ['20:00', '08:00'] }] })).toBeDefined();
   for (const bad of [{ session: [] }, { connect: 21 }, { member: '1' }]) expect(typedOf({ power: [all], ...bad }), JSON.stringify(bad)).toBeUndefined();
   expect(chargerChange({ key: 'k'.repeat(43), id: 'a', price: { power: [all] }, at: LIST_AT })).toEqual({ key: 'k'.repeat(43), id: 'a', price: { power: [all] }, at: LIST_AT });
+  expect(chargerChange({ key: 'k'.repeat(43), id: 'a', price: { power: [all] }, at: 0 })).toEqual({ key: 'k'.repeat(43), id: 'a', price: { power: [all] } }); // no real date, and reading it back would refuse it
 });
 
 it('leaves out a station it cannot read and keeps the rest', () => {

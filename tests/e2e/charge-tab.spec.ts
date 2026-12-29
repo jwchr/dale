@@ -401,6 +401,9 @@ test('asks first: sign in with Google, or go on as a guest, who sees public pric
   await page.locator('.charge-gear').click();
   await page.getByRole('button', { name: s.signIn }).click();
   await expect(page.getByText(s.signInWhy)).toBeVisible();
+  // Not a guest any more, so a sign-in that goes nowhere doesn't quietly end as one.
+  await openAgain(page);
+  await expect(page.getByText(s.signInWhy)).toBeVisible();
   expect(reply.keys).toEqual([KEY]);
 });
 
@@ -437,6 +440,38 @@ test('says so when a sign-in didn’t go through, or has ended', async ({ page }
   await expect(page.getByRole('button', { name: s.signIn })).toBeEnabled();
 });
 
+test('back from Google, a guest never sees the guest list first', async ({ page }) => {
+  await page.addInitScript(() => new MutationObserver(() => { if (document.querySelector('.charge-bar')) document.documentElement.dataset.list = 'shown'; }).observe(document, { subtree: true, childList: true }));
+  await openCharge(page, { as: 'guest', tap: false, at: `/?printed=1&now=2026-12-28T07:00#charge-code=${'x'.repeat(43)}` });
+  await expect(page.getByText(s.signInFailed)).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.dataset.list)).toBeUndefined();
+});
+
+test('a slow save never covers a newer price from another phone', async ({ page }) => {
+  const { asked, mine } = await openCharge(page), at = LIST_AT;
+  let answer = () => {};
+  await page.route(api + '/v1/chargers/change', route => {
+    if (route.request().method() === 'OPTIONS') return route.fallback();
+    const ours = { power: [{ rate: 0.33, unit: 'kWh' as const }], at };
+    mine['made-up-3'] = ours; // saved there, and the word of it takes its time
+    answer = () => void route.fulfill({ headers: cors, json: { ok: true, mine: ours } });
+  });
+  const card = cards(page).filter({ hasText: 'Placeholder' });
+  await card.locator('summary').click();
+  await card.getByRole('button', { name: s.enterYours }).click();
+  await card.getByRole('textbox').first().fill('0.33');
+  await card.getByRole('button', { name: s.save, exact: true }).click();
+  await expect.poll(() => mine['made-up-3']?.power[0]!.rate).toBe(0.33);
+  mine['made-up-3'] = { power: [{ rate: 0.44, unit: 'kWh' }], at }; // another phone, a moment later
+  await page.getByRole('button', { name: s.nearest }).click();
+  await expect(card).toContainText('$0.44/kWh');
+  const before = asked.length;
+  answer();
+  await expect.poll(() => asked.length).toBe(before + 1);
+  await expect(card).toContainText('$0.44/kWh');
+  await expect(card).not.toContainText('$0.33');
+});
+
 test('a key that no longer works is let go of, with a way to sign in again', async ({ page }) => {
   const { reply } = await openCharge(page);
   await expect(cards(page)).toHaveCount(3);
@@ -448,10 +483,11 @@ test('a key that no longer works is let go of, with a way to sign in again', asy
 });
 
 test('a list asked for with an old key goes back to the question', async ({ page }) => {
-  const { reply } = await openCharge(page, { tap: false });
+  const { reply, routed } = await openCharge(page, { tap: false });
   reply.keys = [];
   await openAgain(page);
   await expect(page.getByText(s.signInEnded)).toBeVisible();
+  expect(routed).toEqual([]); // and no drives are worked out for a list nobody will see
 });
 
 test('shows twenty at a time', async ({ page }) => {

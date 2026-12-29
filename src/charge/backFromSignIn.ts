@@ -8,5 +8,7 @@ export function backFromSignIn(): boolean {
   history.replaceState(history.state, '', location.pathname + location.search);
   return true;
 }
+/** Whether a code is waiting, so the first thing on screen is the sign-in and not the list. */
+export const hasCode = () => !!code;
 /** Once: a code works a single time. */
 export function takeCode(): string | undefined { const taken = code; code = undefined; return taken; }

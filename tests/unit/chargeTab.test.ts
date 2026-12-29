@@ -169,6 +169,7 @@ it('charges each part of the day its own price, and is free outside them all', (
 it('counts ChargePoint’s smaller fee for a rider with an account, and none while charging is free', () => {
   const rank = (account: boolean, typed?: Typed, company = 'ChargePoint') => costNow(charger(1, { company, price: 0.5, tags: ['$0.99 session fee'] }), now, typed && { ...typed, at: now }, account).rank;
   expect([rank(false), rank(true), rank(true, undefined, 'Example Charge')]).toEqual([0.5 + 0.99 / 40, 0.5 + 0.49 / 40, 0.5 + 0.99 / 40]);
+  expect(costNow(charger(1, { company: 'ChargePoint', price: 0.5, tags: ['$0.99 connection fee'] }), now, undefined, true).rank).toBe(0.5 + 0.49 / 40); // either name for it
   expect([rank(false, kwh(0.4)), rank(true, kwh(0.4)), rank(true, kwh(0.4, { connect: 0.99 }))]).toEqual([0.4 + 0.99 / 40, 0.4 + 0.49 / 40, 0.4 + 0.49 / 40]);
   expect([rank(false, kwh(0.4, { connect: 2, member: 1 })), rank(true, kwh(0.4, { connect: 2, member: 1 }))]).toEqual([0.4 + 2 / 40, 0.4 + 1 / 40]);
   const later: Typed = { power: [{ rate: 0.4, unit: 'kWh', hours: ['08:00', '20:00'] }] }; // it is 7 AM

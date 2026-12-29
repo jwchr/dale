@@ -122,7 +122,7 @@ export function chargerChange(value: unknown): ChargerChange | undefined {
   if (off !== undefined) return typeof off === 'boolean' ? { key, id, off } : undefined;
   if (price === null) return { key, id, price };
   const typed = typedOf(price);
-  return typed && { key, id, price: typed, ...(upTo(LAST_DATE, at) && { at }) };
+  return typed && { key, id, price: typed, ...(upTo(LAST_DATE, at) && at > 0 && { at }) };
 }
 export function chargerChanged(value: unknown): ChargerChanged | undefined {
   const { ok, why, mine } = (value ?? {}) as { ok?: unknown; why?: unknown; mine?: unknown };

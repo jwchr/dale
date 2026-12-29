@@ -40,11 +40,12 @@ const STOP = 40;
 const stopMinutes = ({ kw }: Charger) => Math.max(30, Math.ceil(STOP / (kw ?? Infinity) * 60));
 const allIn = (r: Charger, price: number, session: number, min: number) => price + (session + min * stopMinutes(r)) / STOP;
 const SESSION = /^\$([\d.]+) (?:session|connection) fee$/, PLUS_SESSION = /^Plus \$[\d.]+ (?:session|connection) fee(?:, |$)/;
-const connectionFee = (r: Charger) => Number(r.tags.map(tag => SESSION.exec(tag)?.[1]).find(Boolean) ?? 0);
+const listedFee = (r: Charger) => Number(r.tags.map(tag => SESSION.exec(tag)?.[1]).find(Boolean) ?? 0);
+/** The list's own fee, as this rider pays it. */
+const connectionFee = (r: Charger, member: boolean) => { const fee = listedFee(r); return member && fee === 0.99 ? 0.49 : fee; };
 
 /** ChargePoint adds its own fee to every paid stop, about half of it with an account (chargepoint.com/support/faqs; amounts as the owner saw them, Dec 29, 2026). */
 export const POINT = 'ChargePoint';
-const GUEST = '$0.99 session fee', MEMBER = '$0.49 session fee';
 const span = ([from, to]: Hours | [string, string]) => ` ${hour(from)} to ${hour(to)}`;
 /** Whether some of the day is in no one's hours. They never overlap, so each must be followed by one that starts where it ends. */
 const gaps = (list: readonly Charge[]) => !!list[0]?.hours && !list.every(x => list.some(y => y !== x && y.hours?.[0] === x.hours?.[1]));
@@ -59,13 +60,12 @@ const otherLine = (notes: string[]): Cost['lines'] => notes.length ? [[s.other, 
 const noFee = (r: Charger) => r.tags.includes(s.timeFees) ? s.mayApply : s.noneListed;
 
 /** What it costs right now, in the few words a card has room for, and one line for each charge under Details. No fee is ever dropped. */
-export function costNow(row: Charger, now: number, yours?: SeenPrice, /** Whether the rider has a ChargePoint account. */ account = false): Cost {
-  const seen = Date.parse(row.seen), member = account && row.company === POINT;
+export function costNow(r: Charger, now: number, yours?: SeenPrice, /** Whether the rider has a ChargePoint account. */ account = false): Cost {
+  const seen = Date.parse(r.seen), member = account && r.company === POINT;
   const updated = (at: number, typed = false) => s.updated(day(at, now - at > OLD), typed);
   // What someone saw there comes first. Once it is over 30 days old, a newer price from the list takes its place back.
-  if (yours && !(now - yours.at > OLD && seen > yours.at && (row.price !== null || row.perMin))) return { ...typedCost(row, now, yours, member), updated: updated(yours.at, true), aged: now - yours.at > OLD };
-  const r = member ? { ...row, tags: row.tags.map(tag => tag === GUEST ? MEMBER : tag) } : row;
-  const times = r.until !== undefined && now < r.until ? r.times : [], clock = easternClock(now), fee = connectionFee(r), min = r.perMin ?? 0;
+  if (yours && !(now - yours.at > OLD && seen > yours.at && (r.price !== null || r.perMin))) return { ...typedCost(r, now, yours, member), updated: updated(yours.at, true), aged: now - yours.at > OLD };
+  const times = r.until !== undefined && now < r.until ? r.times : [], clock = easternClock(now), fee = connectionFee(r, member), min = r.perMin ?? 0;
   let { price } = r, unit = s.kwh, says = price === null ? s.noneListed : price === 0 ? s.free : money(price) + s.kwh, shape = (write: (n: number) => string) => write(price ?? 0);
   const at = times.find(([from, to]) => from <= clock && clock < to);
   if (at) {
@@ -91,8 +91,8 @@ export function costNow(row: Charger, now: number, yours?: SeenPrice, /** Whethe
 
 function typedCost(row: Charger, now: number, yours: SeenPrice, member: boolean): Omit<Cost, 'updated' | 'aged'> {
   // A fee nobody typed is the list's. At a place the list prices only by the minute, that is its price and no fee.
-  const { power, session = row.price !== null && row.perMin ? [{ rate: row.perMin, unit: 'min' as const }] : undefined } = yours, listed = connectionFee(row);
-  const typed = member ? yours.member ?? (yours.connect === 0.99 ? 0.49 : yours.connect) : yours.connect, fromList = member && listed === 0.99 ? 0.49 : listed;
+  const { power, session = row.price !== null && row.perMin ? [{ rate: row.perMin, unit: 'min' as const }] : undefined } = yours;
+  const typed = member ? yours.member ?? (yours.connect === 0.99 ? 0.49 : yours.connect) : yours.connect, fromList = connectionFee(row, member);
   // What counts at this time of day: outside its hours a charge is free. Where nothing is charged now, ChargePoint adds no fee of its own.
   const clock = easternClock(now), on = [...power, ...session ?? []].filter(x => inHours(x.hours, clock)), sum = (unit: Unit) => on.reduce((all, x) => x.unit === unit ? all + x.rate : all, 0);
   const fee = typed ?? (row.company === POINT && !on.some(x => x.rate) ? 0 : fromList), alone = sum('kWh'), rank = allIn(row, alone, fee + sum('flat'), sum('min') + sum('hour') / 60);
