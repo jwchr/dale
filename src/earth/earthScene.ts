@@ -65,7 +65,7 @@ export function createEarthScene({ map, api, opening, onShown, onCredits, onFail
     if (count > 0) names.set(name, count); else names.delete(name);
   } };
   tiles.addEventListener('needs-update', again);
-  tiles.addEventListener('load-model', again);
+  tiles.addEventListener('load-model', () => { failures = 0; again(); });
   tiles.addEventListener('load-error', () => { if (++failures >= FAILURES && !gone) onFailed(); });
   tiles.addEventListener('tile-visibility-change', event => {
     const { tile, visible } = event as unknown as { tile: { engineData?: { metadata?: { asset?: { copyright?: string } } } }; visible: boolean };

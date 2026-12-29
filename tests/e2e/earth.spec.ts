@@ -1,17 +1,18 @@
 import { expect, test, type Page } from '@playwright/test';
 import { liveMapStrings } from '../../src/ui/liveMapStrings';
+import { mapStrings } from '../../src/ui/mapStrings';
 import { standInEarth } from './earthStandIn';
 
 // Google's 3D scene (D138) on a made-up piece of ground. Nothing here asks Google.
 test.use({ serviceWorkers: 'block' });
 const LAT = 40.89, LON = -74.05;
 
-async function openMap(page: Page, { address = '/?printed=1&earth=1', member = true, answer = {} as { root?: number; tile?: number } } = {}) {
+async function openMap(page: Page, { address = '/?printed=1&earth=1', member = true, answer = {} as { root?: number; tile?: number }, driving = false } = {}) {
   test.setTimeout(90_000); // GitHub's computers draw without a graphics chip
   await page.route('**/*', route => new URL(route.request().url()).hostname === 'localhost' ? route.fallback() : route.abort());
   const at = Date.now() - 4000;
   await page.route(url => /^\/v\d\/fleet/.test(url.pathname), route => route.fulfill({ json: { v: 2, receivedAt: at, sources: { bus: { source: 'NJ Transit BUSDV2', sourceAt: at } },
-    vehicles: [{ key: 'mock-mid', kind: 'bus', route: '165', lat: LAT, lon: LON, at }] } }));
+    vehicles: [{ key: 'mock-mid', kind: 'bus', route: '165', lat: LAT, lon: LON, at, ...(driving && { was: [[LAT - 0.004, LON, at - 60_000], [LAT - 0.002, LON, at - 30_000]] }) }] } }));
   const asked = await standInEarth(page, LAT, LON, -10, answer);
   await page.addInitScript(member => {
     localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang: 'en', skin: 'household', tourSeen: true }));
@@ -70,4 +71,44 @@ for (const [why, answer] of [['the day\'s openings are used up', { root: 429 }],
     await expect(map).not.toHaveAttribute('data-earth');
     await expect(page.locator('.live-map-google')).toHaveCount(0);
     await expect(picked).toHaveText(/^Bus 165 /);
+  });
+
+test('a driving bus keeps its street under Google\'s scene', async ({ page }) => {
+  const { map, follow } = await openMap(page, { driving: true });
+  await follow();
+  await expect(map).toHaveAttribute('data-earth', 'shown', { timeout: 40_000 });
+  // The streets are read again every second from the map's own tiles, which it drops when nothing uses them.
+  await page.waitForTimeout(4000);
+  await expect(map).toHaveAttribute('data-earth', 'shown');
+  await expect(map).toHaveAttribute('data-streets', /^[1-9]/);
+});
+
+test('zooming out from a followed bus brings the flat map back', async ({ page }) => {
+  const { asked, map, follow } = await openMap(page);
+  await follow();
+  await expect(map).toHaveAttribute('data-earth', 'shown', { timeout: 40_000 });
+  await expect(async () => {
+    await page.getByRole('button', { name: 'Zoom out' }).click();
+    await expect(map).not.toHaveAttribute('data-earth', { timeout: 700 });
+  }).toPass({ timeout: 30_000 });
+  await expect(page.locator('.live-map-google')).toHaveCount(0);
+  await expect(map).not.toHaveAttribute('data-beside', '0');
+  expect(asked.roots).toBe(1);
+});
+
+for (const back of [true, false])
+  test(`when the phone takes its graphics ${back ? 'away and gives them back' : 'away for good'}, the flat map returns without Google's credits`, async ({ page }) => {
+    const { map, canvas, follow } = await openMap(page);
+    await follow();
+    await expect(map).toHaveAttribute('data-earth', 'shown', { timeout: 40_000 });
+    await canvas.evaluate(async (element: HTMLCanvasElement, back) => {
+      const gl = element.getContext('webgl2')!.getExtension('WEBGL_lose_context')!;
+      gl.loseContext();
+      if (back) { await new Promise(done => setTimeout(done, 800)); gl.restoreContext(); }
+    }, back);
+    if (!back) await page.getByRole('button', { name: mapStrings.en.retry }).click({ timeout: 15_000 });
+    await expect(map).not.toHaveAttribute('data-earth', { timeout: 20_000 });
+    await expect(map).not.toHaveAttribute('data-beside', '0');
+    await expect(page.locator('.live-map-google')).toHaveCount(0);
+    await expect(map).not.toHaveClass(/live-map-earth/);
   });

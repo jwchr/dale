@@ -1,6 +1,6 @@
 import { layers, namedFlavor } from '@protomaps/basemaps';
 import type { Feature, FeatureCollection, Point, Polygon } from 'geojson';
-import { addProtocol, LngLat, Map as MapLibreMap, NavigationControl, type ExpressionSpecification, type GeoJSONSource, type LngLatBoundsLike } from 'maplibre-gl';
+import { addProtocol, LngLat, Map as MapLibreMap, NavigationControl, type ExpressionSpecification, type GeoJSONSource, type LayerSpecification, type LngLatBoundsLike } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { liveNow } from '../data/appClock';
@@ -46,6 +46,8 @@ const TOP_BAR = 60;
 const EARTH_ZOOM = 16;
 /** The trial: only with ?earth=1 in the address. */
 const EARTH_TRIAL = new URLSearchParams(location.search).has('earth');
+/** Draws nothing. The map drops the tiles no shown layer uses, and vehicles are eased onto the streets in them: this keeps them under Google's scene too. */
+const STREETS_LAYER = { id: 'streets-kept', type: 'line', source: 'protomaps', 'source-layer': 'roads', filter: ['==', ['get', 'kind'], 'none'] } as const satisfies LayerSpecification;
 const NO_PADDING = { top: 0, bottom: 0, left: 0, right: 0 };
 /** One steady color per route, so the same route is the same color all day. */
 const ROUTE_COLORS = ['#b933ad', '#0039a6', '#ee352e', '#ff6319', '#00933c', '#996633', '#6cbe45', '#a7a9ac', '#00a1de', '#c60c30'];
@@ -182,7 +184,7 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
             boxes: { type: 'geojson', data: boxData([], new Map(), 0) },
             photo: photoSource,
           },
-          layers: [...overview, ...statewide, ...withPhoto(detail), {
+          layers: [...overview, ...statewide, ...withPhoto(detail), STREETS_LAYER, {
             // Standing buildings in the map's own stone color (heights from the map file; none on record = one low storey).
             id: 'buildings-3d', type: 'fill-extrusion', source: 'protomaps', 'source-layer': 'buildings', minzoom: 12,
             paint: {
@@ -256,10 +258,11 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
     let earth: EarthScene | undefined, earthAsked = false, over = false;
     /** The flat map, its vehicles and its credits step aside while Google's scene stands in their place. */
     const flatMap = (show: boolean) => {
-      for (const { id } of m.getStyle().layers) if (id !== earth?.layer.id) m.setLayoutProperty(id, 'visibility', show ? 'visible' : 'none');
+      const own = m.getStyle().layers.filter(({ id }) => id !== earth?.layer.id && id !== STREETS_LAYER.id);
+      for (const { id } of own) m.setLayoutProperty(id, 'visibility', show ? 'visible' : 'none');
       m.getContainer().classList.toggle('live-map-earth', !show);
       // For tests: Google's terms allow no other map on screen beside its own.
-      m.getContainer().dataset.beside = String(m.getStyle().layers.filter(({ id, layout }) => id !== earth?.layer.id && layout?.visibility !== 'none').length);
+      m.getContainer().dataset.beside = String(own.filter(({ id }) => m.getLayoutProperty(id, 'visibility') !== 'none').length);
     };
     const closeEarth = () => {
       earthAsked = false;
@@ -286,7 +289,9 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
         redraw();
       } catch { closeEarth(); }
     };
-    m.on('zoomend', () => { if (m.getZoom() < EARTH_ZOOM && !follow.current) closeEarth(); });
+    m.on('zoomend', () => { if (m.getZoom() < EARTH_ZOOM) closeEarth(); else if (follow.current) void openScene(); });
+    // A phone that took its graphics back returns the map without Google's scene, and with the rest still hidden.
+    m.on('style.load', () => { if (earth && !m.getLayer(earth.layer.id)) closeEarth(); });
     const preference = window.matchMedia(MOTION_QUERY);
     /** The vehicles in view up close, where they are drawn. */
     let placed: FleetVehicle2[] = [];
@@ -309,6 +314,7 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
             if (Math.max(lon1, lon2) > west && Math.min(lon1, lon2) < east && Math.max(lat1, lat2) > south && Math.min(lat1, lat2) < north) into.push({ lon1, lat1, lon2, lat2, oneway });
           }
       }
+      m.getContainer().dataset.streets = String(streets.road.length); // for tests
     };
     const draw = () => {
       if (!styleLoaded || document.hidden || contextLost) return;
@@ -396,7 +402,11 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
     m.on('webglcontextlost', () => { contextLost = true; visibility(); });
     m.on('webglcontextrestored', () => { contextLost = false; visibility(); });
     return () => {
-      over = true; earth = undefined;
+      over = true; earth = undefined; setCredits(undefined);
+      // The next map stands in this same element: nothing of Google's scene may stay on it.
+      const element = m.getContainer();
+      element.classList.remove('live-map-earth');
+      delete element.dataset.earth; delete element.dataset.beside;
       refreshDraw.current = undefined;
       map.current = undefined;
       drawn.current = [];
