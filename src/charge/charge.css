@@ -31,6 +31,13 @@
 .charge-old { grid-column: 1 / -1; justify-self: start; padding: 1px 8px; border-radius: 6px; background: #b34700; color: #fff; font-size: .8rem; font-weight: 750; }
 .charge-cost strong[data-old='true'] { color: var(--muted); }
 .charge-live { display: flex; align-items: center; min-block-size: 44px; font-size: .92rem; font-weight: 700; color: var(--brand-text); }
+/* Places marked as not available: the line left where a card was, and the list of them under the gear. */
+.charge-list .charge-gone, .charge-offs li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; font-size: .92rem; overflow-wrap: anywhere; }
+.charge-gone p { flex: 1 1 10rem; }
+.charge-gone button, .charge-offs button { flex: none; min-block-size: 44px; padding: 6px 14px; font-size: .92rem; font-weight: 700; border-radius: 10px; box-shadow: none; }
+.charge-settings .charge-offs h2 { margin: 6px 0 0; font-size: 1rem; font-weight: 650; }
+.charge-offs ul { list-style: none; margin: 0; padding: 0; }
+.charge-offs li { padding-block: 4px; }
 /* Typing in a price you saw: a quiet line until it is tapped. */
 .charge-enter { min-block-size: 44px; padding: 0; border: 0; background: none; box-shadow: none; font-size: .92rem; font-weight: 700; color: var(--brand-text); text-align: start; }
 .charge-mine { padding-block: 8px 12px; font-size: .92rem; }
