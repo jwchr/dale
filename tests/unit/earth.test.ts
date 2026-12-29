@@ -94,14 +94,14 @@ it('lets one of two at the same moment have the last request', async () => {
   expect(h.asked).toHaveLength(1);
 });
 
-it('stops a bad day at 60, and opens again when the day is over', async () => {
+it('stops a bad day at 32, and opens again when the day is over', async () => {
   const h = setup();
   for (let n = 0; n < ROOTS_PER_DAY; n++) expect((await h.open()).status).toBe(200);
   const refused = await h.open();
   expect(refused.status).toBe(429);
   expect(await refused.json()).toEqual({ error: 'earth_day' });
   expect(h.asked).toHaveLength(ROOTS_PER_DAY);
-  expect(await earthHealth(h.env)).toEqual({ month: 60, day: 60 });
+  expect(await earthHealth(h.env)).toEqual({ month: 32, day: 32 });
   h.now += DAY + 5000;
   expect((await h.open()).status).toBe(200);
 });

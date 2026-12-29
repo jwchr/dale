@@ -7,7 +7,7 @@ import { standInEarth } from './earthStandIn';
 test.use({ serviceWorkers: 'block' });
 const LAT = 40.89, LON = -74.05, NOW = '2026-12-22T18:59';
 
-async function openMap(page: Page, { trial = true, member = true, answer = {} as { root?: number; tile?: number }, driving = false } = {}) {
+async function openMap(page: Page, { member = true, answer = {} as { root?: number; tile?: number; streetsAfter?: number }, driving = false } = {}) {
   test.setTimeout(90_000); // GitHub's computers draw without a graphics chip
   await page.route('**/*', route => new URL(route.request().url()).hostname === 'localhost' ? route.fallback() : route.abort());
   // Only a driving bus needs the running clock: a pinned ?now= holds every estimate still.
@@ -17,7 +17,7 @@ async function openMap(page: Page, { trial = true, member = true, answer = {} as
     vehicles: [{ key: 'mock-mid', kind: 'bus', route: bus.route, lat: LAT, lon: LON, at: bus.at, ...(driving && { was: [[LAT - 0.004, LON, at - 60_000], [LAT - 0.002, LON, at - 30_000]] }) }] } }));
   const asked = await standInEarth(page, LAT, LON, -10, answer, member);
   await page.addInitScript(() => localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang: 'en', skin: 'household', tourSeen: true })));
-  await page.goto(`/?printed=1${trial ? '&earth=1' : ''}${driving ? '' : `&now=${NOW}`}`);
+  await page.goto(`/?printed=1${driving ? '' : `&now=${NOW}`}`);
   await page.getByRole('button', { name: 'Map', exact: true }).click();
   await expect(page.locator('.live-map-count')).toContainText('1 bus live');
   const map = page.getByRole('region', { name: 'Live map' }), canvas = map.locator('canvas'), picked = page.locator('.live-map-picked');
@@ -30,12 +30,19 @@ async function openMap(page: Page, { trial = true, member = true, answer = {} as
 }
 
 test('following a bus signed in opens Google\'s 3D scene once, with its credits in full, and never asks Google itself', async ({ page }) => {
-  const { asked, map, picked, follow } = await openMap(page);
+  const { asked, map, canvas, picked, follow } = await openMap(page);
   expect(asked.roots).toBe(0);
   await follow();
   await expect(map).toHaveAttribute('data-earth', 'shown', { timeout: 40_000 });
   await expect(page.locator('.live-map-google')).toHaveText('Google Maps Stand-in Survey; Stand-in Photos');
   await expect(page.locator('.live-map-google')).toBeInViewport({ ratio: 1 });
+  // On the street, not lost over the first coarse piece of the globe 17 km under it, which left nothing but sky (Dec 29, 2026).
+  const { width, height } = (await canvas.boundingBox())!;
+  await expect.poll(async () => page.evaluate(async png => {
+    const picture = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob()), paper = new OffscreenCanvas(1, 1).getContext('2d')!;
+    paper.drawImage(picture, -8, -picture.height / 2, picture.width, picture.height);
+    return [...paper.getImageData(0, 0, 1, 1).data.slice(0, 3)].every(part => Math.abs(part - 188) < 12);
+  }, (await page.screenshot({ clip: { x: 0, y: height * 0.35, width: width / 3, height: height * 0.2 } })).toString('base64')), { timeout: 15_000 }).toBe(true);
   // Google's terms: no other map beside its own, and so no other map's credit either.
   await expect(map).toHaveAttribute('data-beside', '0');
   await expect(map.locator('.maplibregl-ctrl-attrib')).toBeHidden();
@@ -49,17 +56,16 @@ test('following a bus signed in opens Google\'s 3D scene once, with its credits 
   await follow();
   await expect(map).toHaveAttribute('data-earth', 'shown', { timeout: 40_000 });
   expect(asked.roots).toBe(1); expect(asked.google).toBe(0);
-  for (const tile of asked.tiles) expect(tile).toMatch(/\/v1\/earth\/tile\/v1\/3dtiles\/datasets\/Stand\/files\/In\.glb\?session=made-up&pass=made-up-pass$/);
+  for (const tile of asked.tiles) expect(tile).toMatch(/\/v1\/earth\/tile\/v1\/3dtiles\/datasets\/Stand\/files\/(Globe|In)\.glb\?session=made-up&pass=made-up-pass$/);
 });
 
-for (const [who, set] of [['a guest', { member: false }], ['anyone while it is on trial', { trial: false }]] as const)
-  test(`following a bus never opens Google's scene for ${who}`, async ({ page }) => {
-    const { asked, map, follow } = await openMap(page, set);
-    await follow();
-    await page.waitForTimeout(3000);
-    expect(asked.roots).toBe(0);
-    await expect(map).not.toHaveAttribute('data-earth');
-  });
+test("following a bus never opens Google's scene for a guest", async ({ page }) => {
+  const { asked, map, follow } = await openMap(page, { member: false });
+  await follow();
+  await page.waitForTimeout(3000);
+  expect(asked.roots).toBe(0);
+  await expect(map).not.toHaveAttribute('data-earth');
+});
 
 for (const [why, answer] of [['the day\'s openings are used up', { root: 429 }], ['Google\'s tiles do not come', { tile: 502 }]] as const)
   test(`when ${why}, the bus is still followed over the flat map`, async ({ page }) => {
@@ -96,6 +102,33 @@ test('zooming out from a followed bus brings the flat map back', async ({ page }
   await expect(page.locator('.live-map-google')).toHaveCount(0);
   await expect(map).not.toHaveAttribute('data-beside', '0');
   expect(asked.roots).toBe(1);
+});
+
+test('moving the map away before Google\'s streets have come still opens them', async ({ page }) => {
+  const { asked, map, canvas, picked, follow } = await openMap(page, { answer: { streetsAfter: 6000 } });
+  await follow();
+  await expect.poll(() => asked.tiles.some(tile => tile.includes('/In.glb')), { timeout: 20_000 }).toBe(true);
+  const { x, y, width, height } = (await canvas.boundingBox())!;
+  await page.mouse.move(x + width / 2, y + height * 0.4);
+  await page.mouse.down(); await page.mouse.move(x + width / 2, y + height * 0.4 + 40, { steps: 4 }); await page.mouse.up();
+  await expect(picked).toHaveCount(0);
+  await expect(map).not.toHaveAttribute('data-earth');
+  await expect(map).toHaveAttribute('data-earth', 'shown', { timeout: 15_000 });
+});
+
+test('where Google has nothing to show, a still map goes back to the flat one', async ({ page }) => {
+  const { map, canvas, follow } = await openMap(page);
+  await follow();
+  await expect(map).toHaveAttribute('data-earth', 'shown', { timeout: 40_000 });
+  await page.getByRole('button', { name: liveMapStrings.en.stop, exact: true }).click();
+  // Off the stand-in's 500 m of ground, and then nothing moves any more.
+  const { x, y, width, height } = (await canvas.boundingBox())!;
+  for (let i = 0; i < 4; i++) {
+    await page.mouse.move(x + width / 2, y + height * 0.35);
+    await page.mouse.down(); await page.mouse.move(x + width / 2, y + height * 0.7, { steps: 5 }); await page.mouse.up();
+  }
+  await expect(map).not.toHaveAttribute('data-earth', { timeout: 20_000 });
+  await expect(page.locator('.live-map-google')).toHaveCount(0);
 });
 
 for (const back of [true, false])

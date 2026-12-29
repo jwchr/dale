@@ -44,8 +44,6 @@ const SLOWEST = 2 / 2236.94;
 const TOP_BAR = 60;
 /** Google's 3D scene opens when a vehicle is followed, and closes when the map is this far out again (D138). */
 const EARTH_ZOOM = 16;
-/** The trial: only with ?earth=1 in the address. */
-const EARTH_TRIAL = new URLSearchParams(location.search).has('earth');
 /** Draws nothing. The map drops the tiles no shown layer uses, and vehicles are eased onto the streets in them: this keeps them under Google's scene too. */
 const STREETS_LAYER = { id: 'streets-kept', type: 'line', source: 'protomaps', 'source-layer': 'roads', filter: ['==', ['get', 'kind'], 'none'] } as const satisfies LayerSpecification;
 const NO_PADDING = { top: 0, bottom: 0, left: 0, right: 0 };
@@ -282,7 +280,7 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
     };
     /** Google's scene, for someone signed in. Anything that goes wrong leaves the photos as they are. */
     const openScene = async () => {
-      const me = EARTH_TRIAL && !earthAsked ? who() : undefined;
+      const me = !earthAsked ? who() : undefined;
       if (me?.as !== 'member') return;
       earthAsked = true;
       try {
@@ -292,7 +290,7 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
         // A weak signal, a full day or a map still being rebuilt: the next bus tapped asks again.
         if (!opening || !m.getLayer('fleet-shadows')) earthAsked = false;
         if (!opening || over || !earthAsked || earth) return;
-        const scene = createEarthScene({ map: m, api, opening, onCredits: setCredits, onFailed: () => setTimeout(closeEarth),
+        const scene = createEarthScene({ map: m, api, opening, onCredits: setCredits, onFailed: () => setTimeout(() => { if (earth === scene) closeEarth(); }),
           onShown: () => { m.getContainer().dataset.earth = 'shown'; setTimeout(() => { if (earth) flatMap(false); }); } });
         earth = scene;
         m.addLayer(scene.layer, 'fleet-shadows');
@@ -304,6 +302,8 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
     // A phone that took its graphics back returns the map without Google's scene, and with the rest still hidden.
     m.on('style.load', () => { if (earth && !m.getLayer(earth.layer.id)) closeEarth(); });
     const preference = window.matchMedia(MOTION_QUERY);
+    /** The vehicle that was followed at the last drawing. */
+    let drawnMine: string | undefined;
     /** The vehicles in view up close, where they are drawn. */
     let placed: FleetVehicle2[] = [];
     let styleLoaded = false, frame = 0, lastDraw = -Infinity, lostTimer: ReturnType<typeof setTimeout> | undefined;
@@ -318,11 +318,11 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
       streets = { road: [], rail: [] };
       const view = m.getBounds(), pad = 0.002, west = view.getWest() - pad, east = view.getEast() + pad, south = view.getSouth() - pad, north = view.getNorth() + pad;
       for (const { geometry, properties } of m.querySourceFeatures('protomaps', { sourceLayer: 'roads', filter: ['!=', ['get', 'kind'], 'path'] })) {
-        const into = properties.kind === 'rail' ? streets.rail : streets.road, oneway = properties.oneway === 'yes';
+        const into = properties.kind === 'rail' ? streets.rail : streets.road, oneway = properties.oneway === 'yes', tunnel = !!properties.is_tunnel;
         for (const line of geometry.type === 'LineString' ? [geometry.coordinates] : geometry.type === 'MultiLineString' ? geometry.coordinates : [])
           for (let i = 1; i < line.length; i++) {
             const [lon1, lat1] = line[i - 1] as [number, number], [lon2, lat2] = line[i] as [number, number];
-            if (Math.max(lon1, lon2) > west && Math.min(lon1, lon2) < east && Math.max(lat1, lat2) > south && Math.min(lat1, lat2) < north) into.push({ lon1, lat1, lon2, lat2, oneway });
+            if (Math.max(lon1, lon2) > west && Math.min(lon1, lon2) < east && Math.max(lat1, lat2) > south && Math.min(lat1, lat2) < north) into.push({ lon1, lat1, lon2, lat2, oneway, tunnel });
           }
       }
       m.getContainer().dataset.streets = String(streets.road.length); // for tests
@@ -332,7 +332,7 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
       const source = m.getSource<GeoJSONSource>('fleet');
       if (!source) return;
       const vehicles = fleetMotion(tracks.current, liveNow(clock.current));
-      const unchanged = drawn.current.length === vehicles.length && vehicles.every(({ key, kind, route, lat, lon }, i) => {
+      const unchanged = drawnMine === follow.current && drawn.current.length === vehicles.length && vehicles.every(({ key, kind, route, lat, lon }, i) => {
         const old = drawn.current[i];
         return old?.key === key && old.kind === kind && old.route === route && old.lat === lat && old.lon === lon;
       });
@@ -373,10 +373,10 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
         }
         if (m.getContainer().dataset.earth) m.triggerRepaint(); else m.getSource<GeoJSONSource>('boxes')?.setData(boxData(placed, facing, zoom));
         earth?.show(placed.map(({ key, kind, route, lat, lon }) => { const color = vehicleColor(kind, route);
-          return { key, kind, lat, lon, heading: facing.get(key) ?? 0, color, ink: inkOn(color), route: bundledMapLabel(route), mine: key === follow.current }; }));
+          return { key, kind, lat, lon, heading: facing.get(key) ?? 0, color, ink: inkOn(color), route: bundledMapLabel(route), mine: key === follow.current, tunnel: pulls.get(key)?.tunnel }; }));
         lastDraw = now;
       }
-      drawn.current = vehicles;
+      drawn.current = vehicles; drawnMine = follow.current;
     };
     const animate = (time: number) => {
       frame = 0;
@@ -414,7 +414,10 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
     m.on('webglcontextlost', () => { contextLost = true; visibility(); });
     m.on('webglcontextrestored', () => { contextLost = false; visibility(); });
     return () => {
-      over = true; earth = undefined; setCredits(undefined);
+      over = true;
+      // A map taken down whole never tells its layers, and Google's scene would keep its clock and its workers. (No style: the phone took the graphics, and it is told.)
+      if (earth && m.style && m.getLayer(earth.layer.id)) m.removeLayer(earth.layer.id);
+      earth = undefined; setCredits(undefined);
       // The next map stands in this same element: nothing of Google's scene may stay on it.
       const element = m.getContainer();
       element.classList.remove('live-map-earth');

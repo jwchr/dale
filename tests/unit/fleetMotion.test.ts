@@ -336,7 +336,11 @@ function watch(reports: readonly (readonly [north: number, east: number])[]) {
   }
   return seconds;
 }
-const faces = (seconds: ReturnType<typeof watch>, way: number) => seconds.filter(s => s.faces !== undefined).map(s => Math.abs(((s.faces! - way + 540) % 360) - 180));
+/** How far each second's bearing is from `way`. From its second report on a bus always has one. */
+const faces = (seconds: ReturnType<typeof watch>, way: number) => {
+  expect(seconds.filter(s => s.t >= 30 && s.faces === undefined)).toEqual([]);
+  return seconds.filter(s => s.faces !== undefined).map(s => Math.abs(((s.faces! - way + 540) % 360) - 180));
+};
 
 it.each([5, 20, 60, 200])('never turns a bus around for one report %i meters behind the last (Jeff, Dec 29, 2026)', slip => {
   const seconds = watch([[0, 0], [250, 0], [500, 0], [500 - slip, 0], [900, 0], [1150, 0]]);

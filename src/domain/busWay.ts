@@ -9,7 +9,8 @@ const WANDER_M = 8;
 /** A place this much the other way, in degrees, would have the bus turn around. */
 const BACK_DEG = 110;
 /** On Dec 29, 2026 a third of the places reported behind the last one were a slip of the GPS, and the bus went on forward: nearly all of the
- *  short ones and one in ten of the long ones. So the bus turns around only once two reports in a row have it at least this far back ... */
+ *  short ones and one in ten of the long ones. So the bus turns around only at its second report back in a row, once that is at least this far
+ *  back (asking it of the first one too made more buses face the wrong way in that recording) ... */
 const BACK_M = 80;
 /** ... or one has it this far back. */
 const FAR_BACK_M = 250;
