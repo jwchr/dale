@@ -102,7 +102,7 @@ it('stops a bad day at 60, and opens again when the day is over', async () => {
   expect(await refused.json()).toEqual({ error: 'earth_day' });
   expect(h.asked).toHaveLength(ROOTS_PER_DAY);
   expect(await earthHealth(h.env)).toEqual({ month: 60, day: 60 });
-  h.now += DAY;
+  h.now += DAY + 5000;
   expect((await h.open()).status).toBe(200);
 });
 
@@ -110,10 +110,24 @@ it('counts before it sends, and keeps the count of a request that failed', async
   let atSend: unknown;
   const h = setup(async () => { atSend = h.saved.get('earth-roots'); throw new Error(`no route to https://tile.googleapis.com/?key=${GOOGLE_KEY}`); });
   const answer = await h.open();
-  expect(atSend).toEqual([NOW]);
+  expect(atSend).toEqual([NOW + 5000]);
   expect(answer.status).toBe(502);
   expect(await answer.text()).not.toContain(GOOGLE_KEY);
-  expect(h.saved.get('earth-roots')).toEqual([NOW]);
+  expect(h.saved.get('earth-roots')).toEqual([NOW + 5000]);
+});
+
+it('counts a request from the latest moment it could go out, and drops one whose count was saved too slowly', async () => {
+  const h = setup();
+  h.storage.sync = async () => { h.now += 4000; }; // Google sees each one 4 seconds after it was asked for
+  for (let n = 0; n < ROOTS_PER_DAY; n++) { expect((await h.open()).status).toBe(200); if (!n) h.storage.sync = async () => {}; }
+  h.now = NOW + DAY + 3999; // still inside a day of the first one Google saw
+  expect((await h.open()).status).toBe(429);
+  expect(h.asked).toHaveLength(ROOTS_PER_DAY);
+  const slow = setup();
+  slow.storage.sync = async () => { slow.now += 5001; };
+  expect((await slow.open()).status).toBe(503);
+  expect(slow.asked).toEqual([]);
+  expect(slow.saved.get('earth-roots')).toHaveLength(1);
 });
 
 it('refuses when the count cannot be read, saved or trusted', async () => {
@@ -165,7 +179,7 @@ it('passes a tile through with the key added on the way out only, and Google’s
   const list = await h.tile(LIST, { session: 'CIqh_r-1', pass });
   expect(list.headers.get('content-type')).toBe('application/json');
   expect(await list.text()).toBe('{"root":{}}');
-  expect(h.saved.get('earth-roots')).toEqual([NOW]); // tiles are free and never counted
+  expect(h.saved.get('earth-roots')).toHaveLength(1); // tiles are free and never counted
 });
 
 it('answers "not changed" when Google does', async () => {

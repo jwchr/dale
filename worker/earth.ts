@@ -16,11 +16,14 @@ const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 const MONTH = 31 * DAY + MINUTE;
 export const ROOTS_PER_MONTH = 1000;
 export const ROOTS_PER_DAY = 60;
-/** Under Google's 12,000 a minute for the whole project. A guess until the trial measures it. Tiles cost nothing. */
+/** Under Google's 12,000 a minute for the whole project. A guess until the trial measures it. Counted in memory by each running copy of the
+ *  Worker, so it is approximate: tiles cost nothing, and past Google's own limit they only fail for the rest of that minute. */
 export const TILES_PER_MINUTE = 3000;
 /** As long as one root request is good for, so a scene never asks twice. It opens tiles only. */
 export const PASS_LASTS = 3 * HOUR;
 const DEADLINE = 10_000;
+/** The longest a root request may wait for its count to be saved. */
+const SAVE_WITHIN = 5_000;
 const ROOT_BYTES = 1024 * 1024, JSON_BYTES = 8 * 1024 * 1024;
 const COUNT_KEY = 'earth-roots';
 const ROOT_CALL = 'https://routing-gate.internal/earth/root', COUNT_CALL = 'https://routing-gate.internal/earth/count';
@@ -187,9 +190,13 @@ export class EarthGate {
       try {
         const { month, day } = await this.sent();
         if (month.length >= ROOTS_PER_MONTH || day.length >= ROOTS_PER_DAY) return error(429, month.length >= ROOTS_PER_MONTH ? 'earth_month' : 'earth_day');
-        await this.storage.put(COUNT_KEY, [...month, this.clock()]);
+        // The latest moment it may still go out is what is saved, so it never leaves the count sooner than its 31 days after Google saw it.
+        const latest = this.clock() + SAVE_WITHIN;
+        await this.storage.put(COUNT_KEY, [...month, latest]);
         await this.storage.sync();
-        return undefined;
+        if (this.clock() <= latest) return undefined;
+        console.warn('earth_count_slow');
+        return error(503, 'earth_unavailable');
       } catch { console.warn('earth_count_failed'); return error(503, 'earth_unavailable'); }
     });
     this.line = turn;
