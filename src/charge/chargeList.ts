@@ -12,7 +12,7 @@ const EASTERN = 'America/New_York', DAY = 86_400_000;
 /** A price last checked longer ago than this is marked as old on the card, in months. */
 const OLD = 30 * DAY, MONTH = 30.44 * DAY;
 
-export interface Cost { big: string; unit: string; /** "Price is 7 months old", or '' for a recent one. */ old: string; note: string; /** The change it announces in `note`, like "$0.60 from 8 AM", or ''. */ next: string; more: string; /** To sort by: no price, or closed, goes last. */ rank: number }
+export interface Cost { big: string; unit: string; /** "Price is 7 months old", or '' for a recent one. */ old: string; note: string; /** The change it announces in `note`, like "$0.60 from 8 AM", or ''. */ next: string; more: string; /** To sort by, fees counted: no price, or closed, goes last. */ rank: number }
 
 const money = (n: number) => `$${n.toFixed(2)}`;
 const day = (at: number, year: boolean) => new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(year && { year: 'numeric' }), timeZone: EASTERN });
@@ -33,6 +33,13 @@ function hour(time: string) {
   if (!m && h % 12 === 0) return h === 12 ? 'noon' : 'midnight';
   return `${h % 12 || 12}${m ? `:${String(m).padStart(2, '0')}` : ''} ${h % 24 < 12 ? 'AM' : 'PM'}`;
 }
+
+/** A usual stop, so places with different fees sort by what they come to: 40 kWh in half an hour, or longer where the charger can't go that fast. */
+const STOP = 40;
+const stopMinutes = ({ kw }: Charger) => Math.max(30, Math.ceil(STOP / (kw ?? Infinity) * 60));
+const allIn = (r: Charger, price: number, session: number, min: number) => price + (session + min * stopMinutes(r)) / STOP;
+const SESSION = /^\$([\d.]+) (?:session|connection) fee$/;
+const sessionFee = (r: Charger) => Number(r.tags.map(tag => SESSION.exec(tag)?.[1]).find(Boolean) ?? 0);
 
 /** What it costs right now, in the few words a card has room for. The rest goes under Details; no fee is ever dropped. */
 export function costNow(r: Charger, now: number): Cost {
@@ -59,20 +66,24 @@ export function costNow(r: Charger, now: number): Cost {
   if (price === 0) { big = s.free; unit = ''; }
   if (r.company === 'Tesla' && price !== null) more.unshift(s.tesla);
   if (seen && (price !== null || unit || more.length)) more.push(old ? `${s.priceFrom(day(seen, true))}, ${s.mayDiffer}` : s.checked(day(seen, false)));
-  return { big, unit, old: old && (unit || price === 0) ? s.old(Math.max(1, Math.floor((now - seen) / MONTH))) : '', note: tags.join(' · '), next, more: more.join('. '), rank: r.closed || price === null ? Infinity : price };
+  return { big, unit, old: old && (unit || price === 0) ? s.old(Math.max(1, Math.floor((now - seen) / MONTH))) : '', note: tags.join(' · '), next, more: more.join('. '), rank: r.closed || (price === null && r.perMin === null) ? Infinity : allIn(r, price ?? 0, sessionFee(r), r.perMin ?? 0) };
 }
 
 /** The price the rider saw goes first, and the list's moves under Details with every fee. Once theirs is over 30 days old, a newer one from the list takes its place back. */
-export function withYours(cost: Cost, { price, per, at }: YourPrice, { seen, closed }: Charger, now: number): Cost {
-  const age = now - at, big = price === 0 ? s.free : money(price), unit = price === 0 ? '' : per === 'min' ? s.perMinute : s.kwh;
-  const all = (...parts: string[]) => parts.filter(Boolean);
+export function withYours(cost: Cost, yours: YourPrice, row: Charger, now: number): Cost {
+  const { price, per, at } = yours, min = per === 'min' ? price : yours.min, session = yours.session ?? sessionFee(row);
+  const age = now - at, free = price === 0 && !session && !min, big = free ? s.free : money(price), unit = free ? '' : per === 'min' ? s.perMinute : s.kwh;
+  const all = (...parts: (string | false | undefined)[]) => parts.filter(Boolean);
+  const fees = all(!!yours.session && s.session(money(yours.session)), per === 'kWh' && !!min && money(min) + s.perMinute);
   const priced = !!cost.unit || cost.big === s.free; // a list with no price has nothing to put in its place
-  if (priced && age > OLD && Date.parse(seen) > at) return { ...cost, more: all(cost.more, s.sawOn(price === 0 ? 'it free' : big + unit, day(at, true))).join('. ') };
-  const listSays = priced ? s.listSays(cost.big[0]!.toLowerCase() + cost.big.slice(1) + cost.unit + (cost.next && `, ${cost.next}`)) : '';
+  if (priced && age > OLD && Date.parse(row.seen) > at) return { ...cost, more: all(cost.more, s.sawOn([free ? 'it free' : big + unit, ...fees].join(', '), day(at, true))).join('. ') };
+  const listSays = priced && s.listSays(cost.big[0]!.toLowerCase() + cost.big.slice(1) + cost.unit + (cost.next && `, ${cost.next}`));
+  const rank = allIn(row, per === 'min' ? 0 : price, session, min ?? 0);
+  // A fee they typed stands in for the list's word on it. The list's next price says nothing about theirs, only that the price moves.
+  const tags = (cost.next ? cost.note.replace(cost.next, s.varies) : cost.note).split(' · ').filter(tag => !(yours.session !== undefined && SESSION.test(tag)) && !(min !== undefined && tag === s.timeFees));
   return { big, unit, old: age > OLD ? s.old(Math.max(1, Math.floor(age / MONTH))) : '', next: '',
-    // The list's next price says nothing about theirs, only that the price moves.
-    note: all(s.youSaw(day(at, age > OLD)), cost.next ? cost.note.replace(cost.next, s.varies) : cost.note).join(' · '),
-    more: all(listSays, cost.more).join('. '), rank: closed || (per === 'min' && price > 0) ? Infinity : price };
+    note: all(s.youSaw(day(at, age > OLD)), ...fees, ...tags).join(' · '),
+    more: all((!!session || !!min) && s.comesTo(money(rank), STOP, stopMinutes(row)), listSays, cost.more).join('. '), rank: row.closed ? Infinity : rank };
 }
 
 /** `miles` is always by road, and missing when no drive is known: a straight line never stands in for it. */

@@ -34,8 +34,9 @@
 /* Typing in a price you saw: a quiet line until it is tapped. */
 .charge-enter { min-block-size: 44px; padding: 0; border: 0; background: none; box-shadow: none; font-size: .92rem; font-weight: 700; color: var(--brand-text); text-align: start; }
 .charge-mine { padding-block: 8px 12px; font-size: .92rem; }
-.charge-mine label { font-weight: 650; }
-.charge-mine label > span { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-block-start: 4px; font-weight: 400; }
+.charge-mine fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.charge-mine legend { padding: 0; font-weight: 650; }
+.charge-mine label { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-block-start: 6px; }
 .charge-mine input { inline-size: 6rem; min-block-size: 44px; padding: 4px 10px; border: 1.5px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; font-size: max(16px, 1rem); }
 .charge-mine input[aria-invalid='true'] { border-color: #b34700; }
 .charge-mine div { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 10px; }
