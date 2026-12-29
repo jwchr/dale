@@ -117,8 +117,8 @@ test('Dashboard shows punctuality and exact-stop arrival ranges in English and S
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByRole('button', { name: 'Español', exact: true }).click();
     await page.getByRole('button', { name: 'Inicio', exact: true }).click();
-    await expect(firstRange).toHaveText(/^Normalmente 5:07 a 5:26\sp\.\s?m\. Fuente: GPS de NJ Transit, medido por Dale!\. Según 10 días de llegadas, del 21 oct\.? 2026 al 3 nov\.? 2026\. Medido en 10 de los últimos 12 días laborables programados\.$/);
-    await expect(firstRange).toHaveAttribute('title', /^Fuente: GPS de NJ Transit, medido por Dale!\. Según 10 días de llegadas, del 21 oct\.? 2026 al 3 nov\.? 2026\. Medido en 10 de los últimos 12 días laborables programados\.$/);
+    await expect(firstRange).toHaveText(/^Normalmente 5:07 a 5:26\sp\.\s?m\. Fuente: GPS de NJ Transit, medido por Dale! Según 10 días de llegadas, del 21 oct\.? 2026 al 3 nov\.? 2026\. Medido en 10 de los últimos 12 días laborables programados\.$/);
+    await expect(firstRange).toHaveAttribute('title', /^Fuente: GPS de NJ Transit, medido por Dale! Según 10 días de llegadas, del 21 oct\.? 2026 al 3 nov\.? 2026\. Medido en 10 de los últimos 12 días laborables programados\.$/);
     await expect(failedRange).toHaveCount(0);
     await checkBadges('es');
     expect(confidenceCalls.filter(key => key === '2/17:07')).toHaveLength(1);

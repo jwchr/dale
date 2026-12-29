@@ -811,7 +811,7 @@ test.describe('home card actions and version (owner request 2026-11-04)', () => 
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Get me the fuck home now!');
     await expect(page.locator('.rescue-list li').first()).toBeVisible();
     await page.locator('footer').getByRole('button', { name: 'About & sources', exact: true }).click();
-    await expect(page.locator('.version-line')).toHaveText(/^Dale \d+\.\d+\.(\d+|local) \([0-9a-z]+\) · app updated \d{1,2}\/\d{1,2}\/\d{4}, \d{1,2}:\d\d [AP]M$/);
+    await expect(page.locator('.version-line')).toHaveText(/^Dale! \d+\.\d+\.(\d+|local) \([0-9a-z]+\) · app updated \d{1,2}\/\d{1,2}\/\d{4}, \d{1,2}:\d\d [AP]M$/);
     // Always in view in the top bar, on every screen (owner request 2026-11-05).
     // Version stamp rule (Dec 5 and Dec 17, 2026): version, then YYMMDD HHMM build time, the same stamp in every style.
     await expect(page.locator('.top .top-stamp')).toHaveText(/^Version and when this app was updated: v\d+\.\d+\.(\d+|local) · \d{6} (?:[01]\d|2[0-3])[0-5]\d$/);
