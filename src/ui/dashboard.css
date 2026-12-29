@@ -96,8 +96,6 @@ html:has(.trip-selection .save-bar) { scroll-padding-block-end: calc(var(--tab-b
 .dep-board :is(.badge-live, .badge-destination-live) { font-size: .72rem; }
 .dep-boards .dep-evidence { margin: 4px 4px 0; font-size: .78rem; color: var(--muted); }
 .dash-arrival-source { margin-block: 0 8px; }
-/* The next-express cue stays smaller than the clock times on the boards (secondary information). */
-.fav-dashboard .next-express { font-size: .76rem; }
 /* Large text or a narrow phone: the tile goes under the board, full width. */
 @container (max-width: 15rem) {
   .dep.dep-board { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'led' 'tile' 'main'; }

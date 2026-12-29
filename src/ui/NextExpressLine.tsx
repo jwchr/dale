@@ -7,7 +7,7 @@ import { nextExpressTime } from './nextExpressTime';
 import { formatTime12 } from '../domain/time';
 import type { Lang, Strings } from './i18n';
 
-/** "Next express 165 7:40 AM, in the city 8:20 AM": one small line, never a card (Jeff, Dec 28, 2026). */
+/** "Next express 165 7:40 AM, in the city 8:20 AM": one amber strip, never a card (D135, D136). */
 export function NextExpressLine({ ctx, dep, live, arrives: planned, toCity, showAge }: {
   ctx: { now: number; tz: string; lang: Lang; t: Strings }; dep: Departure; live: DepartureEvidence | undefined;
   arrives: { at: number; estimated: boolean } | undefined; toCity: boolean;
