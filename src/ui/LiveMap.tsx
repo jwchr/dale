@@ -360,6 +360,11 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
   // Speed is its average over the last two minutes, the one it is drawn moving at.
   const track = picked && tracks.current.get(picked.key), mph = track?.step && track.metersPerMs * 1000 * 2.23694;
 
+  // "Bus 165 · NJ Transit update 9 seconds ago": the name in bold, the source and age on a line of their own.
+  const pickedText = picked && pickedSource ? s.picked(picked.kind, (picked.kind === 'train' && railLineByCode(picked.route)?.name) || bundledMapLabel(picked.route),
+    Math.max(0, Math.round((time - picked.at) / 1000)), sourceName(pickedSource.source)) : '';
+  const split = pickedText.lastIndexOf(' · '), pickedName = pickedText.slice(0, split), pickedAge = pickedText.slice(split + 3);
+
   return <section className="card live-map">
     <h1 className="sr-only">{s.title}</h1>
     {failed ? <div className="map-failed"><p className="warn small" role="note">{s.failed}</p>
@@ -375,9 +380,7 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
         <span className="live-map-badge" aria-hidden="true" style={{ background: vehicleColor(picked.kind, picked.route),
           color: picked.kind === 'train' ? inkOn(vehicleColor(picked.kind, picked.route)) : undefined }}>{bundledMapLabel(picked.route)}</span>
         <div>
-          <p className="live-map-picked" role="status">
-            {s.picked(picked.kind, (picked.kind === 'train' && railLineByCode(picked.route)?.name) || bundledMapLabel(picked.route),
-              Math.max(0, Math.round((time - picked.at) / 1000)), sourceName(pickedSource.source))}</p>
+          <p className="live-map-picked" role="status">{pickedName}<span className="sr-only"> · </span><span className="live-map-source">{pickedAge}</span></p>
           <p className="small live-map-speed">{mph === undefined ? s.unmeasured : mph < 2 ? s.stopped : s.moving(Math.round(mph))}</p>
           {picked.load && <p className="small live-map-load">{s.load[picked.load]}</p>}
         </div>

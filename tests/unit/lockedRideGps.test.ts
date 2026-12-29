@@ -318,11 +318,11 @@ describe('GPS pass storage and rider-facing evidence', () => {
     }));
     const value = gpsDestinationArrival(ds, s, 2, now)!;
     const arrival = renderToStaticMarkup(createElement(ArrivalResult, { value, ds, t, lang, tz: ds.meta.timezone }));
-    expect(follow).toContain(lang === 'en' ? 'Dale’s estimate from NJ Transit GPS · 5 sec ago' : 'Estimación de Dale con datos del GPS de NJ Transit · hace 5 s');
+    expect(follow).toContain(lang === 'en' ? 'Dale!’s estimate from NJ Transit GPS · 5 sec ago' : 'Estimación de Dale! con datos del GPS de NJ Transit · hace 5 s');
     expect(backups).toContain(lang === 'en' ? 'your bus past your stop' : 'tu autobús ya pasó tu parada');
     expect(follow + backups).not.toMatch(/without stopping|sin parar|already stopped|ya paró/);
     expect(arrival).toContain('<dd>~');
     expect(arrival).toContain(lang === 'en' ? 'Estimated arrival' : 'Llegada estimada');
-    expect(arrival).toContain(lang === 'en' ? 'Dale’s estimate from NJ Transit GPS' : 'Estimación de Dale con datos del GPS de NJ Transit');
+    expect(arrival).toContain(lang === 'en' ? 'Dale!’s estimate from NJ Transit GPS' : 'Estimación de Dale! con datos del GPS de NJ Transit');
   });
 });

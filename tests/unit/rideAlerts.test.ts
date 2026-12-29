@@ -494,7 +494,7 @@ describe('ride checks', () => {
       title: strings.es.ride.notifyTitle, body: stageMessage(strings.es.ride, 'two', 2, 'LINE STOP 5') });
     await h.step(null, 150_000);
     expect((await h.latest(id)).body).toEqual({ v: 1, kind: 'uncertain', title: strings.es.ride.notifyTitle, body: strings.es.ride.lockedPush.cantCheck });
-    expect(strings.en.ride.lockedPush.cantCheck).toBe('Dale can’t check your bus right now. Open Dale.');
+    expect(strings.en.ride.lockedPush.cantCheck).toBe('Dale! can’t check your bus right now. Open Dale!');
   });
 
   it('alerts once for a ride registered inside 3 stops, re-pushes an unconfirmed stage while current, and never replays a passed one', async () => {

@@ -15,25 +15,29 @@
 /* White on the map's pale colors needs its own dark plate, not the photo's soft shade. */
 :root[data-look] .app-live-map > .top { background: none; border: 0; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; pointer-events: none; }
 .app-live-map .top .top-version { display: none; }
-:root[data-look] .app-live-map .top :is(.wordmark, .icon-btn) { background: rgb(14 30 70 / .82); color: #fff; border-radius: 999px; box-shadow: 0 2px 8px rgb(0 0 0 / .3); }
+:root[data-look] .app-live-map .top :is(.wordmark, .icon-btn) { background: rgb(14 30 70 / .95); color: #fff; border-radius: 999px; box-shadow: 0 2px 8px rgb(0 0 0 / .3); }
+:root[data-look] .app-live-map .top .beta-pill { background: rgb(14 30 70 / .95); }
 :root[data-look] .app-live-map .top .wordmark { padding-inline: 6px 14px; }
 .app-live-map .top .icon-btn { display: grid; place-items: center; inline-size: 44px; block-size: 44px; padding: 0; font-size: min(1.5rem, 30px); line-height: 1; }
 
 /* Clear of the logo above and the buttons below, at the thumb. */
 .live-map .maplibregl-ctrl-top-right { inset-block-start: 50%; transform: translateY(-50%); }
-.live-map-bottom { position: relative; z-index: 1; inline-size: 100%; max-inline-size: 560px; margin-inline: auto; padding-block-end: calc(2.2rem + env(safe-area-inset-bottom)); }
-.live-map-bottom .choice-list { margin: 0 0 6px; }
-.live-map-bottom .chip { background: rgb(255 255 255 / .94); color: #14213d; box-shadow: 0 2px 8px rgb(0 0 0 / .22); }
+.live-map .maplibregl-ctrl-right .maplibregl-ctrl { margin-inline-end: 16px; }
+.live-map-bottom { position: relative; z-index: 1; inline-size: 100%; max-inline-size: 620px; margin-inline: auto; padding-block-end: calc(46px + env(safe-area-inset-bottom)); }
+.live-map-bottom .choice-list { gap: 6px; margin: 0 0 6px; }
+/* The three stay in one row with enlarged text too, so they never cover a second strip of map. */
+.live-map-bottom .chip { font-size: min(1rem, 4.9vw); padding-inline: min(14px, 3.4vw); background: #fff; color: #14213d; box-shadow: 0 2px 8px rgb(0 0 0 / .22); }
 .live-map-bottom .chip[aria-pressed='true'] { background: #0057a8; color: #fff; }
-.live-map-count { inline-size: fit-content; max-inline-size: 100%; margin: 0; padding: 5px 10px; border-radius: 12px; font-size: .75rem; line-height: 1.35; background: rgb(255 255 255 / .95); color: #33475f; }
+.live-map-count { inline-size: fit-content; max-inline-size: 100%; margin: 0; padding: 5px 10px; border-radius: 12px; font-size: .75rem; line-height: 1.35; background: rgb(255 255 255 / .98); color: #33475f; }
 .live-map .map-failed { margin-block: auto; padding: 14px; border-radius: 14px; background: var(--surface); }
 
-.live-map-follow { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin-block-end: 6px; padding: .45rem .6rem; border-radius: 14px; font-size: .9rem; line-height: 1.25; background: rgb(255 255 255 / .94); box-shadow: 0 4px 16px rgb(0 0 0 / .22); color: #14213d; }
+.live-map-follow { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin-block-end: 6px; padding: .45rem .6rem; border-radius: 14px; font-size: .9rem; line-height: 1.25; background: rgb(255 255 255 / .98); box-shadow: 0 4px 16px rgb(0 0 0 / .22); color: #14213d; }
 .live-map-follow > div { flex: 1 1 9rem; min-width: 0; }
 .live-map-follow p { margin: 0; }
 /* Enlarged text: the button drops under the words instead of squeezing them to one word a line, and the panel scrolls inside itself. */
 .live-map-follow { max-block-size: 45dvh; overflow-y: auto; }
-.live-map-follow button { flex: none; min-height: 44px; margin-inline-start: auto; padding-inline: .3rem; font-size: .85rem; }
+.live-map-follow button { flex: none; min-height: 44px; margin-inline-start: auto; padding-inline: .7rem; font-size: .85rem; border: 1px solid #9db0c9; border-radius: 999px; background: #eef4fc; }
+.live-map-source { display: block; font-weight: 400; }
 .live-map-badge { flex: none; display: grid; place-items: center; min-width: 2.3rem; height: 2.3rem; padding-inline: .3rem; border-radius: 999px; background: #0a3d91; color: #fff; font-weight: 700; }
 .live-map-speed, .live-map-load { color: #4a5568; }
 .live-map-picked { font-weight: 600; font-size: .85rem; text-wrap: balance; }

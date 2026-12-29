@@ -746,12 +746,13 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
         {screen.name !== 'home' && screen.name !== 'penn' && screen.name !== 'live-map' && <button className="icon-btn" data-back onClick={back} aria-label={t.back}>‹</button>}
         {/* #113: the Dale wordmark stays visible on every screen, beside Back where there is one. */}
         <span className="wordmark" role="img" aria-label="Dale!">DALE<span className="bang" aria-hidden="true">!</span></span>
+        {/* The live map has the wordmark in its very corner, so Back comes after it (D140). */}
+        {screen.name === 'live-map' && <button className="icon-btn" data-back onClick={back} aria-label={t.back}>‹</button>}
         {/* Owner request 2026-11-11: the slogan fills the space beside the wordmark; the build stamp stays up top, small. */}
         <span className="top-version" title={versionLine(t, settings.lang, tz)}><span className="top-slogan">{openingSloganIndex === 0 ? t.appTagline : t.slogans.candidates[openingSloganIndex - 1] ?? t.appTagline}</span><span className="top-stamp"><span className="sr-only">{t.versionLabel} </span>{versionParts(tz).map((part, i) => <Fragment key={i}>{i > 0 && ' '}<span className="nowrap">{i ? `· ${part}` : part}</span></Fragment>)}</span></span>
         {/* Trailing controls wrap as one group, so settings never ends up alone on a row. */}
         <span className="top-actions">
-          {/* The live map fills the screen, with the wordmark alone in its top left corner (D140). */}
-          {screen.name === 'penn' || screen.name === 'live-map' ? (
+          {screen.name === 'penn' ? (
             <button className="icon-btn" data-back onClick={back} aria-label={t.back}>‹</button>
           ) : null}
           {/* The Household version pill, on every screen (Jeff, Dec 5 and Dec 17, 2026: version plus YYMMDD HHMM build time top right of every app); the other styles show the build stamp. */}

@@ -13,7 +13,7 @@ const fleet: FleetPacket = {
   ],
 };
 const copy = {
-  en: { open: 'Map', title: 'Live map', nj: 'All NJ', count: /2 buses and 1 light rail car live · NJ Transit · newest\s6:58 PM\. Movement between reports is an estimate\./ },
+  en: { open: 'Map', title: 'Live map', nj: 'All NJ', count: /2 buses and 1 light rail car live · NJ Transit · newest\s6:58\sPM\. Movement between reports is estimated\./ },
   es: { open: 'Mapa', title: 'Mapa en vivo', nj: 'Todo NJ', count: /2 autobuses y 1 vagón de tren ligero en vivo · NJ Transit · más reciente\s6:58\s*p\.\s*m\. El movimiento entre reportes es una estimación\./ },
 };
 
@@ -256,5 +256,5 @@ test('the live map fills the screen with the wordmark in its top left corner, an
   }
   await back.click();
   await expect(page.getByRole('button', { name: 'Map', exact: true })).toBeVisible();
-  await expect(page.getByRole('navigation')).toBeVisible();
+  await expect(page.locator('.tab-bar')).toBeVisible();
 });
