@@ -1,13 +1,14 @@
 import { createHmac } from 'node:crypto';
 import { readLoad, secondFeedLoad, type Load } from '../src/domain/crowding';
 import { distanceM } from '../src/domain/direction';
-import { FLEET_MAX, FLEET_MAX_AGE_MS, FLEET_SOURCE, FLEET_TRAIN_SOURCE, fleetFromV1, isFleetRoute,
-  type FleetPacket, type FleetPacket2, type FleetVehicle } from '../src/domain/fleet';
+import { FLEET_LIMIT_MS, FLEET_MAX, FLEET_MAX_AGE_MS, FLEET_SOURCE, FLEET_TRAIN_SOURCE, fleetFromV1, isFleetRoute, readWas,
+  type FleetPacket, type FleetPacket2, type FleetPlace, type FleetVehicle } from '../src/domain/fleet';
 import { addDays } from '../src/domain/time';
 import { STATS_GAP_MS, STATS_MAX_GAPS, STATS_REGIONS, STATS_ROUTES, isStatsDate, parseStats, statsClock, statsDate, statsDayStart, type LineStats, type StatsGap, type StatsRegion, type StatsRoute, type StatsSnapshot } from '../src/domain/stats';
 import { isRailLocation, isVehicleLocationRow, locationFix, locationRoute, locationVehicleId, vehicleLocationRows } from './busdv-archive';
 import { compileCountyShapes, type CountyShapes } from './county-shapes';
 import type { TrainFleet } from './train-fleet';
+import { placesBefore, servedPlaces } from './vehicle-trail';
 
 const NORTH = new Set(['bergen', 'essex', 'hudson', 'morris', 'passaic', 'sussex', 'union', 'warren']);
 // Poll-time jitter of about 15 s on a 30 s step can inflate highway speeds; real teleports are far above 100 mph.
@@ -23,7 +24,9 @@ export const STATS_CLOCK_SKEW_MS = 60 * 60_000;
 const byKey = <K extends string, V>(keys: readonly K[], make: (key: K) => V) =>
   Object.fromEntries(keys.map(key => [key, make(key)])) as Record<K, V>;
 /** `own` marks a place timed by the bus's own report (main GPS feed); without it `at` is the time of the list's answer. */
-type Fix = NonNullable<ReturnType<typeof locationFix>> & { at: number; own?: boolean; route?: string; load?: Load };
+type Fix = NonNullable<ReturnType<typeof locationFix>> & { at: number; own?: boolean; route?: string; load?: Load;
+  /** Its earlier places, for a map that has just opened. Saved too: this object leaves memory between two answers. */
+  was?: readonly FleetPlace[] };
 type FinishedRegion = { peak: number; peakAt: number | null; miles: number; distinct: number };
 /** `partial` means some of the day had no bus GPS answer, so its totals are lower bounds. */
 export type StatsDay = { date: string; partial: boolean; milesPartial: boolean; regions: Record<StatsRegion, FinishedRegion | null> };
@@ -67,8 +70,9 @@ type TallyState = {
 type StatsTally = {
   snapshot(now: number): StatsSnapshot;
   /** Undefined before any answer; null while the saved answer is ahead of the clock (retry later). */
-  fleet(now: number): FleetPacket | undefined | null;
-  fleet2(now: number, trains?: TrainFleet, trainMaxAgeMs?: number): FleetPacket2 | undefined | null;
+  fleet(now: number, places?: boolean): FleetPacket | undefined | null;
+  /** `places` adds each vehicle's earlier places (/v3/fleet/start). */
+  fleet2(now: number, trains?: TrainFleet, trainMaxAgeMs?: number, places?: boolean): FleetPacket2 | undefined | null;
   addVehicleAnswer(bytes: Uint8Array, at: number): boolean;
   /** `ownTimes` is set only for rows Dale built from the main GPS feed: only those carry a report time that is trusted. */
   addVehicleRows(rows: unknown[] | undefined, at: number, ownTimes?: boolean): boolean;
@@ -108,14 +112,14 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
       lines: byKey(STATS_ROUTES, key => ({ ...lines[key] })) };
   }
 
-  function fleet(now: number): FleetPacket | undefined | null {
+  function fleet(now: number, places = false): FleetPacket | undefined | null {
     if (sourceAt === null) return;
     if (sourceAt > now) return null;
     const vehicles: FleetVehicle[] = [];
     if (fleetSeed && now - sourceAt <= FLEET_MAX_AGE_MS) {
       // Keys follow the saved answer's day, so one answer is never served under two days' keys.
       const keyDay = statsClock(sourceAt).day;
-      const newest = new Map(fixes);
+      const newest = new Map(fixes), oldest = Math.max(now - FLEET_MAX_AGE_MS, statsDayStart(keyDay));
       for (const [id, fix] of railFixes) {
         if (fix.at > (newest.get(id)?.at ?? -1)) newest.set(id, fix);
       }
@@ -123,7 +127,8 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
         // A position last seen on the day before the answer's day keeps yesterday's key out of today's list.
         if (!fix.route || now - fix.at > FLEET_MAX_AGE_MS || statsClock(fix.at).day !== keyDay) continue;
         vehicles.push({ key: fleetKey(fleetSeed, keyDay, id), kind: fix === railFixes.get(id) ? 'lightrail' : 'bus',
-          route: fix.route, lat: round5(fix.lat), lon: round5(fix.lon), at: fix.at, ...(fix.load && { load: fix.load }) });
+          route: fix.route, lat: round5(fix.lat), lon: round5(fix.lon), at: fix.at, ...(fix.load && { load: fix.load }),
+          ...(places && servedPlaces(fix.was, oldest)) });
       }
       vehicles.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
     }
@@ -132,8 +137,8 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
       ...(omitted > 0 && { omitted }) };
   }
 
-  function fleet2(now: number, trains?: TrainFleet, trainMaxAgeMs = FLEET_MAX_AGE_MS): FleetPacket2 | undefined | null {
-    const buses = fleet(now);
+  function fleet2(now: number, trains?: TrainFleet, trainMaxAgeMs = FLEET_MAX_AGE_MS, places = false): FleetPacket2 | undefined | null {
+    const buses = fleet(now, places);
     if (buses === null) return null;
     const packet: FleetPacket2 = buses ? fleetFromV1(buses) : { v: 2, receivedAt: now, sources: {}, vehicles: [] };
     if (!trains || trains.sourceAt > now || now - trains.sourceAt > FLEET_MAX_AGE_MS) return buses && packet;
@@ -144,14 +149,15 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
     const keyDay = statsClock(trains.sourceAt).day;
     const keys = new Set(packet.vehicles.map(vehicle => vehicle.key));
     let omitted = (packet.omitted ?? 0) + (trains.omitted ?? 0);
-    for (const { id, route, lat, lon, at, load } of trains.fixes) {
+    for (const { id, route, lat, lon, at, load, was } of trains.fixes) {
       // The answer itself must be fresh (above); on /v3/fleet a train's own report may be older (D118).
       if (at > trains.sourceAt || now - at > trainMaxAgeMs) continue;
       const key = fleetKey(fleetSeed, keyDay, `train:${id}`);
       if (keys.has(key)) continue;
       keys.add(key);
       if (packet.vehicles.length >= FLEET_MAX) { omitted++; continue; }
-      packet.vehicles.push({ key, kind: 'train', route, lat: round5(lat), lon: round5(lon), at, ...(load && { load }) });
+      packet.vehicles.push({ key, kind: 'train', route, lat: round5(lat), lon: round5(lon), at, ...(load && { load }),
+        ...(places && servedPlaces(was, Math.max(now - trainMaxAgeMs, statsDayStart(keyDay)))) });
     }
     if (omitted > 0) packet.omitted = omitted;
     return packet;
@@ -213,7 +219,7 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
       const place = { ...fix, at: seenAt, ...(ownTimes && { own: true }), route: isFleetRoute(route) ? route : ownTimes ? previous?.route : undefined };
       if (isRailLocation(route, id)) {
         const held = railFixes.get(id);
-        if (!held || seenAt > held.at) railFixes.set(id, place);
+        if (!held || seenAt > held.at) railFixes.set(id, { ...place, was: placesBefore(held, seenAt) });
         continue;
       }
       if (seen.has(id)) continue;
@@ -221,7 +227,7 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
       const load = secondFeedLoad(row.VehiclePassengerLoad);
       // A report no newer than the place already held never replaces it, so the bus is not put back and no distance is counted twice.
       const newer = !previous || seenAt > previous.at;
-      if (newer) fixes.set(id, load ? { ...place, load } : place);
+      if (newer) fixes.set(id, { ...place, ...(load && { load }), was: placesBefore(previous, seenAt) });
       // The time between the two places as each was timed: answer to answer for the list, report to report for the
       // main feed. Timing a report by its answer would pass a jump as slow driving (CodeRabbit and Neon on #673).
       // From the list to the main feed it is answer to answer too: the list's place has no report time, and measuring
@@ -256,7 +262,7 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
   function serialize() {
     // Coordinates, route metadata and the key seed stay outside the public Stats snapshot.
     const places = (map: Map<string, Fix>) => [...map].map(([id, f]) => [id, f.lat, f.lon, f.at,
-      ...(f.own ? [f.route ?? null, f.load ?? null, 1] : f.load ? [f.route ?? null, f.load] : f.route ? [f.route] : [])]);
+      ...(f.was ? [f.route ?? null, f.load ?? null, f.own ? 1 : 0, f.was] : f.own ? [f.route ?? null, f.load ?? null, 1] : f.load ? [f.route ?? null, f.load] : f.route ? [f.route] : [])]);
     return JSON.stringify({ public: snapshot(sourceAt ?? now), pending, fixes: places(fixes), fleetSeed, ...(fromMain && { fromMain }),
       railFixes: railFixes.size ? places(railFixes) : undefined,
       private: byKey(STATS_REGIONS, key => {
@@ -301,9 +307,10 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
         if (!Array.isArray(rows)) return;
         for (const row of rows) {
           if (!Array.isArray(row)) continue;
-          const [id, lat, lon, seen, route, savedLoad, own] = row, load = readLoad(savedLoad);
+          const [id, lat, lon, seen, route, savedLoad, own, was] = row, load = readLoad(savedLoad);
           if (typeof id === 'string' && id && Number.isFinite(lat) && Math.abs(lat) <= 90 && Number.isFinite(lon) && Math.abs(lon) <= 180
-            && Number.isSafeInteger(seen) && seen <= data.sourceAt) map.set(id, { lat, lon, at: seen, ...((own === 1 || saved.fromMain === true) && { own: true }), route: isFleetRoute(route) ? route : undefined, ...(load && { load }) });
+            && Number.isSafeInteger(seen) && seen <= data.sourceAt) map.set(id, { lat, lon, at: seen, ...((own === 1 || saved.fromMain === true) && { own: true }), route: isFleetRoute(route) ? route : undefined, ...(load && { load }),
+            ...readWas(was, seen, seen - FLEET_LIMIT_MS) });
         }
       };
       restorePlaces(fixes, places);

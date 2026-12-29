@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { clockSample, liveNow, noteServerClock } from '../data/appClock';
 import { pinnedAppTime } from '../data/pinnedTime';
-import { FLEET2_PATH, FLEET3_PATH, FLEET_PATH, readAnyFleet, type FleetPacket2 } from '../domain/fleet';
+import { FLEET2_PATH, FLEET3_PATH, FLEET_PATH, FLEET_START_PATH, readAnyFleet, type FleetPacket2 } from '../domain/fleet';
 import { fleetFreshness, isFreshFleetFix } from '../domain/fleetMotion';
 import { LIVE_ANSWERED_AT_HEADER } from '../domain/serverClock';
 
 const EVERY_MS = 15_000;
+/** With no answer for this long, the vehicles' speeds are no longer known. */
+const LOST_MS = 60_000;
 
 export function useFleet(api: string | undefined, now: number): {
   packet?: FleetPacket2; previous?: FleetPacket2; state: 'loading' | 'live' | 'none';
@@ -15,7 +17,7 @@ export function useFleet(api: string | undefined, now: number): {
   useEffect(() => {
     setAnswer(undefined);
     if (!api) return;
-    let stopped = false, ctl: AbortController | undefined, next: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false, ctl: AbortController | undefined, next: ReturnType<typeof setTimeout> | undefined, answeredAt = -Infinity;
     const visible = () => !document.hidden;
     async function poll() {
       if (!api || stopped || !visible()) return;
@@ -27,8 +29,10 @@ export function useFleet(api: string | undefined, now: number): {
       let packet: FleetPacket2 | undefined;
       try {
         // The newer list is asked first every time, so a map left open across a Worker update picks up trains.
-        let response = await read(FLEET3_PATH);
-        for (const older of [FLEET2_PATH, FLEET_PATH]) {
+        // On opening, waking or after a silence it asks for the last two minutes too, so every vehicle starts out driving.
+        const [newest, ...olders] = [...(sentAt.mono - answeredAt > LOST_MS ? [FLEET_START_PATH] : []), FLEET3_PATH, FLEET2_PATH, FLEET_PATH];
+        let response = await read(newest!);
+        for (const older of olders) {
           if (response.status !== 404) break;
           controller.signal.throwIfAborted();
           answerSentAt = clockSample();
@@ -45,11 +49,12 @@ export function useFleet(api: string | undefined, now: number): {
       if (stopped || ctl !== controller || !visible()) return;
       // A failed read does not renew the prior packet's source time. A valid empty packet replaces it.
       const current = packet;
+      if (current) answeredAt = sentAt.mono;
       setAnswer(old => current ? { api, packet: current, previous: old?.packet } : old ?? { api });
       next = setTimeout(() => void poll(), Math.max(0, EVERY_MS - (performance.now() - sentAt.mono)));
     }
     const halt = () => { clearTimeout(next); ctl?.abort(); ctl = undefined; };
-    const wake = () => { halt(); if (visible()) { refreshAge(n => n + 1); void poll(); } };
+    const wake = () => { halt(); answeredAt = -Infinity; if (visible()) { refreshAge(n => n + 1); void poll(); } };
     document.addEventListener('visibilitychange', wake);
     void poll();
     return () => { stopped = true; halt(); document.removeEventListener('visibilitychange', wake); };

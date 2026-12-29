@@ -125,11 +125,14 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
   const drawn = useRef<FleetVehicle2[]>([]);
   const refreshDraw = useRef<() => void>(undefined);
   const follow = useRef<string | undefined>(undefined);
-  const priorPacket = useRef(packet);
+  const priorPacket = useRef(packet), priorRoads = useRef(roads);
   useLayoutEffect(() => {
     clock.current = now;
-    if (priorPacket.current !== packet) {
-      tracks.current = startFleetMotion(previous, packet, liveNow(now), tracks.current, drawn.current, roads);
+    // The first answer usually beats the roads to the phone: once they are here, it is worked out again on them.
+    const onRoads = priorRoads.current !== roads && !!packet?.vehicles.some(vehicle => vehicle.was);
+    priorRoads.current = roads;
+    if (priorPacket.current !== packet || onRoads) {
+      tracks.current = startFleetMotion(previous, packet, liveNow(now), onRoads ? undefined : tracks.current, drawn.current, roads);
       priorPacket.current = packet;
       // Speeds live in the tracks; draw again so the panel shows the newly measured one.
       setMeasured(count => count + 1);

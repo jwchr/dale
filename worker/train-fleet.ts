@@ -1,12 +1,14 @@
 import bindings from 'gtfs-realtime-bindings';
 import { readLoad, trainLoad, type Load } from '../src/domain/crowding';
+import { FLEET_LIMIT_MS, readWas, type FleetPlace } from '../src/domain/fleet';
 import { railLineByCode, railLineById } from '../src/domain/railLines';
+import { placesBefore } from './vehicle-trail';
 
 /** About six times the trains NJ Transit runs at rush hour (about 65, measured Dec 23, 2026); roughly 40 KB saved at most. */
 export const MAX_TRAINS = 400;
 /** Real train ids are a few characters; a longer one is not a train and would bloat the saved list. */
 const MAX_ID = 120;
-type TrainFix = { id: string; route: string; lat: number; lon: number; at: number; load?: Load };
+type TrainFix = { id: string; route: string; lat: number; lon: number; at: number; load?: Load; was?: readonly FleetPlace[] };
 export type TrainFleet = { sourceAt: number; fixes: TrainFix[]; omitted?: number };
 
 /** Decode the already-fetched answer. The IDs stay in the Worker. */
@@ -33,6 +35,12 @@ export function readTrainPositions(bytes: Uint8Array, receivedAt: number): Omit<
   } catch { return undefined; }
 }
 
+/** The new list with each train's earlier places added from the list before it. */
+export function withPlaces(trains: TrainFleet, before: TrainFleet | undefined): TrainFleet {
+  const held = new Map(before?.fixes.map(fix => [fix.id, fix]));
+  return { ...trains, fixes: trains.fixes.map(fix => { const was = placesBefore(held.get(fix.id), fix.at); return was ? { ...fix, was } : fix; }) };
+}
+
 /** A saved copy that does not have exactly this shape is dropped; the next answer replaces it. */
 export function readSavedTrains(value: unknown): TrainFleet | undefined {
   if (!value || typeof value !== 'object') return;
@@ -40,11 +48,11 @@ export function readSavedTrains(value: unknown): TrainFleet | undefined {
   if (!Number.isSafeInteger(sourceAt) || (sourceAt as number) <= 0 || !Array.isArray(fixes) || fixes.length > MAX_TRAINS) return;
   const kept: TrainFix[] = [];
   for (const raw of fixes) {
-    const { id, route, lat, lon, at, load: savedLoad } = (raw ?? {}) as Record<string, unknown>, load = readLoad(savedLoad);
+    const { id, route, lat, lon, at, load: savedLoad, was } = (raw ?? {}) as Record<string, unknown>, load = readLoad(savedLoad);
     if (typeof id !== 'string' || !id || id.length > MAX_ID || typeof route !== 'string' || !railLineByCode(route)
       || !Number.isFinite(lat) || Math.abs(lat as number) > 90 || !Number.isFinite(lon) || Math.abs(lon as number) > 180
       || !Number.isSafeInteger(at) || (at as number) <= 0 || (at as number) > (sourceAt as number)) return;
-    kept.push({ id, route, lat: lat as number, lon: lon as number, at: at as number, ...(load && { load }) });
+    kept.push({ id, route, lat: lat as number, lon: lon as number, at: at as number, ...(load && { load }), ...readWas(was, at as number, (at as number) - FLEET_LIMIT_MS) });
   }
   return { sourceAt: sourceAt as number, fixes: kept, ...(typeof omitted === 'number' && Number.isSafeInteger(omitted) && omitted > 0 && { omitted }) };
 }

@@ -13,7 +13,7 @@ import { createStatsTally, STATS_CLOCK_SKEW_MS } from './stats-tally';
 import { NJ_COUNTIES } from './nj-counties';
 import { readGhostRuns, readGhostSkippedDays } from './transit-trouble';
 import { METHOD_VERSION, parseTroubleDay, parseTroubleSummary } from './transit-trouble-summary';
-import { readSavedTrains, type TrainFleet } from './train-fleet';
+import { readSavedTrains, withPlaces, type TrainFleet } from './train-fleet';
 import { TrainStatsStore } from './train-stats';
 
 // Save after every answer (they come about 30 s apart): Cloudflare drops an idle Durable Object from memory after
@@ -153,15 +153,15 @@ export class StatsStore {
     return this.ready ? this.tally.fleet(now) : null;
   }
 
-  async fleet2(now: number, trainMaxAgeMs?: number) {
+  async fleet2(now: number, trainMaxAgeMs?: number, places?: boolean) {
     await this.restore(now).catch(() => { /* Reported as null below. */ });
-    return this.ready ? this.tally.fleet2(now, this.trains, trainMaxAgeMs) : null;
+    return this.ready ? this.tally.fleet2(now, this.trains, trainMaxAgeMs, places) : null;
   }
 
   /** Saved with the next checkpoint, which a new train answer does not let wait. */
   setTrains(trains: TrainFleet) {
     if (this.trains && trains.sourceAt <= this.trains.sourceAt) return;
-    this.trains = trains; this.trainsUnsaved = true;
+    this.trains = withPlaces(trains, this.trains); this.trainsUnsaved = true;
   }
 
   addVehicleAnswer(bytes: Uint8Array, at: number, now = at) {

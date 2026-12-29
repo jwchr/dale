@@ -66,3 +66,15 @@ it('keeps how full a vehicle is, and an unknown word never costs the vehicle or 
   const older = readAnyFleet({ v: 1, receivedAt: STATS_NOW, ...busSource, vehicles: [{ ...bus, load: 'full' }] });
   expect(older?.vehicles).toEqual([{ ...bus, load: 'full' }]);
 });
+
+it('reads earlier places, and an unreadable list of them never costs the vehicle or the list', () => {
+  const at = 1_800_000_000_000, sources = { bus: { source: 'NJ Transit BUSDV2', sourceAt: at } };
+  const read = (was: unknown) => readFleet2({ v: 2, receivedAt: at, sources, vehicles: [{ key: 'a', kind: 'bus', route: '165', lat: 40.9, lon: -74, at, was }] })?.vehicles[0];
+  const places = [[40.8, -74, at - 60_000], [40.85, -74, at - 30_000]];
+  expect(read(places)?.was).toEqual(places);
+  for (const bad of [[], 'x', [places[1], places[0]], [[40.8, -74, at]], [[91, -74, at - 1]], [[40.8, -74, at - 111_000]], [null], Array.from({ length: 6 }, (_, i) => [40.8, -74, at - 6 + i])]) {
+    const vehicle = read(bad);
+    expect(vehicle?.key).toBe('a');
+    expect(vehicle).not.toHaveProperty('was');
+  }
+});
