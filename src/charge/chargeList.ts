@@ -55,6 +55,9 @@ const charge = (list: readonly Charge[]) => list.map(({ rate, unit, hours }) => 
 const extras = (r: Charger) => r.extras.filter(x => !/^By time of day|^Per-minute: /.test(x)).map(x => x.replace(PLUS_SESSION, '')).filter(Boolean);
 const otherLine = (notes: string[]): Cost['lines'] => notes.length ? [[s.other, notes.join('. ')]] : [];
 
+/** What the session fee line says when nobody knows one. */
+const noFee = (r: Charger) => r.tags.includes(s.timeFees) ? s.mayApply : s.noneListed;
+
 /** What it costs right now, in the few words a card has room for, and one line for each charge under Details. No fee is ever dropped. */
 export function costNow(row: Charger, now: number, yours?: SeenPrice, /** Whether the rider has a ChargePoint account. */ account = false): Cost {
   const seen = Date.parse(row.seen), member = account && row.company === POINT;
@@ -82,7 +85,7 @@ export function costNow(row: Charger, now: number, yours?: SeenPrice, /** Whethe
     unit: byMinute ? s.perMinute : price === null || free ? '' : unit,
     updated: known && seen ? updated(seen) : '', aged: known && now - seen > OLD,
     rank: r.closed || !known ? Infinity : allIn(r, price ?? 0, fee, min),
-    lines: [[s.electricity, says], [s.connection, fee ? money(fee) : s.noneListed], [s.session, min ? money(min) + s.perMinute : r.tags.includes(s.timeFees) ? s.mayApply : s.noneListed], ...otherLine(other)],
+    lines: [[s.electricity, says], [s.connection, fee ? money(fee) : s.noneListed], [s.session, min ? money(min) + s.perMinute : noFee(r)], ...otherLine(other)],
   };
 }
 
@@ -96,7 +99,7 @@ function typedCost(row: Charger, now: number, yours: SeenPrice, member: boolean)
   return {
     big: rank ? (rank > alone ? '~' : '') + money(rank) : s.free, unit: rank ? s.kwh : '', rank: row.closed ? Infinity : rank,
     lines: [[s.electricity, charge(power)], [s.connection, typed === undefined ? fromList ? money(fromList) : s.noneListed : typed ? money(typed) : s.noFee],
-      [s.session, session ? session.some(x => x.rate) ? charge(session) : s.noFee : s.noneListed], ...otherLine(extras(row))],
+      [s.session, session ? session.some(x => x.rate) ? charge(session) : s.noFee : noFee(row)], ...otherLine(extras(row))],
   };
 }
 

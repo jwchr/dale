@@ -29,7 +29,6 @@ function kept(): Settings {
 const sendLink = (id: string) => `https://drive.jeffchristman.com/my/chargers?id=${encodeURIComponent(id)}`;
 const directions = ({ lat, lon }: Spot) => `https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=${lat},${lon}`;
 
-/** ChargePoint's own map, close in on this place: one more tap there shows the price and every fee. */
 // The company's own map, close in on this place: one more tap there shows the price now and every fee.
 // Tesla's shows prices that change with how full the place is, which the list misses.
 const pricePage = ({ company, lat, lon }: Spot & { company: string }) =>
@@ -221,7 +220,7 @@ function Chargers({ api, now, memberKey, leave, ended }: { api: string; now: num
     if (changed.ok) setMarks(all => ({ ...all, [id]: { at: performance.now(), value: name } }));
     return why(changed);
   };
-  const [offSaid, setOffSaid] = useState(''), [waitingHere, setWaitingHere] = useState(() => memberKey ? leftovers() : []), [shareSaid, setShareSaid] = useState(''), [sharing, setSharing] = useState(false);
+  const [offSaid, setOffSaid] = useState(''), [waitingHere, setWaitingHere] = useState(() => memberKey ? leftovers() : []), [shareSaid, setShareSaid] = useState(''), [sharing, setSharing] = useState(false), [refused, setRefused] = useState<Change[]>([]);
   const putBack = async (id: string) => {
     const said = await mark(id, undefined);
     setOffSaid(said ?? '');
@@ -229,19 +228,23 @@ function Chargers({ api, now, memberKey, leave, ended }: { api: string; now: num
     gear.current?.focus();
     if (!found?.answer.rows.some(row => row.id === id)) retry(); // its card isn't here until the list is asked for again
   };
-  /** Prices and marks this phone kept to itself before there was one list. Only one the list took is let go here; the rest are offered again. */
+  /** Prices and marks this phone kept to itself before there was one list. One the list took is let go here, and so is a mark on a place the list no longer has, which doesn't show anyway. The rest are offered again, and a price the list refused can be removed. */
   const share = async () => {
     setSharing(true); setShareSaid('');
     let shared = false;
+    const no: Change[] = [];
     for (const change of waitingHere) {
       const changed = await send(change);
       if (changed.ok) { dropLeftover(change); shared = true; continue; }
+      if (changed.why === 'gone' && 'off' in change) { dropLeftover(change); continue; }
       setShareSaid(why(changed)!);
       if (changed.why !== 'gone' && changed.why !== 'invalid') break;
+      no.push(change);
     }
-    setSharing(false); setWaitingHere(leftovers());
+    setSharing(false); setRefused(no); setWaitingHere(leftovers());
     if (shared) retry();
   };
+  const removeRefused = () => { refused.forEach(dropLeftover); setRefused([]); setShareSaid(''); setWaitingHere(leftovers()); gear.current?.focus(); };
   const clock = easternClock(now), { miles, order, noNyc, account } = settings;
   // Prices change on the minute, so the list is worked out again then and not on every tick.
   // A price just saved changes its card and not the order, which follows with the next list.
@@ -271,7 +274,7 @@ function Chargers({ api, now, memberKey, leave, ended }: { api: string; now: num
       </div>
     </div>
     {said && <div className="dash-panel charge-said"><p role="status">{said}</p>{!open && <button type="button" onClick={look}>{s.here}</button>}</div>}
-    {waitingHere.length > 0 && <div className="dash-panel charge-trouble"><p role="status">{s.leftover(waitingHere.length)}{shareSaid && ` ${shareSaid}`}</p><button type="button" disabled={sharing} onClick={() => void share()}>{s.share}</button></div>}
+    {waitingHere.length > 0 && <div className="dash-panel charge-trouble"><p role="status">{s.leftover(waitingHere.length)}{shareSaid && ` ${shareSaid}`}</p><button type="button" disabled={sharing} onClick={() => void share()}>{s.share}</button>{refused.length > 0 && <button type="button" disabled={sharing} onClick={removeRefused}>{s.removeRefused}</button>}</div>}
     {/* The count is for screen readers; the cards say it to everyone else. */}
     <p className={!status || (start && !waiting && list?.length) ? 'sr-only' : 'dash-panel charge-said'} role="status">{status}</p>
     {trouble && <div className="dash-panel charge-trouble" role="status"><p>{trouble === 'busy' ? s.busy : s.failed}</p><button type="button" onClick={retry}>{s.retry}</button></div>}

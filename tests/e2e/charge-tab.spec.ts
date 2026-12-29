@@ -328,6 +328,31 @@ test('offers what this phone kept to itself before to the shared list, and lets 
   await expect(page.getByRole('button', { name: s.share })).toHaveCount(0);
 });
 
+test('a mark on a place the list no longer has goes away quietly, and a price it refuses can be removed', async ({ page }) => {
+  const at = Date.parse('2026-12-27T15:00:00Z'), remove = page.getByRole('button', { name: s.removeRefused });
+  await seed(page, { 'made-up-3': { price: 0.2, per: 'kWh', at }, 'made-up-9': { price: 0.3, per: 'kWh', at } }, { 'made-up-8': 'Sample Power' });
+  const { reply } = await openCharge(page);
+  reply.gone.push('made-up-8', 'made-up-9');
+  await expect(page.getByText(s.leftover(3))).toBeVisible();
+  await expect(remove).toHaveCount(0); // nothing to remove until the list has said no
+  await page.getByRole('button', { name: s.share }).click();
+  await expect(page.getByText(`${s.leftover(1)} ${s.gone}`)).toBeVisible();
+  await remove.click();
+  await expect(page.getByRole('button', { name: s.share })).toHaveCount(0);
+  await openAgain(page);
+  await expect(cards(page).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: s.share })).toHaveCount(0);
+});
+
+test('a mark alone on a place the list no longer has leaves nothing behind', async ({ page }) => {
+  await seed(page, {}, { 'made-up-8': 'Sample Power' });
+  const { reply } = await openCharge(page);
+  reply.gone.push('made-up-8');
+  await page.getByRole('button', { name: s.share }).click();
+  await expect(page.getByRole('button', { name: s.share })).toHaveCount(0);
+  await expect(page.getByText(s.gone)).toHaveCount(0);
+});
+
 test('sharing stops when it is too much at once, and keeps the rest for later', async ({ page }) => {
   const at = Date.parse('2026-12-27T15:00:00Z');
   await seed(page, Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`made-up-${i + 1}`, { price: 0.2, per: 'kWh', at }])), {});
