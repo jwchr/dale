@@ -289,7 +289,8 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
         redraw();
       } catch { closeEarth(); }
     };
-    m.on('zoomend', () => { if (m.getZoom() < EARTH_ZOOM) closeEarth(); else if (follow.current) void openScene(); });
+    // Zooming by hand or button lets a followed bus go first ('movestart' above), so this sees every way out.
+    m.on('zoomend', () => { if (m.getZoom() < EARTH_ZOOM && !follow.current) closeEarth(); });
     // A phone that took its graphics back returns the map without Google's scene, and with the rest still hidden.
     m.on('style.load', () => { if (earth && !m.getLayer(earth.layer.id)) closeEarth(); });
     const preference = window.matchMedia(MOTION_QUERY);
