@@ -1,7 +1,7 @@
 import { TilesRenderer } from '3d-tiles-renderer/three';
 import { GLTFExtensionsPlugin } from '3d-tiles-renderer/three/plugins';
 import { MercatorCoordinate, type CustomLayerInterface, type Map as MapLibreMap } from 'maplibre-gl';
-import { BoxGeometry, BufferAttribute, type BufferGeometry, CanvasTexture, Color, Matrix4, Mesh, MeshBasicMaterial, PerspectiveCamera, PlaneGeometry, Raycaster, Scene, Sprite, SpriteMaterial, SRGBColorSpace, Vector3, WebGLRenderer } from 'three';
+import { BoxGeometry, BufferAttribute, type BufferGeometry, CanvasTexture, Color, GreaterDepth, Matrix4, Mesh, MeshBasicMaterial, PerspectiveCamera, PlaneGeometry, Raycaster, Scene, Sprite, SpriteMaterial, SRGBColorSpace, Vector3, WebGLRenderer } from 'three';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { FleetVehicle2 } from '../domain/fleet';
@@ -9,8 +9,8 @@ import { drawSign, REAL_SIZE, signName } from '../ui/liveMapUpClose';
 import { vehicleParts } from '../ui/vehicleShape';
 import { tileAddress, type EarthOpening } from './opening';
 
-/** A vehicle in view: where it is drawn, the way it faces, its sign's colors, and whether it is the one being followed. */
-export interface EarthVehicle { key: string; kind: FleetVehicle2['kind']; lat: number; lon: number; heading: number; color: string; ink: string; route: string; mine: boolean }
+/** A vehicle in view: where it is drawn, the way it faces, its sign's colors, whether it is the one being followed, and whether its street runs underground. */
+export interface EarthVehicle { key: string; kind: FleetVehicle2['kind']; lat: number; lon: number; heading: number; color: string; ink: string; route: string; mine: boolean; tunnel?: boolean }
 export interface EarthScene {
   layer: CustomLayerInterface;
   show(vehicles: readonly EarthVehicle[]): void;
@@ -29,6 +29,11 @@ const MEGABYTE = 1024 * 1024;
 const MOVE_SPOT_M = 400;
 /** Sea level around New York is about 33 m under the height Google measures from. */
 const FIRST_GROUND = -20;
+/** New Jersey's and New York's ground, from below the sea to High Point, by the same measure. Google first sends the whole globe in a few flat
+ *  pieces, 17 km under the street here: taken for the ground, they pulled the camera down after them and nothing was ever in view again. */
+const LOWEST_GROUND = -70, HIGHEST_GROUND = 600;
+/** Google's scene shows nothing at all for this long with nothing on its way: the photos come back. */
+const EMPTY_MS = 5000;
 const FAILURES = 12;
 /** No ground by then: a weak signal, or Google is down. The photos stay, and nothing keeps drawing for a scene that will not come. */
 const GROUND_WITHIN_MS = 25_000;
@@ -45,7 +50,7 @@ export function createEarthScene({ map, api, opening, onShown, onCredits, onFail
   const scene = new Scene(), camera = new PerspectiveCamera(), tiles = new TilesRenderer(ROOT), spent = { tiles: 0, bytes: 0, frames: 0, slowest: 0 };
   camera.matrixAutoUpdate = false; camera.matrixWorldAutoUpdate = false;
   const opened = performance.now();
-  let renderer: WebGLRenderer | undefined, spot: { lat: number; lon: number } | undefined, ground = FIRST_GROUND, groundKnown = false, failures = 0, shown = false, credits = '', lastSample = 0, looks = 0, gone = false;
+  let renderer: WebGLRenderer | undefined, spot: { lat: number; lon: number } | undefined, ground = FIRST_GROUND, groundKnown = false, failures = 0, shown = false, credits = '', lastSample = 0, looks = 0, lastSeen = 0, gone = false;
   const draco = new DRACOLoader();
   tiles.registerPlugin(new GLTFExtensionsPlugin({ dracoLoader: draco, autoDispose: false }));
   tiles.registerPlugin({ name: 'DALE_EARTH', fetchData: async (url: string, { signal }: RequestInit) => {
@@ -82,8 +87,12 @@ export function createEarthScene({ map, api, opening, onShown, onCredits, onFail
   const local = (lat: number, lon: number, height: number, into = new Vector3()) =>
     tiles.ellipsoid.getCartographicToPosition(rad(lat), rad(lon), height, into).applyMatrix4(tiles.group.matrixWorld);
 
-  const paint = new MeshBasicMaterial({ vertexColors: true }), shade = new MeshBasicMaterial({ color: '#000000', transparent: true, opacity: 0.4, depthWrite: false }), patch = new PlaneGeometry(1.35, 1.06).translate(0, 0, 0.04), shapes = new Map<string, BufferGeometry>(), pictures = new Map<string, SpriteMaterial>();
-  interface Shown { vehicle: EarthVehicle; body: Mesh; sign: Sprite; up?: number }
+  // Behind a tree or a house the followed vehicle still shows through, and one in a tunnel is drawn faint all over, not as if it drove on the river.
+  // All see-through, to be drawn in this order after Google's scene: the part that is hidden, the shadow, the vehicle itself, the signs.
+  const HIDDEN = 1, SHADOW = 2, BODY = 3, SIGN = 4;
+  const paint = new MeshBasicMaterial({ vertexColors: true, transparent: true }), faint = { vertexColors: true, transparent: true, opacity: 0.45, depthWrite: false };
+  const hidden = new MeshBasicMaterial({ ...faint, depthFunc: GreaterDepth }), underground = new MeshBasicMaterial({ ...faint, depthTest: false }), shade = new MeshBasicMaterial({ color: '#000000', transparent: true, opacity: 0.4, depthWrite: false }), patch = new PlaneGeometry(1.35, 1.06).translate(0, 0, 0.04), shapes = new Map<string, BufferGeometry>(), pictures = new Map<string, SpriteMaterial>();
+  interface Shown { vehicle: EarthVehicle; body: Mesh; behind: Mesh; shadow: Mesh; sign: Sprite; up?: number }
   const standing = new Map<string, Shown>();
   const shapeOf = (kind: EarthVehicle['kind'], color: string) => {
     const name = `${kind}|${color}`, had = shapes.get(name);
@@ -126,7 +135,7 @@ export function createEarthScene({ map, api, opening, onShown, onCredits, onFail
       from.set(at.x + side * Math.cos(rad(heading)), at.y - side * Math.sin(rad(heading)), 1500);
       down.set(from, below);
       const [hit] = down.intersectObject(tiles.group, true);
-      if (hit && (lowest === undefined || hit.point.z < lowest)) lowest = hit.point.z;
+      if (hit && hit.point.z > LOWEST_GROUND && hit.point.z < HIGHEST_GROUND && (lowest === undefined || hit.point.z < lowest)) lowest = hit.point.z;
     }
     return lowest;
   };
@@ -172,19 +181,23 @@ export function createEarthScene({ map, api, opening, onShown, onCredits, onFail
       feelGround();
       if (!groundKnown) { if (performance.now() - opened > GROUND_WITHIN_MS) onFailed(); else again(); }
       const tall = 2 / (clientHeight * project.elements[5]!);
-      for (const { vehicle, body, sign, up } of standing.values()) {
+      for (const { vehicle, body, behind, shadow, sign, up } of standing.values()) {
         local(vehicle.lat, vehicle.lon, 0, body.position);
         const { long, wide, tall: high } = REAL_SIZE[vehicle.kind];
         body.position.z = up ?? ground;
         body.rotation.z = -rad(vehicle.heading);
         body.scale.set(wide, long, high);
+        body.material = vehicle.tunnel ? underground : paint;
+        behind.visible = vehicle.mine && !vehicle.tunnel; shadow.visible = !vehicle.tunnel;
         sign.position.copy(body.position); sign.position.z += high;
         const { width, height } = (sign.material.map as CanvasTexture).image as HTMLCanvasElement;
         sign.scale.set(width / 2 * tall, height / 2 * tall, 1);
-        sign.renderOrder = vehicle.mine ? 2 : 1;
+        sign.renderOrder = vehicle.mine ? SIGN + 1 : SIGN;
       }
       // Google allows its scene on no screen with another map: it stays out of sight until it covers the view, and from then on it is alone.
       if (!shown && groundKnown && (tiles.loadProgress > MOSTLY || performance.now() - opened > GROUND_WITHIN_MS)) { shown = true; onShown(); }
+      if (tiles.visibleTiles.size || tiles.loadProgress < 1 || !shown) lastSeen = performance.now();
+      else if (performance.now() - lastSeen > EMPTY_MS) onFailed();
       if (shown) {
         renderer.resetState();
         gl.clearColor(...SKY, 1);
@@ -199,7 +212,7 @@ export function createEarthScene({ map, api, opening, onShown, onCredits, onFail
     },
     onRemove() {
       gone = true;
-      tiles.dispose(); draco.dispose(); paint.dispose(); shade.dispose(); patch.dispose();
+      tiles.dispose(); draco.dispose(); paint.dispose(); hidden.dispose(); underground.dispose(); shade.dispose(); patch.dispose();
       for (const shape of shapes.values()) shape.dispose();
       for (const picture of pictures.values()) { picture.map?.dispose(); picture.dispose(); }
       renderer?.dispose();
@@ -216,9 +229,11 @@ export function createEarthScene({ map, api, opening, onShown, onCredits, onFail
         if (had) { had.vehicle = vehicle; continue; }
         const body = new Mesh(shapeOf(vehicle.kind, vehicle.color), paint), sign = new Sprite(pictureOf(vehicle));
         sign.center.set(0.5, 0);
-        body.add(new Mesh(patch, shade)); // a shadow on the ground sets it down
+        const behind = new Mesh(body.geometry, hidden), shadow = new Mesh(patch, shade); // a shadow on the ground sets it down
+        body.renderOrder = BODY; behind.renderOrder = HIDDEN; shadow.renderOrder = SHADOW;
+        body.add(behind, shadow);
         scene.add(body, sign);
-        standing.set(vehicle.key, { vehicle, body, sign });
+        standing.set(vehicle.key, { vehicle, body, behind, shadow, sign });
       }
     },
     at({ x, y }) {

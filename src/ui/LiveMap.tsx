@@ -312,11 +312,11 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
       streets = { road: [], rail: [] };
       const view = m.getBounds(), pad = 0.002, west = view.getWest() - pad, east = view.getEast() + pad, south = view.getSouth() - pad, north = view.getNorth() + pad;
       for (const { geometry, properties } of m.querySourceFeatures('protomaps', { sourceLayer: 'roads', filter: ['!=', ['get', 'kind'], 'path'] })) {
-        const into = properties.kind === 'rail' ? streets.rail : streets.road, oneway = properties.oneway === 'yes';
+        const into = properties.kind === 'rail' ? streets.rail : streets.road, oneway = properties.oneway === 'yes', tunnel = !!properties.is_tunnel;
         for (const line of geometry.type === 'LineString' ? [geometry.coordinates] : geometry.type === 'MultiLineString' ? geometry.coordinates : [])
           for (let i = 1; i < line.length; i++) {
             const [lon1, lat1] = line[i - 1] as [number, number], [lon2, lat2] = line[i] as [number, number];
-            if (Math.max(lon1, lon2) > west && Math.min(lon1, lon2) < east && Math.max(lat1, lat2) > south && Math.min(lat1, lat2) < north) into.push({ lon1, lat1, lon2, lat2, oneway });
+            if (Math.max(lon1, lon2) > west && Math.min(lon1, lon2) < east && Math.max(lat1, lat2) > south && Math.min(lat1, lat2) < north) into.push({ lon1, lat1, lon2, lat2, oneway, tunnel });
           }
       }
       m.getContainer().dataset.streets = String(streets.road.length); // for tests
@@ -366,7 +366,7 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
         }
         if (m.getContainer().dataset.earth) m.triggerRepaint(); else m.getSource<GeoJSONSource>('boxes')?.setData(boxData(placed, facing, zoom));
         earth?.show(placed.map(({ key, kind, route, lat, lon }) => { const color = vehicleColor(kind, route);
-          return { key, kind, lat, lon, heading: facing.get(key) ?? 0, color, ink: inkOn(color), route: bundledMapLabel(route), mine: key === follow.current }; }));
+          return { key, kind, lat, lon, heading: facing.get(key) ?? 0, color, ink: inkOn(color), route: bundledMapLabel(route), mine: key === follow.current, tunnel: pulls.get(key)?.tunnel }; }));
         lastDraw = now;
       }
       drawn.current = vehicles;

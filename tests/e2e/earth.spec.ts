@@ -30,12 +30,19 @@ async function openMap(page: Page, { member = true, answer = {} as { root?: numb
 }
 
 test('following a bus signed in opens Google\'s 3D scene once, with its credits in full, and never asks Google itself', async ({ page }) => {
-  const { asked, map, picked, follow } = await openMap(page);
+  const { asked, map, canvas, picked, follow } = await openMap(page);
   expect(asked.roots).toBe(0);
   await follow();
   await expect(map).toHaveAttribute('data-earth', 'shown', { timeout: 40_000 });
   await expect(page.locator('.live-map-google')).toHaveText('Google Maps Stand-in Survey; Stand-in Photos');
   await expect(page.locator('.live-map-google')).toBeInViewport({ ratio: 1 });
+  // On the street, not lost over the first coarse piece of the globe 17 km under it, which left nothing but sky (Dec 29, 2026).
+  const { width, height } = (await canvas.boundingBox())!;
+  await expect.poll(async () => page.evaluate(async png => {
+    const picture = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob()), paper = new OffscreenCanvas(1, 1).getContext('2d')!;
+    paper.drawImage(picture, -8, -picture.height / 2, picture.width, picture.height);
+    return [...paper.getImageData(0, 0, 1, 1).data.slice(0, 3)].every(part => Math.abs(part - 188) < 12);
+  }, (await page.screenshot({ clip: { x: 0, y: height * 0.35, width: width / 3, height: height * 0.2 } })).toString('base64')), { timeout: 15_000 }).toBe(true);
   // Google's terms: no other map beside its own, and so no other map's credit either.
   await expect(map).toHaveAttribute('data-beside', '0');
   await expect(map.locator('.maplibregl-ctrl-attrib')).toBeHidden();
@@ -49,7 +56,7 @@ test('following a bus signed in opens Google\'s 3D scene once, with its credits 
   await follow();
   await expect(map).toHaveAttribute('data-earth', 'shown', { timeout: 40_000 });
   expect(asked.roots).toBe(1); expect(asked.google).toBe(0);
-  for (const tile of asked.tiles) expect(tile).toMatch(/\/v1\/earth\/tile\/v1\/3dtiles\/datasets\/Stand\/files\/In\.glb\?session=made-up&pass=made-up-pass$/);
+  for (const tile of asked.tiles) expect(tile).toMatch(/\/v1\/earth\/tile\/v1\/3dtiles\/datasets\/Stand\/files\/(Globe|In)\.glb\?session=made-up&pass=made-up-pass$/);
 });
 
 test("following a bus never opens Google's scene for a guest", async ({ page }) => {

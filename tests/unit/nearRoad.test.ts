@@ -22,6 +22,14 @@ describe('the street a bus is drawn on', () => {
     expect(meters(nearRoad([main, oneway], spot(14, 100), 0)!).east).toBeCloseTo(0, 1);
     expect(meters(nearRoad([main, oneway], spot(14, 100), 180)!).east).toBeCloseTo(20, 1);
   });
+  it('says when the street runs underground, and stops saying it once the bus is out', () => {
+    const tube = { ...main, tunnel: true };
+    expect(nearRoad([tube], spot(5, 0), 0)!.tunnel).toBe(true);
+    const inside = easeToRoad(undefined, spot(5, 0), 0, true, [tube], 0);
+    expect(inside.tunnel).toBe(true);
+    expect(easeToRoad(inside, spot(5, 10), 0, true, [tube], 100).tunnel).toBe(true);
+    expect(easeToRoad(inside, spot(5, 20), 0, true, [main], 100)).not.toHaveProperty('tunnel');
+  });
   it('is none when no street is near or none runs its way: a garage or a parking lot', () => {
     expect(nearRoad(streets, spot(60, 60), 0)).toBeUndefined();
     expect(nearRoad([main], spot(10, 0), 90)).toBeUndefined();
