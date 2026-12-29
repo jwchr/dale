@@ -11,6 +11,9 @@ https://www.openstreetmap.org/copyright  https://opendatacommons.org/licenses/od
 The map file public/map/nj-nyc-20261104.pmtiles is an extract of the Protomaps daily build of
 OpenStreetMap (https://build.protomaps.com/20261104.pmtiles), see map/README.txt.
 
+The air photos on the live map are the State of New Jersey's 2020 natural color imagery, served by the
+New Jersey Office of Information Technology, Office of GIS (https://maps.nj.gov), and are not kept by Dale.
+
 WALKING DISTANCES
 -----------------
 public/data/walks.json contains stop-to-stop walking distances derived from mapped streets

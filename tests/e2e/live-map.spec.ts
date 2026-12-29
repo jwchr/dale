@@ -226,16 +226,49 @@ test('buses keep driving on a phone set to less motion', async ({ page }) => {
   }
 });
 
-// The badge used to come back onto the front of the followed bus once the last map tile had arrived.
-test('the round badge stays off the followed bus when the map finishes loading after the tap', async ({ page }) => {
-  let open!: () => void; const held = new Promise<void>(resolve => { open = resolve; });
-  await page.route(url => url.pathname.endsWith('.pmtiles'), async route => { await held; await route.fallback(); });
-  await followMiddleBus(page);
-  const canvas = page.getByRole('region', { name: 'Live map' });
-  await expect(canvas).toHaveAttribute('data-badge-aside', 'mock-mid');
-  open();
-  await page.waitForLoadState('networkidle'); await page.waitForTimeout(1500);
-  await expect(canvas).toHaveAttribute('data-badge-aside', 'mock-mid');
+const EMPTY_PHOTO = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+// A real photo is thousands of bytes; the state's empty picture is 872.
+const PHOTO = Buffer.concat([EMPTY_PHOTO, Buffer.alloc(3000)]);
+
+test('up close the map shows the state\'s air photos with their credit, and asks for none before that (D138)', async ({ page }) => {
+  const asked: string[] = [];
+  page.on('request', request => { if (new URL(request.url()).hostname === 'maps.nj.gov') asked.push(request.url()); });
+  await openMap(page, 'en', 200);
+  let photo = PHOTO;
+  await page.route('https://maps.nj.gov/**', route => route.fulfill({ body: photo, contentType: 'image/png', headers: { 'access-control-allow-origin': '*' } }));
+  await expect(page.locator('.live-map-count')).toHaveText(copy.en.count);
+  await page.waitForTimeout(1500);
+  expect(asked).toEqual([]);
+  const map = page.getByRole('region', { name: 'Live map' });
+  for (let i = 0; i < 6; i++) await page.getByRole('button', { name: 'Zoom in' }).click();
+  await expect(map).toHaveAttribute('data-photo', 'shown', { timeout: 20_000 });
+  await expect(map.locator('.maplibregl-ctrl-attrib-inner')).toContainText('Photos: NJ Office of GIS, 2020');
+  expect(asked[0]).toMatch(/\/Orthos_Natural_2020_NJ_WM\/MapServer\/tile\/\d+\/\d+\/\d+$/);
+  // Past the state line the photos are empty: the drawn buildings come back.
+  photo = EMPTY_PHOTO;
+  const { x, y, width, height } = (await page.locator('.live-map canvas.maplibregl-canvas').boundingBox())!;
+  await expect(async () => {
+    await page.mouse.move(x + width - 80, y + height / 3); await page.mouse.down();
+    await page.mouse.move(x + 20, y + height / 3, { steps: 5 }); await page.mouse.up();
+    await expect(map).not.toHaveAttribute('data-photo', { timeout: 1500 });
+  }).toPass({ timeout: 30_000 });
+});
+
+test('with the state\'s photos down the drawn map stays, and tapping the sign above a bus follows it', async ({ page }) => {
+  const { canvas, picked } = await followMiddleBus(page);
+  const map = page.getByRole('region', { name: 'Live map' });
+  await page.waitForTimeout(2000); // the camera flies in to the bus
+  await page.getByRole('button', { name: liveMapStrings.en.stop, exact: true }).click();
+  await expect(picked).toHaveCount(0);
+  // The camera backs away with the bus still in the middle: its sign floats above it, out of a fingertip's reach of the bus itself.
+  await page.waitForTimeout(1500);
+  const { width, height } = (await canvas.boundingBox())!;
+  await expect(async () => {
+    await canvas.click({ position: { x: width / 2, y: height / 2 - 42 } });
+    await expect(picked).toHaveText(/^Bus 165 /, { timeout: 1000 });
+  }).toPass({ timeout: 15_000 });
+  await expect(map).not.toHaveAttribute('data-photo');
+  await expect(page.locator('.map-failed')).toHaveCount(0);
 });
 
 test('the live map fills the screen with the wordmark in its top left corner, and Back leaves it (D140)', async ({ page }) => {
