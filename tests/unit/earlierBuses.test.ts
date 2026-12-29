@@ -604,7 +604,7 @@ it('drops all predictions to fit a page while keeping its new GPS evidence and l
 });
 
 it('omits an oversized GPS page atomically, retains prior evidence, then continues replay after restart', () => {
-  const { data, trips, fixes } = longRuns(180, 3400, 7 * 3600 + 180);
+  const { data, trips, fixes } = longRuns(180, 2600, 7 * 3600 + 180);
   const h = harness(data);
   h.insert(at('07:03'), [sample(0, '07:03')]);
   h.projection.fold(now, () => true);
@@ -627,7 +627,7 @@ it('omits an oversized GPS page atomically, retains prior evidence, then continu
   restarted.fold(now + 600000, () => true);
   expect(restarted.answer(query, now + 600000)).toMatchObject({ gap: true, through: at('07:43'),
     items: [{ stop: { evidence: { at: at('07:03') } } }] });
-});
+}, 20_000); // A 9 MB page: about a second here, and over the usual 5 on a busy GitHub runner (Dec 29, 2026).
 
 it('shares pure pruning with normal folding for stale, future, unknown and inactive service trips', () => {
   const domain = createEarlierDomain(ds), through = Date.parse('2026-11-05T00:00:00-05:00');

@@ -14,6 +14,11 @@ export const DAY_TYPES = ['weekday', 'saturday', 'sunday', 'holiday'] as const;
 export const EASTERN = 'America/New_York';
 export const isTroubleRoute = (value: unknown): value is TroubleRoute => TROUBLE_ROUTES.some(route => route === value);
 export const MOVED_KM = 0.5;
+/** When a trip has no bus, NJ Transit's feed puts its number on other buses for a minute or so, miles from its first stop.
+ *  A bus is a trip's own only when it was seen this near the first stop, or travelled this far under the trip's number, in
+ *  the window or after it: one that left late can still be in the tunnel's traffic when the window ends. On Dec 23, 27 and
+ *  28, 2026 every bus that drove a trip and was first seen farther out than this travelled at least 2.4 km. */
+export const OWN_KM = 1;
 export const MISSING_THRESHOLD = 3;
 export const MISSING_RUNS = 7;
 const MINUTE = 60_000;
@@ -26,7 +31,9 @@ export type TripKey = [route: TroubleRoute, direction: 0 | 1, firstStopId: strin
   serviceTime: string, dayType: typeof DAY_TYPES[number]];
 export type BoardSighting = { stop: string; route: TroubleRoute; direction: 0 | 1 | null; scheduledAt: number; bus: string; seenAt: number };
 export type Position = { lat: number; lon: number };
-type GpsVehicle = { inWindow: boolean; maxKm?: number; boardFixes?: [at: number, km?: number][] };
+/** `stray` is kept until a bus proves to be the trip's own: how near and far it was over every report under the trip's
+ *  number, in the window or not. */
+type GpsVehicle = { inWindow: boolean; maxKm?: number; stray?: [nearKm: number, farKm: number]; boardFixes?: [at: number, km?: number][] };
 export interface GhostTrip {
   key: TripKey;
   scheduledAt: number;
@@ -150,7 +157,7 @@ export function matchGhostBoards(trips: GhostTrips, sightings: BoardSighting[]) 
 }
 
 export function ghostBucket(trip: Pick<GhostTrip, 'gps' | 'boardGps' | 'onBoard' | 'origin'>): GhostBucket {
-  const reporting = [trip.gps, trip.boardGps].flatMap(gps => Object.values(gps?.vehicles ?? {})).filter(vehicle => vehicle.inWindow);
+  const reporting = [trip.gps, trip.boardGps].flatMap(gps => Object.values(gps?.vehicles ?? {})).filter(vehicle => vehicle.inWindow && !vehicle.stray);
   if (reporting.length) {
     if (!trip.origin) return 'gpsUnknown';
     return reporting.some(vehicle => (vehicle.maxKm ?? 0) + Number.EPSILON >= MOVED_KM) ? 'moved' : 'gpsNotMoved';
@@ -213,12 +220,19 @@ export function ghostFixRecorder(trips: GhostTrips, adjacent: GhostBoardWindow[]
   const record = (trip: GhostTrip, bus: string, at: number, fix: Position, evidence: 'gps' | 'boardGps') => {
     const km = trip.origin ? distanceM(trip.origin, fix) / 1000 : undefined;
     const gps = trip[evidence] ??= { vehicles: {}, firstFixAt: at, maxKm: km };
-    const vehicle = gps.vehicles[':' + bus] ??= { inWindow: false, ...(evidence === 'boardGps' ? { boardFixes: [] } : {}) };
+    // The departure board names a trip's bus itself, so only a trip number in the bus feed is checked.
+    const vehicle = gps.vehicles[':' + bus] ??= { inWindow: false,
+      ...(evidence === 'boardGps' ? { boardFixes: [] } : km !== undefined && { stray: [km, km] }) };
     // Movement counts only inside the -10/+30 minute window, as the plan defines it (CodeRabbit, #428).
     if (inWindow(trip, at)) {
       vehicle.inWindow = true;
       vehicle.boardFixes?.push(km === undefined ? [at] : [at, km]);
       if (km !== undefined) vehicle.maxKm = Math.max(vehicle.maxKm ?? 0, km);
+    }
+    if (km !== undefined && vehicle.stray) {
+      const near = Math.min(vehicle.stray[0], km), far = Math.max(vehicle.stray[1], km);
+      if (near < OWN_KM || far - near >= OWN_KM) delete vehicle.stray;
+      else vehicle.stray = [near, far];
     }
     gps.firstFixAt = Math.min(gps.firstFixAt, at);
     if (km !== undefined) gps.maxKm = Math.max(gps.maxKm ?? 0, km);
@@ -254,8 +268,11 @@ export function makeGhostRollup(date: string, schedule: GhostTrips, gpsCoverage:
     const [route, direction] = trip.key;
     const group = groups[TROUBLE_ROUTES.indexOf(route) * 2 + direction]!;
     let bucket = ghostBucket(trip);
-    const standIn = version === 2 && !!trip.secondGps && (bucket === 'boardNoGps' || bucket === 'neither');
-    if (standIn) { bucket = ghostBucket({ ...trip, gps: trip.secondGps, boardGps: undefined }); secondFeedRuns++; }
+    const second = version === 2 && trip.secondGps && (bucket === 'boardNoGps' || bucket === 'neither')
+      ? ghostBucket({ ...trip, gps: trip.secondGps, boardGps: undefined }) : bucket;
+    // A stray bus in the second feed is no stand-in either.
+    const standIn = second !== bucket;
+    if (standIn) { bucket = second; secondFeedRuns++; }
     group[bucket]++;
     group.scheduled++;
     return { key: trip.key, scheduledAt: trip.scheduledAt, bucket, ...(version === 2 && { stopNames: trip.stopNames }),

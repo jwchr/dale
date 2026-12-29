@@ -178,6 +178,48 @@ describe('nightly No GPS detected classification', () => {
     expect(ghostBucket(trip)).toBe('moved');
   });
 
+  it('does not count a trip as run when another bus only carried its number for a moment, far from its first stop', () => {
+    const bucket = (...fixes: [minute: number, km: number, bus?: string][]) => {
+      const trips = planned();
+      for (const [minute, km, bus] of fixes) testFix(trips, AT + minute * MINUTE, km, bus);
+      return ghostBucket(trips[instance]!);
+    };
+    // NJ Transit's feed with no bus on the trip: its number hops between buses that are already near the city.
+    expect(bucket([20, 6.9])).toBe('neither');
+    expect(bucket([14, 2.8], [16, 5.1], [17, 5.4], [18, 5.2, alternateBus], [19, 5.5, alternateBus])).toBe('moved');
+    expect(bucket([16, 5.1], [17, 5.4], [18, 5.2, alternateBus], [19, 6.1, alternateBus])).toBe('neither');
+    // A bus of its own that waits at the first stop still decides, whatever another bus carried.
+    expect(bucket([20, 0.1], [21, 8])).toBe('moved');
+    expect(bucket([20, 0.1], [21, 8, alternateBus])).toBe('gpsNotMoved');
+    // First reported well out, but it drove under the trip's number.
+    expect(bucket([6, 2.6], [20, 3.6])).toBe('moved');
+    expect(bucket([6, 2.6], [20, 3.59])).toBe('neither');
+    expect(bucket([6, 0.99])).toBe('moved');
+    // Left late and still in the tunnel's traffic when the 30 minutes end: what it drove afterwards shows it was this trip's bus.
+    expect(bucket([28, 2.7], [30, 3], [45, 9])).toBe('moved');
+    expect(bucket([28, 2.7], [30, 3])).toBe('neither');
+    // Seen under the trip's number only after the window: still no bus in the window.
+    expect(bucket([31, 2.7], [45, 9])).toBe('neither');
+  });
+
+  it('trusts the bus number on the departure board wherever that bus is', () => {
+    const trips = planned();
+    matchGhostBoards(trips, [aBoard]);
+    testFix(trips, AT + 20 * MINUTE, 6.9, VEHICLE, null);
+    expect(ghostBucket(trips[instance]!)).toBe('moved');
+  });
+
+  it('leaves a listed trip with only a stray bus among the missing, and keeps a bus saved before this rule', () => {
+    const trips = planned(), trip = trips[instance]!;
+    matchGhostBoards(trips, [aBoard]);
+    testFix(trips, AT + 20 * MINUTE, 6.9);
+    expect(makeGhostRollup(rollupDate, trips, 'complete', 'complete').groups.find(g => g.route === '166' && g.direction === 0))
+      .toMatchObject({ scheduled: 1, moved: 0, boardNoGps: 1 });
+    delete trip.gps!.vehicles[':' + VEHICLE]!.stray;
+    testFix(trips, AT + 21 * MINUTE, 7);
+    expect(ghostBucket(trip)).toBe('moved');
+  });
+
   it('matches the first stop ID or code, including one minute at either end, and PABT only for trips that leave PABT', () => {
     const trips = planned(), returnTrip = trips[`synthetic-return@${date}`]!;
     const trip = trips[instance]!;
@@ -3929,7 +3971,7 @@ describe('recount from saved originals', () => {
     seal(AT, batch(ds, AT));
     for (let n = 0; n <= 23; n++) {
       const at = base - 2 * MINUTE + n * 30_000;
-      const lat = n < 20 ? 0.00001 : 0.03;
+      const lat = n < 20 ? 0.00001 : 0.008;
       raw(h, at, [feedMember(at, [vehicle(lat), vehicle(lat, buses[0], 'synthetic-duplicate'), vehicle(lat, buses[1], 'synthetic-duplicate'),
         vehicle(lat, buses[2], 'synthetic-block-bus'), vehicle(lat, buses[3], 'synthetic-block-trip'), vehicle(lat, buses[4], 'synthetic-main')])]);
       if (n === 19 || n === 20) {
@@ -3978,7 +4020,7 @@ describe('recount from saved originals', () => {
       const ds = schedule(5 * 60), h = replayHarness(ds), first = east('00:03:00');
       h.seal(first, batch(ds, first));
       raw(h, first, [feedMember(first, [vehicle(0.0001, VEHICLE, TRIP)])]);
-      raw(h, first + 30_000, [feedMember(first + 30_000, [vehicle(0.03, VEHICLE, TRIP)])]);
+      raw(h, first + 30_000, [feedMember(first + 30_000, [vehicle(0.008, VEHICLE, TRIP)])]);
       const paid: boolean[] = [], failures: unknown[] = [], real = GhostOriginals.prototype.step;
       const step = vi.spyOn(GhostOriginals.prototype, 'step').mockImplementation(async function (this: GhostOriginals, range, cursor, deadline, take, listMore) {
         failures.push(h.control().ghostPending.archiveFailures);
@@ -4015,6 +4057,16 @@ describe('recount from saved originals', () => {
     });
   });
 
+  it('does not let a stray bus in the second feed stand in for a trip with no bus', () => {
+    const trips = planned(), second = planned();
+    matchGhostBoards(trips, [aBoard]);
+    testFix(second, AT + 20 * MINUTE, 6.9);
+    trips[instance]!.secondGps = second[instance]!.gps;
+    const rollup = makeGhostRollup(rollupDate, trips, 'complete', 'complete', 2);
+    expect(rollup).toMatchObject({ secondFeedRuns: 0, trips: [{ bucket: 'boardNoGps' }, { bucket: 'neither' }] });
+    expect(rollup.trips.some(trip => 'via' in trip)).toBe(false);
+  });
+
   it('walks both overnight ranges without opening the raw originals between them', async () => {
     const ds = schedule(5 * 60), h = replayHarness(ds);
     ds.trips = [ds.trips[0]!, service(24 * 3600 + 10 * 60, 'synthetic-late')];
@@ -4023,7 +4075,7 @@ describe('recount from saved originals', () => {
     const first = east('00:03:00'), last = east('00:10:00', '2026-12-02');
     for (const [at, named] of [[first, TRIP], [last, 'synthetic-late']] as const) {
       raw(h, at, [feedMember(at, [vehicle(0.0001, VEHICLE, named)])]);
-      raw(h, at + 30_000, [feedMember(at + 30_000, [vehicle(0.03, VEHICLE, named)])]);
+      raw(h, at + 30_000, [feedMember(at + 30_000, [vehicle(0.008, VEHICLE, named)])]);
     }
     const midday = raw(h, AT, [feedMember(AT, [])]);
     await ticks(h, last + 55 * MINUTE, 35);
@@ -4047,7 +4099,7 @@ describe('recount from saved originals', () => {
       expect(h.control()[slot].secondDone).toBeUndefined();
       held = false;
       raw(h, scheduled, [feedMember(scheduled, [vehicle(0.0001)])]);
-      raw(h, scheduled + 30_000, [feedMember(scheduled + 30_000, [vehicle(0.03)])]);
+      raw(h, scheduled + 30_000, [feedMember(scheduled + 30_000, [vehicle(0.008)])]);
       await ticks(h, now + 36 * MINUTE, 35);
       expect((await read(h))?.secondFeedRuns).toBe(1);
     } finally { step.mockRestore(); }
