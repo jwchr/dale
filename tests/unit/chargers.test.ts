@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
-import { chargerAnswer, chargerQuery, CHARGER_ROWS } from '../../src/domain/chargers';
+import { chargerAnswer, chargerChange, chargerQuery, CHARGER_ROWS, typedOf } from '../../src/domain/chargers';
 // @ts-expect-error Native deployment helper intentionally has no bundled declaration.
 import { chargersConfigOk, chargersOk } from '../../scripts/worker-deployment-proof.mjs';
 import { charger, LIST_AT, question } from '../helpers/chargers';
@@ -17,8 +17,31 @@ it.each([
 it('passes on only the named fields of a station', () => {
   const row = { ...charger(1, { times: [['00:00', '08:00', 0.3], ['08:00', '24:00', 0.5]], until: LIST_AT + 1000, price: 0.5 }), vin: 'private', note: 'private' };
   const answer = chargerAnswer({ at: LIST_AT, rows: [row], key: 'private' });
-  expect(answer).toEqual({ at: LIST_AT, rows: [charger(1, { times: row.times, until: row.until, price: 0.5 })] });
+  expect(answer).toEqual({ at: LIST_AT, signedIn: false, off: [], rows: [charger(1, { times: row.times, until: row.until, price: 0.5 })] });
   expect(JSON.stringify(answer)).not.toContain('private');
+});
+
+it('passes on what people typed and marked only to someone signed in', () => {
+  const mine = { power: [{ rate: 0.4, unit: 'kWh' as const }], at: LIST_AT }, said = { at: LIST_AT, rows: [charger(1, { mine })], off: [{ id: 'a', name: 'Example' }] };
+  expect(chargerAnswer({ ...said, signedIn: true })).toEqual({ ...said, signedIn: true });
+  for (const signedIn of [false, undefined, 'yes', 1]) expect(chargerAnswer({ ...said, signedIn })).toEqual({ at: LIST_AT, signedIn: false, rows: [charger(1)], off: [] });
+});
+
+it('takes a key along with a question, and lets one that can\'t be a key go', () => {
+  expect(chargerQuery({ ...question, key: 'k'.repeat(43) })).toEqual({ ...question, key: 'k'.repeat(43) });
+  for (const key of ['', 'short', 'k'.repeat(101), 'k'.repeat(30) + ' ', 5, null]) expect(chargerQuery({ ...question, key }), String(key)).toEqual(question);
+});
+
+it('takes a price with parts of the day that don\'t overlap, up to six, within what each unit can cost', () => {
+  const hour = (n: number) => `${String(n).padStart(2, '0')}:00`, parts = (n: number) => Array.from({ length: n }, (_, i) => ({ rate: 1, unit: 'hour', hours: [hour(i), hour(i + 1)] }));
+  expect(typedOf({ power: parts(6), session: [{ rate: 50, unit: 'flat' }], connect: 20, member: 0, who: 'someone' })).toEqual({ power: parts(6), session: [{ rate: 50, unit: 'flat' }], connect: 20, member: 0 });
+  const all = { rate: 0.4, unit: 'kWh' }, day = { ...all, hours: ['08:00', '20:00'] };
+  for (const power of [undefined, [], parts(7), [all, day], [day, { ...day, hours: ['19:59', '07:00'] }], [{ ...all, rate: 5.01 }], [{ ...all, rate: -1 }], [{ ...all, rate: '0.4' }], [{ ...all, unit: 'mile' }], [{ ...all, unit: 'toString' }], [{ rate: 61, unit: 'hour' }], [{ rate: 51, unit: 'flat' }],
+    [{ ...all, hours: ['08:00', '08:00'] }], [{ ...all, hours: ['08:00'] }], [{ ...all, hours: ['24:00', '06:00'] }], [null], all]) expect(typedOf({ power }), JSON.stringify(power)).toBeUndefined();
+  expect(typedOf({ power: [day, { ...day, hours: ['20:00', '08:00'] }] })).toBeDefined();
+  for (const bad of [{ session: [] }, { connect: 21 }, { member: '1' }]) expect(typedOf({ power: [all], ...bad }), JSON.stringify(bad)).toBeUndefined();
+  expect(chargerChange({ key: 'k'.repeat(43), id: 'a', price: { power: [all] }, at: LIST_AT })).toEqual({ key: 'k'.repeat(43), id: 'a', price: { power: [all] }, at: LIST_AT });
+  expect(chargerChange({ key: 'k'.repeat(43), id: 'a', price: { power: [all] }, at: 0 })).toEqual({ key: 'k'.repeat(43), id: 'a', price: { power: [all] } }); // no real date, and reading it back would refuse it
 });
 
 it('leaves out a station it cannot read and keeps the rest', () => {
@@ -26,7 +49,7 @@ it('leaves out a station it cannot read and keeps the rest', () => {
   expect(chargerAnswer({ at: LIST_AT, rows: [...bad, charger(2)] })?.rows).toEqual([charger(2)]);
   // Nothing readable at all is a broken answer, not "no chargers near you".
   expect(chargerAnswer({ at: LIST_AT, rows: bad })).toBeUndefined();
-  expect(chargerAnswer({ at: LIST_AT, rows: [] })).toEqual({ at: LIST_AT, rows: [] });
+  expect(chargerAnswer({ at: LIST_AT, rows: [] })).toEqual({ at: LIST_AT, signedIn: false, rows: [], off: [] });
 });
 
 it.each([null, {}, { at: 'now', rows: [] }, { at: LIST_AT }])('refuses an answer without a list and its age: %j', value => { expect(chargerAnswer(value)).toBeUndefined(); });

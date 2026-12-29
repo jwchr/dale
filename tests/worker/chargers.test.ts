@@ -41,7 +41,7 @@ it('asks Dale Drive for one place and gives back its stations and the age of the
   expect(response.status).toBe(200);
   expect(response.headers.get('access-control-allow-origin')).toBe(origin);
   expect(response.headers.get('cache-control')).toBe('no-store');
-  expect(await response.json()).toEqual({ at: LIST_AT, rows: [charger(1)] });
+  expect(await response.json()).toEqual({ at: LIST_AT, signedIn: false, rows: [charger(1)], off: [] });
   expect(ask!.mock.calls).toEqual([[{ ...question, lat: 40.912, lon: -74.123 }]]);
 });
 
@@ -57,7 +57,7 @@ it('takes the place only in the body', async () => {
   expect(ask).not.toHaveBeenCalled();
 });
 
-it.each(['', '{', '[]', JSON.stringify({ ...question, miles: 500 }), JSON.stringify({ ...question, pad: 'x'.repeat(600) })])('refuses a bad question without asking Dale Drive', async body => {
+it.each(['', '{', '[]', JSON.stringify({ ...question, miles: 500 }), JSON.stringify({ ...question, pad: 'x'.repeat(2100) })])('refuses a bad question without asking Dale Drive', async body => {
   const { ask, send } = setup();
   expect((await send(body)).status).toBe(400);
   expect(ask).not.toHaveBeenCalled();
@@ -93,4 +93,65 @@ it('gives one address 10 answers a minute, counts a home line together, and leav
   expect((await send(undefined, { ip: '192.0.2.9' })).status).toBe(200);
   expect(ask).toHaveBeenCalledTimes(11);
   expect(used.get('2001:db8:1:2')).toBe(11);
+});
+
+const KEY = 'k'.repeat(43), CODE = 'c'.repeat(43), SECRET = 's'.repeat(43);
+const member = (over: Record<string, ((ask: unknown) => Promise<unknown>) | null> = {}) => {
+  const { used } = setup(), power = [{ rate: 0.4, unit: 'kWh' }];
+  const drive: Record<string, ReturnType<typeof vi.fn>> = Object.fromEntries(Object.entries({ nearby: async (): Promise<unknown> => null, change: async (): Promise<unknown> => ({ ok: true, mine: { power, at: LIST_AT, who: 'someone' } }), signIn: async (): Promise<unknown> => ({ ok: true, key: KEY, who: 'someone' }), signOut: async (): Promise<unknown> => ({ ok: true }), ...over }).map(([name, answer]) => [name, vi.fn(answer ?? (() => { throw new Error(KEY); }))]));
+  const limit = async ({ key, delta = 1 }: { key: string; delta?: number }) => { const before = used.get(key) ?? 0; if (before >= minute) return { success: false }; used.set(key, before + delta); return { success: true }; };
+  const env = { PUBLIC_READS: { limit }, FEED: untouched(), HISTORY_ARCHIVE: untouched(), ROUTING_GATE: untouched(), CHARGERS: drive } as unknown as Env;
+  const send = (what: string, body: unknown, { from = origin as string | null, method = 'POST' } = {}) => createRouter(nyDataset()).fetch(new Request(`${path}/${what}`, { method, headers: { 'content-type': 'application/json', 'cf-connecting-ip': '192.0.2.1', ...(from && { origin: from }) }, ...(method === 'POST' && { body: JSON.stringify(body) }) }), env);
+  return { drive, send };
+};
+const typed = { key: KEY, id: 'made-up-1', price: { power: [{ rate: 0.4, unit: 'kWh', hours: ['22:00', '06:00'] }], connect: 0.99 } };
+
+it('passes on a change to the shared list, the named fields only, and gives back what was saved', async () => {
+  const { drive, send } = member();
+  const response = await send('change', { ...typed, extra: 'x' });
+  expect([response.status, response.headers.get('cache-control'), await response.json()]).toEqual([200, 'no-store', { ok: true, mine: { power: [{ rate: 0.4, unit: 'kWh' }], at: LIST_AT } }]);
+  await send('change', { key: KEY, id: 'made-up-1', off: true, price: 0.4 });
+  await send('change', { key: KEY, id: 'made-up-1', price: null });
+  expect(drive.change!.mock.calls).toEqual([[typed], [{ key: KEY, id: 'made-up-1', off: true }], [{ key: KEY, id: 'made-up-1', price: null }]]);
+  expect(drive.nearby).not.toHaveBeenCalled();
+});
+
+it('takes the longest price there can be', async () => {
+  const { send } = member(), hour = (n: number) => `${String(n).padStart(2, '0')}:00`, parts = Array.from({ length: 6 }, (_, i) => ({ rate: 59.99, unit: 'hour', hours: [hour(i * 2), hour(i * 2 + 1)] }));
+  expect((await send('change', { key: KEY, id: 'x'.repeat(80), price: { power: parts, session: parts, connect: 19.99, member: 19.99 }, at: LIST_AT })).status).toBe(200);
+});
+
+it('trades a code for a key, and ends one', async () => {
+  const { drive, send } = member();
+  const response = await send('sign-in', { code: CODE, secret: SECRET, extra: 'x' });
+  expect([response.status, response.headers.get('cache-control'), await response.json()]).toEqual([200, 'no-store', { ok: true, key: KEY }]);
+  expect(await (await send('sign-out', { key: KEY })).json()).toEqual({ ok: true });
+  expect([drive.signIn!.mock.calls, drive.signOut!.mock.calls]).toEqual([[[{ code: CODE, secret: SECRET }]], [[KEY]]]);
+  expect(await (await member({ signIn: async () => ({ ok: false }) }).send('sign-in', { code: CODE, secret: SECRET })).json()).toEqual({ ok: false });
+});
+
+it('says when a key is no good, and logs no key, code, secret or place', async () => {
+  expect(await (await member({ change: async () => ({ ok: false, why: 'key' }) }).send('change', typed)).json()).toEqual({ ok: false, why: 'key' });
+  for (const broken of [null, async () => null]) {
+    expect((await member({ change: broken }).send('change', typed)).status).toBe(503);
+    expect((await member({ signIn: broken }).send('sign-in', { code: CODE, secret: SECRET })).status).toBe(503);
+    expect((await member({ signOut: broken }).send('sign-out', { key: KEY })).status).toBe(503);
+  }
+  expect(JSON.stringify(logged.map(spy => spy.mock.calls))).not.toMatch(/kkkk|cccc|ssss|made-up/);
+});
+
+it('refuses what isn\'t a change or a sign-in, from elsewhere, or too often', async () => {
+  const { drive, send } = member();
+  for (const [what, body] of [['change', typed], ['sign-in', { code: CODE, secret: SECRET }], ['sign-out', { key: KEY }]] as const) {
+    expect((await send(what, body, { from: null })).status).toBe(403);
+    expect((await send(what, body, { from: 'https://example.test' })).status).toBe(403);
+    expect((await send(what, body, { method: 'GET' })).status).toBe(405);
+  }
+  const bad = [{ ...typed, key: undefined }, { ...typed, key: 'short' }, { ...typed, id: 5 }, { ...typed, price: 0.4 }, { ...typed, price: undefined }, { ...typed, off: 'yes' }];
+  for (const body of bad) expect((await send('change', body)).status, JSON.stringify(body)).toBe(400);
+  for (const body of [{}, { code: CODE }, { code: CODE, secret: 5 }]) expect((await send('sign-in', body)).status).toBe(400);
+  for (const mock of Object.values(drive)) expect(mock).not.toHaveBeenCalled();
+  for (let n = bad.length; n < 10; n++) expect((await send('change', typed)).status).toBe(200);
+  expect((await send('change', typed)).status).toBe(429);
+  expect((await send('sign-in', { code: CODE, secret: SECRET })).status).toBe(200); // its own count
 });
