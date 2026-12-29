@@ -178,6 +178,70 @@ describe('nightly No GPS detected classification', () => {
     expect(ghostBucket(trip)).toBe('moved');
   });
 
+  /** Another trip leaves after this one's window, so the replay reads on long enough to tell a stray bus. */
+  const plannedEarlier = (minutes = 30) => {
+    const trips = planned();
+    trips['synthetic-later@' + date] = { ...trips[instance]!, scheduledAt: AT + minutes * MINUTE };
+    return trips;
+  };
+  it('does not count a trip as run when another bus only carried its number for a moment, far from its first stop', () => {
+    const bucket = (...fixes: [minute: number, km: number, bus?: string][]) => {
+      const trips = plannedEarlier();
+      for (const [minute, km, bus] of fixes) testFix(trips, AT + minute * MINUTE, km, bus);
+      return ghostBucket(trips[instance]!);
+    };
+    // NJ Transit's feed with no bus on the trip: its number hops between buses that are already near the city.
+    expect(bucket([20, 6.9])).toBe('neither');
+    expect(bucket([14, 2.8], [16, 5.1], [17, 5.4], [18, 5.2, alternateBus], [19, 5.5, alternateBus])).toBe('moved');
+    expect(bucket([16, 5.1], [17, 5.4], [18, 5.2, alternateBus], [19, 6.1, alternateBus])).toBe('neither');
+    // A bus of its own that waits at the first stop still decides, whatever another bus carried.
+    expect(bucket([20, 0.1], [21, 8])).toBe('moved');
+    expect(bucket([20, 0.1], [21, 8, alternateBus])).toBe('gpsNotMoved');
+    // First reported well out, but it drove under the trip's number.
+    expect(bucket([6, 2.6], [20, 3.6])).toBe('moved');
+    expect(bucket([6, 2.6], [20, 3.59])).toBe('neither');
+    expect(bucket([6, 0.99])).toBe('moved');
+    // Left late and still in the tunnel's traffic when the 30 minutes end: what it drove afterwards shows it was this trip's bus.
+    expect(bucket([28, 2.7], [30, 3], [45, 9])).toBe('moved');
+    expect(bucket([28, 2.7], [30, 3])).toBe('neither');
+    // Seen under the trip's number only after the window: still no bus in the window.
+    expect(bucket([31, 2.7], [45, 9])).toBe('neither');
+  });
+
+  it('gives the bus the benefit of the doubt when nothing after its window is read', () => {
+    const lastTrips = plannedEarlier(29), second = plannedEarlier();
+    testFix(lastTrips, AT + 20 * MINUTE, 6.9);
+    expect(ghostBucket(lastTrips[instance]!)).toBe('moved');
+    ghostFixRecorder(second, [], false)(fix(AT + 20 * MINUTE, 6.9), AT + 20 * MINUTE);
+    expect(ghostBucket(second[instance]!)).toBe('moved');
+  });
+
+  it.each([['a trip number', instance, 'neither'], ['no trip number', null, 'neither']])('trusts the bus the departure board named wherever it reports from, with %s', (_, named, before) => {
+    const trips = plannedEarlier();
+    // The board can be joined after the bus reports were read.
+    testFix(trips, AT + 20 * MINUTE, 6.9, VEHICLE, named);
+    expect(ghostBucket(trips[instance]!)).toBe(before);
+    trips[instance]!.onBoard = true; trips[instance]!.boardBuses = [VEHICLE];
+    if (named === null) testFix(trips, AT + 20 * MINUTE, 6.9, VEHICLE, named);
+    expect(ghostBucket(trips[instance]!)).toBe('moved');
+    // Another bus carrying the number is still a stray.
+    const other = plannedEarlier();
+    other[instance]!.onBoard = true; other[instance]!.boardBuses = [alternateBus];
+    testFix(other, AT + 20 * MINUTE, 6.9);
+    expect(ghostBucket(other[instance]!)).toBe('boardNoGps');
+  });
+
+  it('leaves a listed trip with only a stray bus among the missing, and keeps a bus saved before this rule', () => {
+    const trips = plannedEarlier(), trip = trips[instance]!;
+    trip.onBoard = true;
+    testFix(trips, AT + 20 * MINUTE, 6.9);
+    expect(makeGhostRollup(rollupDate, trips, 'complete', 'complete').groups.find(g => g.route === '166' && g.direction === 0))
+      .toMatchObject({ scheduled: 2, moved: 0, boardNoGps: 1, neither: 1 });
+    delete trip.gps!.vehicles[':' + VEHICLE]!.stray;
+    testFix(trips, AT + 21 * MINUTE, 7);
+    expect(ghostBucket(trip)).toBe('moved');
+  });
+
   it('matches the first stop ID or code, including one minute at either end, and PABT only for trips that leave PABT', () => {
     const trips = planned(), returnTrip = trips[`synthetic-return@${date}`]!;
     const trip = trips[instance]!;
