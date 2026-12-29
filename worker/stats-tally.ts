@@ -263,14 +263,16 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
       const previous = fixes.get(id);
       // The main feed names no route for a bus between trips: for those minutes the bus keeps the route the list gave it.
       const place = { ...fix, at: seenAt, ...(ownTimes && { own: true }), route: isFleetRoute(route) ? route : ownTimes ? previous?.route : undefined };
-      if (!ownTimes) followOnList(id, isRailLocation(route, id) ? railFixes.get(id) : previous, place, at);
       if (isRailLocation(route, id)) {
         const held = railFixes.get(id);
+        if (!ownTimes && held?.at !== at) followOnList(id, held, place, at);
         if (!held || seenAt > held.at) railFixes.set(id, { ...place, was: placesBefore(held, seenAt) });
         continue;
       }
+      // The list names some vehicles twice: only the first row of an answer counts, here and for a car just above.
       if (seen.has(id)) continue;
       seen.add(id);
+      if (!ownTimes) followOnList(id, previous, place, at);
       const load = secondFeedLoad(row.VehiclePassengerLoad);
       // A report no newer than the place already held never replaces it, so the bus is not put back and no distance is counted twice.
       const newer = !previous || seenAt > previous.at;
@@ -309,11 +311,13 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
   function serialize() {
     // Coordinates, route metadata and the key seed stay outside the public Stats snapshot.
     // The list's earlier places are only for a silent main feed: left out while that has the vehicle's own, they keep the save small.
-    const spare = (id: string) => ownLive(Math.max(sourceAt ?? 0, ownAt ?? 0)) && owns.has(id);
+    const spare = (id: string) => ownLive(newest) && owns.has(id);
     const places = (map: Map<string, Fix>) => [...map].map(([id, fix]) => [id, spare(id) ? { ...fix, was: undefined } : fix] as const).map(([id, f]) => [id, f.lat, f.lon, f.at,
       ...(f.was ? [f.route ?? null, f.load ?? null, f.own ? 1 : 0, f.was] : f.own ? [f.route ?? null, f.load ?? null, 1] : f.load ? [f.route ?? null, f.load] : f.route ? [f.route] : [])]);
+    // A vehicle silent for longer than the map shows one is kept only so the list cannot bring it back: where it came from is never served again.
+    const newest = Math.max(sourceAt ?? 0, ownAt ?? 0);
     return JSON.stringify({ public: snapshot(sourceAt ?? now), pending, fixes: places(fixes), fleetSeed, ...(fromMain && { fromMain }),
-      ownAt, owns: owns.size ? [...owns].map(([id, { lat, lon, at, route, was }]) => [id, lat, lon, at, route ?? null, ...(was ? [was] : [])]) : undefined,
+      ownAt, owns: owns.size ? [...owns].map(([id, { lat, lon, at, route, was }]) => [id, lat, lon, at, route ?? null, ...(was && newest - at <= FLEET_MAX_AGE_MS ? [was] : [])]) : undefined,
       railFixes: railFixes.size ? places(railFixes) : undefined,
       private: byKey(STATS_REGIONS, key => {
         const r = regions[key];

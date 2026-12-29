@@ -320,7 +320,9 @@ it.each([['at speed', 0.002, false], ['in slow traffic', 0.0002, false], ['with 
     // The feed goes on answering, without this bus. The list first repeats it, then has it driving on, then repeats again.
     const step = (i: number, lon: number) => {
       const at = noon + i * 30_000;
-      tally.addOwnPlaces([own(0.5, at - 5_000, '61999')], at - 1_000); tally.addVehicleRows([bus(busId, lon, 0.234567, ' 165 ')], at);
+      tally.addOwnPlaces([own(0.5, at - 5_000, '61999')], at - 1_000);
+      // The list names some buses twice in one answer: the first row counts (Neon on #706).
+      tally.addVehicleRows([bus(busId, lon, 0.234567, ' 165 '), bus(busId, 0.3, 0.234567, ' 165 ')], at);
       if (restarts) { const saved = tally.serialize(); tally = createStatsTally({ now: at }); expect(tally.restore(saved, at)).toBe(true); }
     };
     step(1, 0.1); expect(bused(noon + 30_000)).toMatchObject([{ lon: 0.1, at: noon - 5_000 }]);
@@ -365,6 +367,10 @@ it('keeps the main feed places through a save, and leaves out one that cannot be
   const saved = tally.serialize(), wake = (json: string) => { const t = createStatsTally({ now }); expect(t.restore(json, now)).toBe(true); return t.fleet2(now, undefined, undefined, true); };
   expect(wake(saved)).toEqual(tally.fleet2(now, undefined, undefined, true));
   const broken = JSON.parse(saved);
+  expect(broken.owns[0]).toHaveLength(6);
+  // Once it is silent for longer than the map shows a bus, the save drops where it came from, and stays small.
+  tally.addOwnPlaces([own(0.5, noon + 170_000, '61999')], noon + 175_000);
+  expect(JSON.parse(tally.serialize()).owns[0]).toHaveLength(5);
   broken.owns[0][1] = 95;
   expect(wake(JSON.stringify(broken))!.vehicles.find(v => v.kind === 'bus')).toMatchObject({ lon: 0.1, at: noon });
 });
