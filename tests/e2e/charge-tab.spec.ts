@@ -126,10 +126,13 @@ test('an old price is marked on the card, and ChargePoint and Tesla cards link t
   await expect(old.getByRole('link', { name: live })).toBeHidden(); // under Details, so Send to Tesla stays the one button
   await old.locator('summary').click();
   await expect(old.getByRole('link', { name: live })).toHaveAttribute('href', 'https://driver.chargepoint.com/mapCenter/40.91/-74.05/18');
-  // Small, and side by side with Mark not available.
-  const [price, mark] = await Promise.all([old.getByRole('link', { name: live }), old.getByRole('button', { name: s.markOff })].map(async pill => (await pill.boundingBox())!));
-  expect(price!.y).toBeCloseTo(mark!.y, 0);
-  expect(price!.height).toBeLessThan(34);
+  // Small, and all three on one line, on narrow phones too.
+  const three = [old.getByRole('link', { name: live }), old.getByRole('button', { name: s.markOff }), old.getByRole('button', { name: s.editPrice })];
+  for (const width of [390, 360]) {
+    await page.setViewportSize({ width, height: 820 });
+    const pills = await Promise.all(three.map(async pill => (await pill.boundingBox())!));
+    for (const { y, height } of pills) { expect(y).toBeCloseTo(pills[0]!.y, 0); expect(height).toBeLessThan(34); }
+  }
   await recent.locator('summary').click();
   await expect(recent.getByRole('link')).toHaveCount(2);
   const tesla = cards(page).filter({ has: page.getByRole('heading', { name: 'Tesla', exact: true }) }); // every card says Send to Tesla
@@ -210,7 +213,7 @@ test('takes a price you saw, with several by hour and its fees, into the shared 
   const field = box('Electricity price'), units = (of: string) => card.getByRole('radiogroup', { name: s.chargedPer(of), exact: true });
   await expect(card).toContainText('Price not listed');
   await card.locator('summary').click();
-  await card.getByRole('button', { name: s.enterYours }).click();
+  await card.getByRole('button', { name: s.editPrice }).click();
   await expect(field).toBeFocused();
   await button('Save').click();
   await expect(card).toContainText(s.needsPower);
@@ -247,12 +250,12 @@ test('takes a price you saw, with several by hour and its fees, into the shared 
   const saved = { power: [{ rate: 0.2, unit: 'kWh', hours: ['06:00', '20:00'] }, { rate: 6, unit: 'hour', hours: ['20:00', '06:00'] }], session: [{ rate: 0.02, unit: 'min' }], connect: 0.99 };
   expect(changes).toEqual([{ key: KEY, id: 'made-up-3', price: saved }]);
   expect((await companies(page)).at(-1)).toBe('Placeholder Electric Vehicle Network'); // it stays put, still open
-  await expect(card.getByRole('button', { name: s.changeYours })).toBeFocused();
+  await expect(card.getByRole('button', { name: s.editPrice })).toBeFocused();
   // The next list puts it where it belongs, for everyone signed in.
   await openAgain(page);
   await expect(cards(page).first()).toContainText('Placeholder Electric Vehicle Network');
   await card.locator('summary').click();
-  await card.getByRole('button', { name: s.changeYours }).click();
+  await card.getByRole('button', { name: s.editPrice }).click();
   await expect(field).toHaveValue('0.20');
   await expect(box('Electricity 2 price')).toHaveValue('6.00');
   await expect(units('Electricity 2').getByRole('radio', { name: 'hour' })).toBeChecked();
@@ -269,7 +272,7 @@ test('a price that doesn’t save says so and keeps what was typed', async ({ pa
   const { reply } = await openCharge(page);
   const card = cards(page).first(), field = card.getByLabel('Electricity price', { exact: true }), save = card.getByRole('button', { name: s.save, exact: true });
   await card.locator('summary').click();
-  await card.getByRole('button', { name: s.enterYours }).click();
+  await card.getByRole('button', { name: s.editPrice }).click();
   await field.fill('0.23');
   for (const [status, words] of [[503, s.failedSave], [429, s.busySave]] as const) {
     reply.change = status;
@@ -379,7 +382,7 @@ test('a ChargePoint account halves its fee on every card, on this phone', async 
   await openAgain(page);
   await card.locator('summary').click();
   await expect(card.locator('.charge-lines')).toContainText('Connection fee$0.49');
-  await card.getByRole('button', { name: s.enterYours }).click();
+  await card.getByRole('button', { name: s.editPrice }).click();
   await expect(card.getByLabel(`${s.connection} ${s.withAccount}`)).toHaveAttribute('placeholder', '0.49');
 });
 
@@ -393,7 +396,7 @@ test('asks first: sign in with Google, or go on as a guest, who sees public pric
   await expect(cards(page)).toHaveCount(3);
   await expect(page.locator('.charge-list')).not.toContainText('$0.11');
   await cards(page).first().locator('summary').click();
-  await expect(page.getByRole('button', { name: s.enterYours })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: s.editPrice })).toHaveCount(0);
   await expect(page.getByRole('button', { name: s.markOff })).toHaveCount(0);
   // Remembered, and changed under the gear.
   await openAgain(page);
@@ -458,7 +461,7 @@ test('a slow save never covers a newer price from another phone', async ({ page 
   });
   const card = cards(page).filter({ hasText: 'Placeholder' });
   await card.locator('summary').click();
-  await card.getByRole('button', { name: s.enterYours }).click();
+  await card.getByRole('button', { name: s.editPrice }).click();
   await card.getByRole('textbox').first().fill('0.33');
   await card.getByRole('button', { name: s.save, exact: true }).click();
   await expect.poll(() => mine['made-up-3']?.power[0]!.rate).toBe(0.33);
@@ -515,7 +518,7 @@ for (const theme of ['light', 'dark']) test(`fits a narrow phone and enlarged te
   await cards(page).first().locator('summary').click(); // an old price, with its link open
   const point = cards(page).filter({ hasText: 'ChargePoint' }).first(); // the longest form there is
   if (!await point.locator('details').evaluate(d => (d as HTMLDetailsElement).open)) await point.locator('summary').click();
-  await point.getByRole('button', { name: s.enterYours }).click();
+  await point.getByRole('button', { name: s.editPrice }).click();
   await point.getByRole('button', { name: `${s.addHours}: Electricity` }).click();
   for (const box of await point.locator('input[type=time]').all()) await box.fill('20:00');
   await page.locator('.charge-gear').click();

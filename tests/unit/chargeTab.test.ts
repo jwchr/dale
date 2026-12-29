@@ -98,6 +98,7 @@ it('puts a price you saw first, with the list’s fees where you typed none', ()
   expect(says(mine({ price: 0.5, perMin: 0.2 }, kwh(0.4, { session: [{ rate: 0, unit: 'min' }] })))).toEqual(['$0.40/kWh', '$0.40/kWh', 'None listed', 'None']);
   expect(says(mine({ price: null, perMin: 0.3 }, kwh(0.4)))[0]).toBe('$0.40/kWh'); // that was its price, not a fee
   expect(says(mine({ price: null, seen: '' }, kwh(0)))).toEqual(['Free', 'Free', 'None listed', 'None listed']);
+  expect(costNow(charger(1, { price: null, perMin: 0 }), now)).toMatchObject({ big: 'Free', rank: 0 }); // listed by the minute, at nothing
   // Typing the electricity alone never hides that there may be a fee for time.
   expect(says(mine({ tags: ['Time fees possible'] }, kwh(0.4)))[3]).toBe('Not listed, may apply');
   expect(mine({ closed: true }, kwh(0.4)).rank).toBe(Infinity);

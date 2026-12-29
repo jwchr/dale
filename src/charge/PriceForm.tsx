@@ -61,9 +61,8 @@ export function PriceForm({ station, yours, save, beside }: { station: Charger; 
     <button type="button" className="charge-pill" data-box={`${name}-add`} aria-disabled={text[name].length >= MOST_PARTS} aria-label={`${s.addHours}: ${TITLE[name]}`} onClick={() => { if (text[name].length < MOST_PARTS) add(name); }}>{s.addHours}</button>
   </fieldset>;
   const fee = (name: 'connect' | 'member', words: string, like?: string) => <label><span aria-hidden="true">$</span><input {...box(name)} {...money} aria-label={`${s.connection} ${words}`} placeholder={like} value={text[name]} onChange={e => setText({ ...text, [name]: e.target.value })} />{words}</label>;
-  const label = yours ? s.changeYours : s.enterYours;
   return <>
-    <div className="charge-acts">{beside}{!open && <button type="button" ref={opener} className="charge-pill" aria-label={`${label}: ${station.company}, ${station.street}`} onClick={start}>{label}</button>}</div>
+    <div className="charge-acts">{beside}{!open && <button type="button" ref={opener} className="charge-pill" aria-label={`${s.editPrice}: ${station.company}, ${station.street}`} onClick={start}>{s.edit}</button>}</div>
     {open && <form ref={form} className="charge-mine" onSubmit={submit} noValidate>
       {part('power')}
       <fieldset><legend>{s.connection}</legend>{point ? <>{fee('connect', s.noAccount, '0.99')}{fee('member', s.withAccount, '0.49')}</> : fee('connect', s.flatFee)}</fieldset>

@@ -34,8 +34,10 @@
 .charge-lines dt { color: var(--muted); }
 .charge-lines dd { margin: 0; font-weight: 650; overflow-wrap: anywhere; }
 /* What a rider can do with a place, under Details. Small to look at; the clear edge around each keeps it easy to tap. */
-.charge-acts { display: flex; flex-wrap: wrap; gap: 16px 6px; margin-block: 8px 16px; }
-.charge-tab .charge-pill { position: relative; display: inline-flex; align-items: center; flex: none; max-inline-size: 100%; min-block-size: 28px; margin: 0; padding: 3px 9px; border: 0; border-radius: 14px; box-shadow: none; background: #0057a8; color: #fff; font-size: .8125rem; font-weight: 650; line-height: 1.2; text-align: start; text-decoration: none; }
+.charge-acts { display: flex; flex-wrap: wrap; gap: 16px 5px; margin-block: 8px 16px; }
+.charge-tab .charge-pill { position: relative; display: inline-flex; align-items: center; flex: none; max-inline-size: 100%; min-block-size: 28px; margin: 0; padding: 3px 11px; border: 0; border-radius: 14px; box-shadow: none; background: #0057a8; color: #fff; font-size: .8125rem; font-weight: 650; line-height: 1.2; text-align: start; text-decoration: none; }
+/* All three on one line on any phone. Text a reader made larger stays large and may take a second line. */
+.charge-tab .charge-acts .charge-pill { padding-inline: 7px; font-size: max(.6875rem, min(.8125rem, 3.65cqi)); }
 .charge-tab .charge-pill::after { content: ''; position: absolute; inset: -8px 0; }
 .charge-tab .charge-pill[aria-disabled='true'] { opacity: .5; }
 /* Places marked as not available: the line left where a card was, and the list of them under the gear. */
@@ -109,7 +111,6 @@
   .charge-hours label { gap: 3px; }
   .charge-hours input { padding-inline: 2px; letter-spacing: -.02em; }
   .charge-tab .charge-pill { padding-inline: 7px; font-size: .75rem; letter-spacing: -.015em; }
-  .charge-acts { column-gap: 6px; }
 }
 @container charge (inline-size < 16rem) {
   .charge-lines { grid-template-columns: 1fr; gap: 0; }
