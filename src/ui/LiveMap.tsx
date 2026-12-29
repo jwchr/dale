@@ -15,7 +15,7 @@ import type { Dataset } from '../domain/types';
 import type { EarthScene } from '../earth/earthScene';
 import type { Lang } from './i18n';
 import { liveMapStrings } from './liveMapStrings';
-import { BUILDINGS, BUILDINGS_UNDER_PHOTO, CLOSE_ZOOM, drawSign, enlarged, loadPhoto, photoAt, photoSource, REAL_SIZE, signLayer, withPhoto } from './liveMapUpClose';
+import { BUILDINGS, BUILDINGS_UNDER_PHOTO, CLOSE_ZOOM, drawSign, enlarged, loadPhoto, photoAt, photoSource, REAL_SIZE, signImage, signLayer, withPhoto } from './liveMapUpClose';
 import { isFatalMapError } from './mapErrors';
 import { mapGlyphs } from './mapGlyphs';
 import { ensureMapProtocol, resetMapProtocol } from './mapProtocol';
@@ -436,10 +436,11 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
     const m = map.current;
     if (!m || failed) return;
     const paint = () => {
-      // The followed one keeps a thicker ring from afar; up close its sign is drawn over every other sign.
+      // The followed one keeps a thicker ring from afar; up close its sign is bigger, framed in gold and drawn over every other sign.
       const mine: ExpressionSpecification = ['==', ['get', 'key'], picked?.key ?? ''];
       m.setPaintProperty('fleet-dots', 'circle-stroke-width', ['case', mine, 4, 1.5]);
       m.setLayoutProperty('fleet-signs', 'symbol-sort-key', ['case', mine, 1, 0]);
+      m.setLayoutProperty('fleet-signs', 'icon-image', signImage(picked?.key));
     };
     // isStyleLoaded() is false whenever tiles are still arriving (always, right after the camera moves to a bus), so ask for the
     // layer itself. Without it the style is still to come, and one waiting paint is dropped when another bus is picked.
@@ -500,7 +501,8 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
       </div>}
       {credits !== undefined && <p className="live-map-google"><span className="live-map-google-name">Google Maps</span> {credits}</p>}
       <p className="small live-map-count" role="status">{state === 'loading' ? s.loading : fresh.length && packet
-        ? s.counts(counts, [...new Set(Object.values(packet.sources).map(({ source }) => sourceName(source)))].join(', '),
+        // The followed one's card already names its source and age, and the whole state's count says nothing about it.
+        ? picked ? s.estimate : s.counts(counts, [...new Set(Object.values(packet.sources).map(({ source }) => sourceName(source)))].join(', '),
           formatTime12(Math.max(...fresh.map(vehicle => vehicle.at)), 'America/New_York', lang))
           + ` ${s.estimate}`
         : s.none}</p>

@@ -1,6 +1,6 @@
 import type { LayerSpecification } from 'maplibre-gl';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CLOSE_ZOOM, drawSign, enlarged, loadPhoto, metersPerPixel, photoAt, photoLayer, photoSource, SHORTEST, signLayer, withPhoto } from '../../src/ui/liveMapUpClose';
+import { CLOSE_ZOOM, drawSign, enlarged, loadPhoto, metersPerPixel, photoAt, photoLayer, photoSource, SHORTEST, signImage, signLayer, signName, withPhoto } from '../../src/ui/liveMapUpClose';
 
 describe('the live map up close (D138)', () => {
   it('draws a bus its real size as soon as that can be seen, and never shorter than it can be found', () => {
@@ -25,6 +25,12 @@ describe('the live map up close (D138)', () => {
   it('asks the state for photos only up close, and stands the signs only there', () => {
     expect([photoSource.minzoom, photoLayer.minzoom, signLayer.minzoom]).toEqual([CLOSE_ZOOM, CLOSE_ZOOM, CLOSE_ZOOM]);
     expect(photoSource.attribution).toContain('NJ Office of GIS');
+  });
+  it('names the followed one\'s sign apart from the rest, the same way on the flat map and in Google\'s scene', () => {
+    const bus = { color: '#111111', ink: '#ffffff', route: '165' };
+    expect(signName(bus)).toBe('sign|#111111|#ffffff|165');
+    expect(signName({ ...bus, mine: true })).toBe('mysign|#111111|#ffffff|165');
+    expect(JSON.stringify(signImage('mock-mid'))).toContain('["case",["==",["get","key"],"mock-mid"],"mysign","sign"]');
   });
   it('draws only a sign it was asked for', () => {
     expect(drawSign('townspot', 2)).toBeUndefined();

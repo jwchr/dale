@@ -148,15 +148,14 @@ for (const back of [true, false])
     await expect(map).not.toHaveClass(/live-map-earth/);
   });
 
-test('a bus that starts on another route gets its new sign in Google\'s scene', async ({ page }) => {
+test('the followed bus has a gold-framed sign in Google\'s scene, and a new one when it starts on another route', async ({ page }) => {
   const { map, canvas, picked, follow, bus } = await openMap(page);
   await follow();
   await expect(map).toHaveAttribute('data-earth', 'shown', { timeout: 40_000 });
   const { x, y, width, height } = (await canvas.boundingBox())!, clip = { x: x + width / 2 - 100, y: y + height / 2 - 220, width: 200, height: 280 };
-  /** How many pixels over the bus wear the color of its route, taken from the panel's own badge. */
-  const inRouteColor = async () => {
-    const color = await page.locator('.live-map-badge').evaluate(badge => getComputedStyle(badge).backgroundColor.match(/\d+/g)!.map(Number));
-    return page.evaluate(async ({ png, color }) => {
+  /** How many pixels over the bus wear this color. */
+  const wearing = async (color: number[]) =>
+    page.evaluate(async ({ png, color }) => {
       const picture = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob()), paper = new OffscreenCanvas(picture.width, picture.height).getContext('2d')!;
       paper.drawImage(picture, 0, 0);
       const { data } = paper.getImageData(0, 0, picture.width, picture.height);
@@ -164,11 +163,20 @@ test('a bus that starts on another route gets its new sign in Google\'s scene', 
       for (let i = 0; i < data.length; i += 4) if ([0, 1, 2].every(k => Math.abs(data[i + k]! - color[k]!) < 12)) count++;
       return count;
     }, { png: (await page.screenshot({ clip })).toString('base64'), color });
-  };
+  /** The color of its route, taken from the panel's own badge. */
+  const inRouteColor = async () => wearing(await page.locator('.live-map-badge').evaluate(badge => getComputedStyle(badge).backgroundColor.match(/\d+/g)!.map(Number)));
+  const gold = () => wearing([255, 201, 40]);
   await expect.poll(inRouteColor, { timeout: 20_000 }).toBeGreaterThan(300);
+  expect(await gold()).toBeGreaterThan(100);
+  await expect(page.locator('.live-map-count')).toHaveText(liveMapStrings.en.estimate);
   bus.route = '190'; bus.at += 2000;
   await expect(picked).toHaveText(/^Bus 190 /, { timeout: 40_000 });
   await expect.poll(inRouteColor, { timeout: 10_000 }).toBeGreaterThan(300);
+  expect(await gold()).toBeGreaterThan(100);
+  // Let go, it is one of the others again, and the whole count is back.
+  await page.getByRole('button', { name: liveMapStrings.en.stop, exact: true }).click();
+  await expect(page.locator('.live-map-count')).toContainText('1 bus live');
+  await expect.poll(gold, { timeout: 10_000 }).toBe(0);
 });
 
 test('after a failed opening, the next tap on a bus asks again', async ({ page }) => {
