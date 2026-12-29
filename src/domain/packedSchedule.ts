@@ -42,6 +42,9 @@ export function packSchedule(ds: Dataset, version: string): PackedSchedule {
   return { v: 1, version, schedule: { ...ds, trips: [] }, services, runs, trips: out, more };
 }
 
+/** Whether a saved schedule is this small kind, by the list only it has. */
+export const isPacked = (value: unknown): boolean => !!value && typeof value === 'object' && 'runs' in value;
+
 /** Throws on anything that is not a packed schedule. The result still goes through `parseDataset`, like any schedule. */
 export function unpackSchedule(value: unknown): { raw: unknown; version: string } {
   const packed = value as PackedSchedule, columns = packed?.trips;

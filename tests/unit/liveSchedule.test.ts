@@ -470,7 +470,7 @@ it('opens from the small schedule alone, keeps it as the one saved copy, and ope
   const first = await loadLiveSchedule(api, signal);
   expect(first).toEqual({ ds: dataset, checkedAt: now });
   expect(fetchMock).not.toHaveBeenCalled();
-  expect([...entries.keys()]).toEqual([smallUrl]);
+  expect([...entries.keys()]).toEqual([scheduleUrl]);
   fetchMock.mockResolvedValueOnce(Response.json({ v: 1, version }));
   expect(await loadLiveSchedule(api, signal)).toEqual({ ds: dataset, savedAt: now, checkedAt: now });
   expect(smallMock).toHaveBeenCalledTimes(1);
@@ -485,4 +485,19 @@ it.each([['cut short', small.slice(0, -40)], ['of another kind', '{"v":2}'], ['w
   const opened = await loadLiveSchedule(api, new AbortController().signal);
   expect(opened).toEqual({ ds: dataset, checkedAt: now });
   expect([...entries.keys()]).toEqual([scheduleUrl]);
+});
+
+it('leaves a saved timetable when two tabs save the two kinds at the same moment', async () => {
+  // Tab A gets the small one, tab B only the full one; both finish writing before either goes on.
+  smallMock.mockResolvedValueOnce(new Response(small)).mockResolvedValueOnce(new Response('Not found', { status: 404 }));
+  fetchMock.mockResolvedValueOnce(new Response(body));
+  let writes = 0, both!: () => void;
+  const written = new Promise<void>(resolve => { both = resolve; }), put = cache.put.getMockImplementation()!;
+  cache.put.mockImplementation(async (...args: Parameters<typeof put>) => { await put(...args); if (++writes === 2) both(); await written; });
+  try {
+    await Promise.all([loadLiveSchedule(api, new AbortController().signal), loadLiveSchedule(api, new AbortController().signal)]);
+  } finally { cache.put.mockImplementation(put); }
+  expect([...entries.keys()]).toEqual([scheduleUrl]);
+  fetchMock.mockRejectedValueOnce(new TypeError('offline'));
+  expect(await loadLiveSchedule(api, new AbortController().signal)).toMatchObject({ ds: dataset, fromCache: true });
 });

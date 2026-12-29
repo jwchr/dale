@@ -1,6 +1,6 @@
 import { parseDataset } from '../domain/dataset';
 import { withHolidayCorrections } from '../domain/holidayCorrections';
-import { unpackSchedule } from '../domain/packedSchedule';
+import { isPacked, unpackSchedule } from '../domain/packedSchedule';
 import type { Dataset } from '../domain/types';
 import { sha256Hex } from './sha256';
 
@@ -86,9 +86,9 @@ export async function loadLiveSchedule(api: string | undefined, signal: AbortSig
   };
   let cache: Cache | undefined;
   const readSaved = async () => {
-    const small = await cache!.match(smallUrl), copy = small ?? await cache!.match(fullUrl);
+    const copy = await cache!.match(fullUrl);
     if (!copy) return undefined;
-    const body: unknown = await copy.json(), ds = validate(small ? unpackSchedule(body).raw : body), at = Number(copy.headers.get('x-arriba-saved-at'));
+    const body: unknown = await copy.json(), ds = validate(isPacked(body) ? unpackSchedule(body).raw : body), at = Number(copy.headers.get('x-arriba-saved-at'));
     return { saved: { ds, ...(Number.isFinite(at) && at > 0 ? { savedAt: at } : {}) }, version: copy.headers.get(VERSION_HEADER) };
   };
   let saved: { ds: Dataset; savedAt?: number } | undefined;
@@ -104,7 +104,7 @@ export async function loadLiveSchedule(api: string | undefined, signal: AbortSig
     if (!response.ok) throw new Error('Schedule unavailable');
     const text = await response.text(), { raw, version } = unpackSchedule(JSON.parse(text));
     signal.throwIfAborted();
-    return { ds: validate(raw), checkedAt: Date.now(), text, version, url: smallUrl };
+    return { ds: validate(raw), checkedAt: Date.now(), text, version };
   };
   const downloadFull = async (signal: AbortSignal) => {
     signal.throwIfAborted();
@@ -117,21 +117,20 @@ export async function loadLiveSchedule(api: string | undefined, signal: AbortSig
     // Hash only a schedule that passed checks. A foreground load can use and save it even without crypto.subtle.
     const version = await sha256Hex(text).catch(() => undefined);
     signal.throwIfAborted();
-    return { ds, checkedAt, text, version, url: fullUrl };
+    return { ds, checkedAt, text, version };
   };
-  const download = async (signal: AbortSignal): Promise<{ ds: Dataset; checkedAt: number; text: string; version: string | undefined; url: string }> => {
+  const download = async (signal: AbortSignal): Promise<{ ds: Dataset; checkedAt: number; text: string; version: string | undefined }> => {
     signal.throwIfAborted();
     return downloadSmall(signal).catch(() => downloadFull(signal));
   };
   /** False when this phone would not keep it (full, or storage blocked): the rider is told, since a later opening would miss it. */
-  const save = async ({ text, version, url }: Pick<Awaited<ReturnType<typeof download>>, 'text' | 'version' | 'url'>): Promise<boolean> => {
+  const save = async ({ text, version }: Pick<Awaited<ReturnType<typeof download>>, 'text' | 'version'>): Promise<boolean> => {
     if (!cache) return false;
     try {
-      await cache.put(url, new Response(text, { headers: {
+      // One saved copy, small or full, under one address: two tabs saving at once can never leave none (CodeRabbit, #704).
+      await cache.put(fullUrl, new Response(text, { headers: {
         'content-type': 'application/json', 'x-arriba-saved-at': String(Date.now()), ...(version ? { [VERSION_HEADER]: version } : {}),
       } }));
-      // One saved copy: an older one of the other kind must never be the one a later opening finds.
-      await cache.delete(url === smallUrl ? fullUrl : smallUrl);
       return true;
     } catch { return false; }
   };
