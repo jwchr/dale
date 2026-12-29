@@ -198,6 +198,7 @@ test('buses keep driving on a phone set to less motion', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.addInitScript(() => localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang: 'en', skin: 'household', tourSeen: true })));
   await page.route('**/*', route => new URL(route.request().url()).hostname === 'localhost' ? route.fallback() : route.abort());
+  // The one check here on the running clock: a pinned ?now= holds every estimate still.
   const at = Date.now() - 5_000;
   const start: FleetPacket2 = { v: 2, receivedAt: at, sources: { bus: { source: 'NJ Transit BUSDV2', sourceAt: at } },
     vehicles: [{ key: 'mock-mid', kind: 'bus', route: '165', lat: 40.89, lon: -74.05, at, was: [[40.882, -74.05, at - 60_000], [40.886, -74.05, at - 30_000]] }] };
@@ -214,6 +215,11 @@ test('buses keep driving on a phone set to less motion', async ({ page }) => {
     const one = await page.screenshot({ clip: corner }); await page.waitForTimeout(700);
     expect(one.equals(await page.screenshot({ clip: corner }))).toBe(true);
   }).toPass({ timeout: 20_000 });
-  const before = await page.screenshot({ clip: mid }); await page.waitForTimeout(1500);
-  expect(before.equals(await page.screenshot({ clip: mid }))).toBe(false);
+  // A late tile could change one picture. Only a driving bus changes every one of them.
+  let last = await page.screenshot({ clip: mid });
+  for (let i = 0; i < 4; i++) {
+    await page.waitForTimeout(900);
+    const next = await page.screenshot({ clip: mid });
+    expect(next.equals(last), `picture ${i + 1} is the same as the one before`).toBe(false); last = next;
+  }
 });
