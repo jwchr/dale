@@ -1498,6 +1498,43 @@ describe('Ghost rollup round five', () => {
     expect([...available.keys()].some(key => key.includes('/busdv-poll/') && key.endsWith('.json.gz'))).toBe(true);
   });
 
+  it('one board with no answer is asked again and is not a gap in the count; the round goes on', async () => {
+    const ds = schedule(), { storage } = sqlite(), { bucket } = fakeR2(), busDv = newBusDvState(), nextStop = 'SYNTH_NEXT_BOARD';
+    busDv.locations = [STOP, nextStop, 'SYNTH_LAST_BOARD'];
+    busDv.pabtAskedAt = AT;
+    busDv.token = { value: 'synthetic-busdv-token', mintedAt: AT - MINUTE };
+    await storage.put('state-v1', { transportVersion: 2, feedVersion: ds.meta.feedVersion, authAt: AT, pollAt: 0,
+      token: { value: 'synthetic-g2-token', expiresAt: AT + 60 * MINUTE }, rawArchive: newRawArchiveState(), busDv,
+      ghostBoardHealth: { since: AT - 2 * 60 * MINUTE, samplingSince: AT - 2 * 60 * MINUTE, failures: [], rawCollector: true } });
+    let now = AT;
+    const boards: string[] = [];
+    const fetchImpl = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (String(url).endsWith('/getBusDV')) {
+        boards.push(String((init?.body as FormData).get('stop')));
+        return boards.length === 1 ? new Response('', { status: 503 }) : Response.json({ DVTrip: [] });
+      }
+      if (String(url).includes('/BUSDV2/')) return Response.json([]);
+      const packet = bindings.transit_realtime.FeedMessage.encode({ header: { gtfsRealtimeVersion: '2.0', timestamp: now / 1000 } }).finish();
+      return new Response(new Uint8Array(packet));
+    });
+    const Feed = createFeedClass(ds, fetchImpl, () => now);
+    const feed = new Feed({ storage, blockConcurrencyWhile: fn => fn() }, { NJT_API_USERNAME: 'synthetic-user',
+      NJT_API_PASSWORD: 'synthetic-password', HISTORY_COLLECTION: 'enabled', HISTORY_ARCHIVE: bucket, TRANSIT_TROUBLE: 'on',
+      BUSDV_RAW: 'enabled', RAW_ARCHIVE: 'enabled', FEED: { idFromName: () => 'synthetic', get: () => feed } });
+    type SavedPoll = { busDv: BusDvState; ghostBoardHealth: { failures: [number, number][] }; feedFailures?: unknown };
+    await feed.alarm();
+    const first = structuredClone((await storage.get<SavedPoll>('state-v1'))!);
+    expect(boards).toEqual([STOP]);
+    expect(first.busDv.boardAgain).toBe(STOP);
+    expect(first.ghostBoardHealth.failures).toEqual([]);
+    now += MINUTE;
+    await feed.alarm();
+    const second = (await storage.get<SavedPoll>('state-v1'))!;
+    expect(boards.filter(stop => stop === STOP)).toHaveLength(2);
+    expect(second.busDv.boardAgain).toBeUndefined();
+    expect(second.ghostBoardHealth.failures).toEqual([]);
+  });
+
   it('CR6-4 recovers an in-flight board gap from the halfway positions checkpoint', async () => {
     const ds = schedule(), { storage } = sqlite(), { bucket, available } = fakeR2();
     const busDv = newBusDvState(), nextStop = 'SYNTH_NEXT_BOARD';

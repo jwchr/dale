@@ -133,6 +133,62 @@ describe('BUSDV2 private raw archive', () => {
     expect(JSON.stringify(entries(r))).not.toContain('upstream details');
   });
 
+  it('asks a board that gave no answer once more at the next poll, without moving the round of boards', async () => {
+    const down = (stop: string, times: number) => {
+      let left = times;
+      return (c: Call) => c.fields.stop === stop && left-- > 0 ? new Response('', { status: 503 }) : Response.json({ DVTrip: [] });
+    };
+    /** Every board asked, poll by poll, over 20 polls. */
+    const asked = async (answer: Answer) => {
+      const h = harness(12); h.answers.getBusDV = answer;
+      const polls: string[][] = [];
+      for (let n = 0; n < 20; n++) {
+        h.time(NOW + n * 42_000); const from = h.calls.length; await h.run();
+        polls.push(h.calls.slice(from).filter(c => c.method === 'getBusDV').map(c => c.fields.stop!));
+      }
+      return polls;
+    };
+    const usual = await asked(() => Response.json({ DVTrip: [] }));
+    const at = usual.findIndex(p => p.some(stop => stop !== 'PABT')), stop = usual[at]!.find(v => v !== 'PABT')!;
+    const extra = (polls: string[][]) => polls.map((p, n) => p.length - usual[n]!.length);
+    const once = usual.map((_, n) => n === at + 1 ? 1 : 0);
+    for (const times of [1, 2]) {
+      const polls = await asked(down(stop, times));
+      expect(polls[at + 1]).toEqual([...usual[at + 1]!, stop]);
+      expect(extra(polls)).toEqual(once); // asked again once, and never a third time in a row
+      expect(polls.map((p, n) => n === at + 1 ? p.slice(0, -1) : p)).toEqual(usual); // the round goes on as if nothing happened
+    }
+  });
+
+  it('keeps the next ask for the board of the round when Port Authority fails with it, and adds none after a rate limit (Neon on #694)', async () => {
+    const ok = () => Response.json({ DVTrip: [] }), h = harness(12);
+    /** The boards asked in poll `n`, answered by `answer`. */
+    const poll = async (n: number, answer: Answer = ok) => {
+      h.answers.getBusDV = answer; h.time(NOW + n * 42_000);
+      const from = h.calls.length; await h.run();
+      return h.calls.slice(from).filter(c => c.method === 'getBusDV').map(c => c.fields.stop!);
+    };
+    // Port Authority's answer fails last, so its failure is the later of the two.
+    const down: Answer = async c => { if (c.fields.stop === 'PABT') await new Promise(done => setTimeout(done, 5)); return new Response('', { status: 503 }); };
+    const twin = harness(12); twin.answers.getBusDV = ok;
+    let at = 0, lost: string | undefined;
+    for (; at < 20 && !lost; at++) {
+      // The same polls on a healthy night say when both are asked at once.
+      twin.time(NOW + at * 42_000); const from = twin.calls.length; await twin.run();
+      const both = twin.calls.slice(from).filter(c => c.method === 'getBusDV').map(c => c.fields.stop!);
+      if (both.includes('PABT')) lost = both.find(stop => stop !== 'PABT');
+      expect(await poll(at, lost ? down : ok)).toEqual(both);
+    }
+    expect(lost).toBeDefined();
+    expect(await poll(at++)).toContain(lost);
+
+    for (let limited = false; at < 40 && !limited; at++) {
+      await poll(at, c => { if (c.fields.stop === 'PABT') return ok(); limited = true; return new Response('', { status: 429 }); });
+    }
+    expect(h.state.pauseUntil).toBeGreaterThan(NOW + at * 42_000);
+    expect(h.state.boardAgain).toBeUndefined();
+  });
+
   it('retains failure-only bundles when every data request fails', async () => {
     const h = harness();
     for (const method of ['getVehicleLocations', 'getBusDV', 'getLocations', 'getBusRoutes']) h.answers[method] = () => new Response('', { status: 503 });

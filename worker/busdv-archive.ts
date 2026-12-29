@@ -77,6 +77,8 @@ export interface BusDvState {
   coverage?: Partial<Record<Mode, BusDvCoverage>>;
   /** Route 165 trips seen on boards and waiting for their stop list; `seen` keeps each trip to one ask a day. */
   trips?: { queue: (TripRef & { at: number })[]; seen: Record<string, number>; hour?: number; count?: number };
+  /** A board whose last ask got no answer: asked once more in the next poll, not a whole rotation later. */
+  boardAgain?: string;
   /** When Port Authority's board was last sent for the gate page. The board itself is kept under its own
    * storage key (PabtBoard), so this state stays small (Neon Nov28 j). */
   pabtAskedAt?: number;
@@ -160,7 +162,9 @@ interface Request { method: Exclude<Method, 'authenticateUser'>; mode?: Mode; st
 export interface BusDvPlan { id: number; at: number; mint: boolean; requests: Request[]; refusal?: BusDvFailureCode;
   boardBudgetPaused?: true;
   /** One call reserved, with the others before I/O, for asking a failed BUS vehicle call once more (Codex on #366). */
-  retrySpare?: boolean }
+  retrySpare?: boolean;
+  /** The board asked once more after an ask with no answer. It is outside the rotation. */
+  again?: string }
 export interface BusDvFailure {
   feed: `busdv-${Method}` | 'busdv-poll'; code: BusDvFailureCode; at: number; mode?: Mode; stop?: string; emptyBody?: true;
 }
@@ -525,7 +529,11 @@ export class BusDvArchive {
     if (pabtDue && pabtAt >= 0) requests.unshift(...requests.splice(pabtAt, 1));
     // The extra ask also leaves the calls reserved for later polls untouched (Greptile on #339).
     else if (pabtDue && remaining - mandatory - boardCount >= 1 && boardShare - boardCount >= 1) requests.unshift({ method: 'getBusDV', stop: 'PABT' });
-    const boardsAsked = requests.filter(r => r.method === 'getBusDV').length;
+    const boards = requests.filter(r => r.method === 'getBusDV').length;
+    const again = s.boardAgain !== undefined && !requests.some(r => r.stop === s.boardAgain)
+      && remaining - mandatory - boards >= 1 && boardShare - boards >= 1 ? s.boardAgain : undefined;
+    if (again) requests.push({ method: 'getBusDV', stop: again });
+    const boardsAsked = boards + Number(!!again);
     // One route 165 stop list a poll, at most four an hour, only in room left after vehicles, daily calls and boards,
     // both this poll's and the ones reserved until the budget horizon (Neon Nov28 d).
     const trips = s.trips ??= { queue: [], seen: {} };
@@ -553,6 +561,7 @@ export class BusDvArchive {
     const retrySpare = requests.some(r => r.method === 'getVehicleLocations' && r.mode === 'BUS')
       && reserveRequests(s.budget, 1, now, BUSDV_REQUEST_LIMIT);
     s.boardFraction = credit - Math.floor(credit);
+    delete s.boardAgain;
     // Only once the requests are reserved, so a refused poll does not delay the next board (Neon Nov28 j).
     if (requests.some(r => r.method === 'getBusDV' && r.stop === 'PABT')) s.pabtAskedAt = now;
     s.cursor = (cursor + boardCount) % locations.length;
@@ -578,7 +587,7 @@ export class BusDvArchive {
     for (const r of requests) if (r.method === 'getLocations' || r.method === 'getBusRoutes') s.tried[`${r.method}:${r.mode!}`] = now;
     const id = ++s.sequence;
     s.pending = { id, at: now, ...(boardsAsked ? { board: true } : {}) };
-    return { id, at: now, mint, requests, ...(retrySpare ? { retrySpare: true } : {}),
+    return { id, at: now, mint, requests, ...(again && { again }), ...(retrySpare ? { retrySpare: true } : {}),
       ...(!boardsAsked && boardShare === 0 ? { boardBudgetPaused: true } : {}) };
   }
 
@@ -650,6 +659,7 @@ export class BusDvArchive {
           // A board that never started is asked first next poll instead of waiting a full rotation.
           // A gate board that never started is due again next poll, so the gate page never waits 2 more minutes (Codex, Greptile on #339).
           if (r.method === 'getBusDV' && r.stop === 'PABT') delete s.pabtAskedAt;
+          else if (r.method === 'getBusDV' && r.stop === plan.again) s.boardAgain = r.stop;
           else if (r.method === 'getBusDV' && unstarted === undefined) unstarted = r.stop;
           notSent++; fail(r, 'timed-out', false); return;
         }
@@ -704,6 +714,9 @@ export class BusDvArchive {
           } catch (error) {
             const code = failureCode(error), empty = error instanceof BusDvEmptyBody;
             fail(r, code, true, empty);
+            // Port Authority's board is due again within 80 seconds anyway, so it never takes another board's place here,
+            // and nothing is added to the first poll after a rate limit (Neon on #694).
+            if (r.method === 'getBusDV' && r.stop !== plan.again && r.stop !== 'PABT' && code !== 'rate-limited') s.boardAgain = r.stop;
             elapsed = this.clock() - started;
             if (attempt >= 2 || !(r.method === 'getVehicleLocations' && r.mode === 'BUS')
               || !(empty || RETRY_CODES.includes(code)) || elapsed >= ARCHIVE_START_MS

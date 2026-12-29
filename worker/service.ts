@@ -1040,7 +1040,8 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
             if (feed === 'busdv-getVehicleLocations' && mode) stream = `busdv-poll/getVehicleLocations:${mode}`;
             if (feed === 'busdv-getLocations' && mode) stream = `busdv-getLocations:${mode}`;
             if (feed === 'busdv-getBusRoutes' && mode) stream = `busdv-getBusRoutes:${mode}`;
-            if (feed === 'busdv-getBusDV') { stream = 'busdv-poll/getBusDV'; this.boardGap(at); }
+            // Not a gap in the missing-bus count by itself: how long a terminal went unread decides that (sampleTerminals, below).
+            if (feed === 'busdv-getBusDV') stream = 'busdv-poll/getBusDV';
             if (feed === 'busdv-getTripStops') stream = 'busdv-poll/getTripStops';
             if (feed === 'raildata-getVehicleData' || feed === 'raildata-getTrainSchedule' || feed === 'raildata-getStationMSG')
               stream = `raildata-poll/${feed.slice('raildata-'.length)}`;
