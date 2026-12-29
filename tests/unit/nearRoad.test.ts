@@ -27,6 +27,13 @@ describe('the street a bus is drawn on', () => {
     expect(nearRoad([main], spot(10, 0), 90)).toBeUndefined();
     expect(nearRoad([], spot(0, 0), 0)).toBeUndefined();
   });
+  it('stays the same street for a driving bus carried straight on past a curve, but not for a standing one', () => {
+    // The street bends 30 degrees east; 90 m on, straight ahead is 45 m away from it.
+    const bend = [piece(0, -500, 0, 0), piece(0, 0, 250, 433)];
+    const on = nearRoad(bend, spot(0, 90), 0, true)!;
+    expect(on.heading).toBeCloseTo(30, 0); expect(meters(on).east).toBeCloseTo(39, 0);
+    expect(nearRoad(bend, spot(0, 90), 0)).toBeUndefined();
+  });
   it('is the nearest of all for a bus whose direction is not known yet, and ends where the street ends', () => {
     expect(meters(nearRoad(streets, spot(12, 5), undefined)!).north).toBeCloseTo(0, 1);
     expect(meters(nearRoad([main], spot(3, 510), undefined)!).north).toBeCloseTo(500, 1);
@@ -35,19 +42,19 @@ describe('the street a bus is drawn on', () => {
 
 describe('moving onto a street', () => {
   it('is at once when a bus comes into view, then a little at a time', () => {
-    const first = easeToRoad(undefined, spot(10, 100), 0, [main], 50);
+    const first = easeToRoad(undefined, spot(10, 100), 0, false, [main], 50);
     expect(meters({ lat: spot(10, 100).lat + first.lat, lon: spot(10, 100).lon + first.lon }).east).toBeCloseTo(0, 1);
     // It turned onto the cross street: 50 ms later it has swung a little of the way, 3 seconds later nearly all of it.
-    const soon = easeToRoad(first, spot(10, 3), 90, streets, 50), later = easeToRoad(first, spot(10, 3), 90, streets, 3000);
+    const soon = easeToRoad(first, spot(10, 3), 90, false, streets, 50), later = easeToRoad(first, spot(10, 3), 90, false, streets, 3000);
     expect(soon.heading).toBeGreaterThan(5); expect(soon.heading).toBeLessThan(15); expect(later.heading).toBeGreaterThan(88);
     expect(Math.abs(soon.lon - first.lon) * LON).toBeLessThan(1.5);
   });
   it('swings the short way round past north', () => {
-    const turned = easeToRoad({ lat: 0, lon: 0, heading: 350 }, spot(0, 0), 10, [], 200).heading!;
+    const turned = easeToRoad({ lat: 0, lon: 0, heading: 350 }, spot(0, 0), 10, false, [], 200).heading!;
     expect(turned > 350 || turned < 10).toBe(true);
   });
   it('lets go of the street a little at a time where there is none', () => {
-    const off = easeToRoad({ lat: 0, lon: 10 / LON, heading: 0 }, spot(300, 300), 0, streets, 500);
+    const off = easeToRoad({ lat: 0, lon: 10 / LON, heading: 0 }, spot(300, 300), 0, false, streets, 500);
     expect(off.lon * LON).toBeCloseTo(10 / Math.E, 1);
   });
 });

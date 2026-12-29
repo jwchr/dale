@@ -35,6 +35,11 @@ const MAX_ZOOM = 19.5;
 /** From this zoom in a vehicle is drawn on the map's nearest street or track: further out the difference is a few pixels. */
 const STREET_ZOOM = 15;
 const STREETS_EVERY_MS = 1000;
+/** Two miles an hour, in meters per millisecond: any slower counts as standing. */
+const SLOWEST = 2 / 2236.94;
+/** The height of the logo's row, in pixels. */
+const TOP_BAR = 60;
+const NO_PADDING = { top: 0, bottom: 0, left: 0, right: 0 };
 /** One steady color per route, so the same route is the same color all day. */
 const ROUTE_COLORS = ['#b933ad', '#0039a6', '#ee352e', '#ff6319', '#00933c', '#996633', '#6cbe45', '#a7a9ac', '#00a1de', '#c60c30'];
 const RAIL_COLOR = '#f2a900';
@@ -55,7 +60,7 @@ const DRAW_INTERVAL_MS = 50;
 const ATTRIBUTION = '<a href="https://protomaps.com">Protomaps</a> © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
 
 const vehiclePoint = ({ key, kind, route, lat, lon }: FleetVehicle2): Feature<Point> => ({
-  type: 'Feature', properties: { key, kind, route: bundledMapLabel(route), color: vehicleColor(kind, route), ink: kind === 'train' ? inkOn(vehicleColor(kind, route)) : '#ffffff' },
+  type: 'Feature', properties: { key, kind, route: bundledMapLabel(route), color: vehicleColor(kind, route), ink: inkOn(vehicleColor(kind, route)) },
   geometry: { type: 'Point', coordinates: [lon, lat] },
 });
 const vehicleData = (vehicles: readonly FleetVehicle2[]): FeatureCollection<Point> => ({ type: 'FeatureCollection', features: vehicles.map(vehiclePoint) });
@@ -78,6 +83,9 @@ function boxData(vehicles: readonly FleetVehicle2[], bearings: ReadonlyMap<strin
       return [first, corner(to, -halfWide), corner(from, -halfWide), corner(from, halfWide), first];
     };
     const ring = rect(-BUS.half, BUS.half, BUS.halfWide);
+    // The sun stood in the south when the state took its photos: shadows fall a little north.
+    features.push({ type: 'Feature', properties: { shadow: true }, geometry: { type: 'Polygon', coordinates: [
+      rect(-BUS.half - 0.6, BUS.half + 0.6, BUS.halfWide * 1.3).map(([x, y]) => [x! + 0.5 * times * perLon, y! + 0.9 * times * perLat])] } });
     // Light rail keeps one color; a bus wears the NJ Transit paint (D116): white body, black windows, blue, purple and orange stripes.
     const slabs: (readonly [number, number, string, number[][]])[] = kind === 'train'
       ? [[0.5, BUS.lower, vehicleColor(kind, route), ring], [BUS.lower, BUS.top, '#c9ced6', ring]]
@@ -126,6 +134,7 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
   useEffect(() => (pick ? holdUpdates() : undefined), [pick]);
   const mapElement = useRef<HTMLDivElement>(null);
   const map = useRef<MapLibreMap | undefined>(undefined);
+  const bottom = useRef<HTMLDivElement>(null);
   const clock = useRef(now);
   const tracks = useRef<FleetMotion>(new Map());
   const drawn = useRef<FleetVehicle2[]>([]);
@@ -194,7 +203,10 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
               'fill-extrusion-opacity': 0.9,
             },
           }, {
-            id: 'fleet-boxes', type: 'fill-extrusion', source: 'boxes', minzoom: CLOSE_ZOOM,
+            // A shadow on the ground sets the vehicle down on the photo.
+            id: 'fleet-shadows', type: 'fill', source: 'boxes', minzoom: CLOSE_ZOOM, filter: ['has', 'shadow'], paint: { 'fill-color': '#000000', 'fill-opacity': 0.45, 'fill-antialias': true },
+          }, {
+            id: 'fleet-boxes', type: 'fill-extrusion', source: 'boxes', minzoom: CLOSE_ZOOM, filter: ['has', 'height'],
             paint: { 'fill-extrusion-color': ['get', 'color'], 'fill-extrusion-base': ['get', 'base'], 'fill-extrusion-height': ['get', 'height'] },
           }, {
             // The route badge: a plain colored dot from far away, a numbered badge from the county view in, a sign over the vehicle up close.
@@ -297,7 +309,8 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
         if (zoom >= STREET_ZOOM) readStreets(); else pulls.clear();
         const facing = new Map(bearings);
         placed = zoom < STREET_ZOOM ? inView : inView.map(vehicle => {
-          const pull = easeToRoad(pulls.get(vehicle.key), vehicle, bearings.get(vehicle.key), streets[vehicle.kind === 'bus' ? 'road' : 'rail'], gone);
+          const track = tracks.current.get(vehicle.key), driving = !!track?.step && track.metersPerMs > SLOWEST;
+          const pull = easeToRoad(pulls.get(vehicle.key), vehicle, bearings.get(vehicle.key), driving, streets[vehicle.kind === 'bus' ? 'road' : 'rail'], gone);
           pulls.set(vehicle.key, pull);
           if (pull.heading !== undefined) facing.set(vehicle.key, pull.heading);
           return { ...vehicle, lat: vehicle.lat + pull.lat, lon: vehicle.lon + pull.lon };
@@ -309,7 +322,10 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
           // On a phone set to less motion the map keeps the heading it had when the bus was tapped (D139).
           const heading = facing.get(followed.key), was = m.getBearing();
           const turn = heading === undefined ? 0 : ((heading - was + 540) % 360) - 180;
-          m.jumpTo({ center: [followed.lon, followed.lat], bearing: preference.matches ? was : was + turn * 0.12 });
+          // Half way between the logo and the panel, which grows with the phone's text size: never under the panel.
+          const { top = 0, bottom: under = 0 } = m.getPadding(), part = preference.matches ? 1 : 0.12, panel = bottom.current?.offsetHeight ?? 0;
+          m.jumpTo({ center: [followed.lon, followed.lat], bearing: preference.matches ? was : was + turn * 0.12,
+            padding: { top: top + (TOP_BAR - top) * part, bottom: under + (panel - under) * part, left: 0, right: 0 } });
         }
         m.getSource<GeoJSONSource>('boxes')?.setData(boxData(placed, facing, zoom));
         lastDraw = now;
@@ -381,6 +397,7 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
     follow.current = undefined;
     const duration = reduced ? 0 : 650;
     setPick(undefined);
+    m.setPadding(NO_PADDING);
     if (next === 'bergen') m.flyTo({ ...BERGEN, bearing: 0, duration });
     // The top and bottom of the map lie under the logo and the buttons.
     else m.fitBounds(next === 'north' ? NORTH_NJ : ALL_NJ, { padding: { top: 70, bottom: 130, left: 22, right: 22 }, duration, bearing: 0, pitch: next === 'north' ? 45 : 30 });
@@ -389,7 +406,7 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
   function stopFollowing() {
     follow.current = undefined;
     setPick(undefined);
-    map.current?.easeTo({ bearing: 0, pitch: PITCH, zoom: Math.min(map.current.getZoom(), 15.5), duration: reduced ? 0 : 900 });
+    map.current?.easeTo({ bearing: 0, pitch: PITCH, padding: NO_PADDING, zoom: Math.min(map.current.getZoom(), 15.5), duration: reduced ? 0 : 900 });
   }
   // Speed is its average over the last two minutes, the one it is drawn moving at.
   const track = picked && tracks.current.get(picked.key), mph = track?.step && track.metersPerMs * 1000 * 2.23694;
@@ -404,7 +421,7 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
     {failed ? <div className="map-failed"><p className="warn small" role="note">{s.failed}</p>
       <button type="button" className="ghost" onClick={() => { resetMapProtocol(); setFailed(false); }}>{mapStrings[lang].retry}</button></div>
       : <div ref={mapElement} className="route-map live-map-canvas" role="region" aria-label={s.title} />}
-    <div className="live-map-bottom">
+    <div ref={bottom} className="live-map-bottom">
       {!picked && pick && <div className="live-map-follow">
         {/* With no live vehicle at all the count line already says so; the bus is not singled out as "not reporting". */}
         <div><p className="live-map-picked" role="status">{s.gone(pick.kind, (pick.kind === 'train' && railLineByCode(pick.route)?.name) || bundledMapLabel(pick.route), fresh.length > 0)}</p></div>
@@ -412,7 +429,7 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
       </div>}
       {picked && pickedSource && <div className="live-map-follow">
         <span className="live-map-badge" aria-hidden="true" style={{ background: vehicleColor(picked.kind, picked.route),
-          color: picked.kind === 'train' ? inkOn(vehicleColor(picked.kind, picked.route)) : undefined }}>{bundledMapLabel(picked.route)}</span>
+          color: inkOn(vehicleColor(picked.kind, picked.route)) }}>{bundledMapLabel(picked.route)}</span>
         <div>
           <p className="live-map-picked" role="status">{pickedName}<span className="sr-only"> · </span><span className="live-map-source">{pickedAge}</span></p>
           <p className="small live-map-speed">{mph === undefined ? s.unmeasured : mph < 2 ? s.stopped : s.moving(Math.round(mph))}</p>

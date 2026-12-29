@@ -47,7 +47,7 @@ export const signLayer: SymbolLayerSpecification = { id: 'fleet-signs', type: 's
 export function drawSign(id: string, ratio: number): ImageData | undefined {
   const [kind, color, ink, ...rest] = id.split('|'), route = rest.join('|');
   if (kind !== SIGN || !color || !ink) return undefined;
-  const canvas = document.createElement('canvas'), font = '700 15px system-ui, Roboto, Helvetica, Arial, sans-serif', high = 27, stem = 24, edge = 4;
+  const canvas = document.createElement('canvas'), font = '700 15px system-ui, Roboto, Helvetica, Arial, sans-serif', high = 27, stem = 44, edge = 4;
   const measure = canvas.getContext('2d');
   if (!measure) return undefined;
   measure.font = font;
