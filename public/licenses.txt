@@ -1,7 +1,7 @@
-Dale: open-source software and data it uses
+Dale! Open-source software and data it uses
 ============================================
 
-Dale is an independent app, not affiliated with or endorsed by NJ Transit, the Port Authority,
+Dale! is an independent app, not affiliated with or endorsed by NJ Transit, the Port Authority,
 OpenStreetMap or any project listed here. The notices below are reproduced as their licences require.
 
 MAP DATA
@@ -320,7 +320,7 @@ Map icons (MIT, derived from Mapzen tangrams/icons): map/sprites/LICENSE-tangram
 ================================================================
 SERVER-SIDE LIVE BUS RELAY
 ================================================================
-The following components are used only by Dale's live bus relay, not the browser map.
+The following components are used only by Dale!'s live bus relay, not the browser map.
 
 gtfs-realtime-bindings 2.2.0
 MobilityData contributors. https://github.com/MobilityData/gtfs-realtime-bindings

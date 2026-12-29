@@ -9,7 +9,7 @@ test('makes a household code, its hash and a VAPID key the Worker accepts, witho
   const requests: string[] = [];
   await page.goto('/owner-keys.html');
   page.on('request', (r) => requests.push(r.url()));
-  await expect(page.getByRole('heading', { name: 'Dale owner keys' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Dale! owner keys' })).toBeVisible();
   await page.getByRole('button', { name: 'Make new keys' }).click();
 
   // Generation is asynchronous: wait for the outputs instead of reading them right after the click.

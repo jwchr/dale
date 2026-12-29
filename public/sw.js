@@ -316,8 +316,8 @@ function networkFirst(req, url) {
 const RIDE_TAG = 'dale-ride-alert';
 const RIDE_MAX_AGE_MS = 120000;
 const RIDE_FETCH_TIMEOUT_MS = 20000;
-const RIDE_ENDED_ANY = { title: 'Dale', body: 'Your Dale stop alert has ended. / Tu alerta de parada de Dale terminó.' };
-const RIDE_CANT_CHECK_ANY = { title: 'Dale', body: 'Dale can’t check your bus right now. Open Dale. / Dale no puede revisar tu autobús ahora. Abre Dale.' };
+const RIDE_ENDED_ANY = { title: 'Dale!', body: 'Your Dale! stop alert has ended. / Tu alerta de parada de Dale! terminó.' };
+const RIDE_CANT_CHECK_ANY = { title: 'Dale!', body: 'Dale! can’t check your bus right now. Open Dale! / Dale! no puede revisar tu autobús ahora. Abre Dale!' };
 
 /** Runs `act` on the ride store in one transaction; resolves with `out.value` once the transaction completes. */
 function rideStore(mode, act) {

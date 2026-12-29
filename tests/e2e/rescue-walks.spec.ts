@@ -60,7 +60,7 @@ test('Get me home shows the mapped walk from the drop-off stop', async ({ page }
 test('Get me home shows no distance when walks.json is missing', async ({ page }) => {
   const rescue = await openRescue(page, r => r.fulfill({ status: 404 }));
   await expect(rescue).toContainText('at Side St Near 30 StNear your stop, walk time unknown');
-  await expect(rescue).toContainText('Dale has no walking distances near this stop right now.');
+  await expect(rescue).toContainText('Dale! has no walking distances near this stop right now.');
 });
 
 const home = { lat: walks.at.S30![0], lon: walks.at.S30![1] };
@@ -271,7 +271,7 @@ test('a bus to a stop near home that gets the rider home sooner stays above a la
 test('Get me home says when the train timetable does not cover the day, and adds no trains from other stops', async ({ page }) => {
   await page.context().route('**/data/rail.json', route => route.fulfill({ json: railFixture(near, next, '20261230', [{ number: 'later', calls: [[PENN, 1_095], [NEAR, 1_130]] }]) }));
   const rescue = await openRescue(page, route => route.fulfill({ json: walks }), { from: 'S0' });
-  await expect(rescue).toContainText('Trains are not shown: Dale’s train timetable does not cover this day.');
+  await expect(rescue).toContainText('Trains are not shown: Dale!’s train timetable does not cover this day.');
   await expect(rescue.locator('.train-dep')).toHaveCount(0);
   const elsewhere = await page.context().newPage();
   let asked = 0;

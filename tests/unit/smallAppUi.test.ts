@@ -68,8 +68,8 @@ it('gives the nearby button room for Spanish and shortens the stop search prompt
 });
 
 it.each([
-  ['en', 'the lines Dale follows', 'Live buses', /milestone|\bM3\b/i],
-  ['es', 'las líneas que sigue Dale', 'Autobuses en vivo', /etapa|\bM3\b/i],
+  ['en', 'the lines Dale! follows', 'Live buses', /milestone|\bM3\b/i],
+  ['es', 'las líneas que sigue Dale!', 'Autobuses en vivo', /etapa|\bM3\b/i],
 ] as const)('uses current route coverage and schedule copy (%s)', (lang, coverage, buses, milestone) => {
   const t = strings[lang];
   expect(howSureStrings[lang].notMeasuredHelp).toContain(coverage);

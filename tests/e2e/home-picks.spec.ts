@@ -91,7 +91,7 @@ test('close is the only pick when the doorstep bus is outside the search', async
   const rescue = await openRescue(page, { doorstepLeaves: 1750, doorstepAt: 1800 });
   await expect(rescue.locator('.home-pick')).toContainText(/then a 6\smin car ride.*home about 1:12\sAM/);
   await expect(rescue.getByRole('heading', { name: 'To my doorstep' })).toHaveCount(0);
-  await expect(rescue).not.toContainText('No scheduled bus in Dale’s data');
+  await expect(rescue).not.toContainText('No scheduled bus in Dale!’s data');
 });
 
 test('one card when both picks are the same bus (D88)', async ({ page }) => {

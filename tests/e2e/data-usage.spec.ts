@@ -36,7 +36,7 @@ for (const lang of ['en', 'es'] as const) test(`About & sources shows everything
   await page.goto('/?live=1');
   const es = lang === 'es';
   await page.getByRole('navigation', { name: es ? 'Principal' : 'Main' }).getByRole('button', { name: es ? 'Ajustes' : 'Settings', exact: true }).click();
-  await page.locator('main').getByRole('button', { name: es ? 'Acerca de Dale y sus fuentes' : 'About & sources', exact: true }).click();
+  await page.locator('main').getByRole('button', { name: es ? 'Acerca de Dale! y sus fuentes' : 'About & sources', exact: true }).click();
   const open = page.getByRole('button', { name: es ? 'Ver todo lo que guardamos' : 'See everything we record' });
   await expect(open).toHaveAttribute('aria-expanded', 'false');
   expect(calls).toBe(0); // nothing is fetched until the rider asks

@@ -32,8 +32,8 @@ it('wraps App with a bilingual recovery notice and reloads without logging the e
   const fallback = instance.render();
   const { renderToStaticMarkup } = await import('react-dom/server');
   const markup = renderToStaticMarkup(fallback);
-  expect(markup).toContain('Dale hit a problem');
-  expect(markup).toContain('Dale tuvo un problema');
+  expect(markup).toContain('Dale! hit a problem');
+  expect(markup).toContain('Dale! tuvo un problema');
   expect(markup).not.toContain('synthetic private input');
   const findButton = (node: ReactNode): ReactElement<{ onClick: () => void }> | undefined => {
     if (Array.isArray(node)) return node.map(findButton).find(Boolean);

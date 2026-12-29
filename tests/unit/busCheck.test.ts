@@ -195,10 +195,10 @@ describe('bus check wording', () => {
 
   it('counts recorded trips with the right singular or plural', () => {
     const { en, es } = busCheckStrings;
-    expect(en.notEnoughHelp(1, 5)).toBe('Dale has recorded 1 trip of this bus so far. After 5, it will show how late it usually is.');
+    expect(en.notEnoughHelp(1, 5)).toBe('Dale! has recorded 1 trip of this bus so far. After 5, it will show how late it usually is.');
     expect(en.notEnoughHelp(0, 5)).toContain('recorded 0 trips');
     expect(en.notEnoughHelp(3, 5)).toContain('recorded 3 trips');
-    expect(es.notEnoughHelp(1, 5)).toBe('Dale ha registrado 1 viaje de este autobús hasta ahora. Después de 5, mostrará qué tan tarde suele llegar.');
+    expect(es.notEnoughHelp(1, 5)).toBe('Dale! ha registrado 1 viaje de este autobús hasta ahora. Después de 5, mostrará qué tan tarde suele llegar.');
     expect(es.notEnoughHelp(3, 5)).toContain('registrado 3 viajes');
   });
 });

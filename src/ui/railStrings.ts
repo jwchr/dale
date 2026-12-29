@@ -45,7 +45,7 @@ export const railEn = {
   callTime: 'Listed station time; the PDF does not give a separate arrival time.', arrivalTime: 'Listed arrival at New York Penn.',
   source: 'Timetable source and transfer details',
   sourceText: 'Selected examples from the supplied NJ Transit Pascack Valley timetable, PV-combined.pdf, dated August 30, 2026. This is not the complete timetable. Temporary service changes can replace these times. Check NJ Transit’s trip planner for your travel date.',
-  transferNote: 'The gap between printed times is not a guaranteed connection or a recommended walking allowance. The PVL Secaucus time is a scheduled station call, not a measured arrival. Current schedules and your transfer buffer are needed before Dale can compare trains with live buses.',
+  transferNote: 'The gap between printed times is not a guaranteed connection or a recommended walking allowance. The PVL Secaucus time is a scheduled station call, not a measured arrival. Current schedules and your transfer buffer are needed before Dale! can compare trains with live buses.',
 };
 export const railEs: typeof railEn = {
   live: {

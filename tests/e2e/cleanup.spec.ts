@@ -147,7 +147,7 @@ for (const lang of ['en', 'es'] as const) {
     for (const text of [t.notAffiliated, t.dataObtained, t.notRealTime, t.live.intro, t.live.privacy, t.live.limits, t.live.source, t.selection.citySource, ds.meta.feedVersion]) {
       await expect(about).toContainText(text);
     }
-    await expect(about.locator('.version-line')).toContainText('Dale ');
+    await expect(about.locator('.version-line')).toContainText('Dale! ');
     await expect(about.getByRole('link', { name: t.licenses })).toHaveAttribute('href', /licenses\.txt$/);
     await expect(about.getByRole('button', { name: t.seeRecorded, exact: true })).toBeVisible();
     // Stats has one way in: the link at the foot of the main page.
