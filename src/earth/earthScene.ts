@@ -32,8 +32,8 @@ const FIRST_GROUND = -20;
 /** New Jersey's and New York's ground, from below the sea to High Point, by the same measure. Google first sends the whole globe in a few flat
  *  pieces, 17 km under the street here: taken for the ground, they pulled the camera down after them and nothing was ever in view again. */
 const LOWEST_GROUND = -70, HIGHEST_GROUND = 600;
-/** Google's scene shows nothing at all for this long with nothing on its way: the photos come back. */
-const EMPTY_MS = 5000;
+/** Google has no ground in the middle of the view for this many looks, a second apart, with nothing on its way: the photos come back. */
+const EMPTY_LOOKS = 5;
 const FAILURES = 12;
 /** No ground by then: a weak signal, or Google is down. The photos stay, and nothing keeps drawing for a scene that will not come. */
 const GROUND_WITHIN_MS = 25_000;
@@ -50,7 +50,7 @@ export function createEarthScene({ map, api, opening, onShown, onCredits, onFail
   const scene = new Scene(), camera = new PerspectiveCamera(), tiles = new TilesRenderer(ROOT), spent = { tiles: 0, bytes: 0, frames: 0, slowest: 0 };
   camera.matrixAutoUpdate = false; camera.matrixWorldAutoUpdate = false;
   const opened = performance.now();
-  let renderer: WebGLRenderer | undefined, spot: { lat: number; lon: number } | undefined, ground = FIRST_GROUND, groundKnown = false, failures = 0, shown = false, credits = '', lastSample = 0, looks = 0, lastSeen = 0, gone = false;
+  let renderer: WebGLRenderer | undefined, spot: { lat: number; lon: number } | undefined, ground = FIRST_GROUND, groundKnown = false, failures = 0, shown = false, credits = '', lastSample = 0, looks = 0, empty = 0, gone = false;
   const draco = new DRACOLoader();
   tiles.registerPlugin(new GLTFExtensionsPlugin({ dracoLoader: draco, autoDispose: false }));
   tiles.registerPlugin({ name: 'DALE_EARTH', fetchData: async (url: string, { signal }: RequestInit) => {
@@ -158,6 +158,12 @@ export function createEarthScene({ map, api, opening, onShown, onCredits, onFail
     if (all.some(({ up }) => up === undefined) || Math.abs(level - ground) > 0.05) again();
   };
 
+  // On its own clock: a still map draws nothing new, and would keep an empty sky for good.
+  const watch = setInterval(() => {
+    const { lng, lat } = map.getCenter();
+    empty = shown && tiles.loadProgress === 1 && groundAt(local(lat, lng, 0, point), 0) === undefined ? empty + 1 : 0;
+    if (empty >= EMPTY_LOOKS) onFailed();
+  }, 1000);
   const layer: CustomLayerInterface = {
     id: EARTH_LAYER, type: 'custom', renderingMode: '3d',
     onAdd(_, gl) {
@@ -196,8 +202,6 @@ export function createEarthScene({ map, api, opening, onShown, onCredits, onFail
       }
       // Google allows its scene on no screen with another map: it stays out of sight until it covers the view, and from then on it is alone.
       if (!shown && groundKnown && (tiles.loadProgress > MOSTLY || performance.now() - opened > GROUND_WITHIN_MS)) { shown = true; onShown(); }
-      if (tiles.visibleTiles.size || tiles.loadProgress < 1 || !shown) lastSeen = performance.now();
-      else if (performance.now() - lastSeen > EMPTY_MS) onFailed();
       if (shown) {
         renderer.resetState();
         gl.clearColor(...SKY, 1);
@@ -211,7 +215,7 @@ export function createEarthScene({ map, api, opening, onShown, onCredits, onFail
       spent.frames++; spent.slowest = Math.max(spent.slowest, performance.now() - started);
     },
     onRemove() {
-      gone = true;
+      gone = true; clearInterval(watch);
       tiles.dispose(); draco.dispose(); paint.dispose(); hidden.dispose(); underground.dispose(); shade.dispose(); patch.dispose();
       for (const shape of shapes.values()) shape.dispose();
       for (const picture of pictures.values()) { picture.map?.dispose(); picture.dispose(); }

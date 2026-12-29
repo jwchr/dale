@@ -412,7 +412,10 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
     m.on('webglcontextlost', () => { contextLost = true; visibility(); });
     m.on('webglcontextrestored', () => { contextLost = false; visibility(); });
     return () => {
-      over = true; earth = undefined; setCredits(undefined);
+      over = true;
+      // A map taken down whole never tells its layers, and Google's scene would keep its clock and its workers. (No style: the phone took the graphics, and it is told.)
+      if (earth && m.style && m.getLayer(earth.layer.id)) m.removeLayer(earth.layer.id);
+      earth = undefined; setCredits(undefined);
       // The next map stands in this same element: nothing of Google's scene may stay on it.
       const element = m.getContainer();
       element.classList.remove('live-map-earth');

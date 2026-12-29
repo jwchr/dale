@@ -104,6 +104,21 @@ test('zooming out from a followed bus brings the flat map back', async ({ page }
   expect(asked.roots).toBe(1);
 });
 
+test('where Google has nothing to show, a still map goes back to the flat one', async ({ page }) => {
+  const { map, canvas, follow } = await openMap(page);
+  await follow();
+  await expect(map).toHaveAttribute('data-earth', 'shown', { timeout: 40_000 });
+  await page.getByRole('button', { name: liveMapStrings.en.stop, exact: true }).click();
+  // Off the stand-in's 500 m of ground, and then nothing moves any more.
+  const { x, y, width, height } = (await canvas.boundingBox())!;
+  for (let i = 0; i < 4; i++) {
+    await page.mouse.move(x + width / 2, y + height * 0.35);
+    await page.mouse.down(); await page.mouse.move(x + width / 2, y + height * 0.7, { steps: 5 }); await page.mouse.up();
+  }
+  await expect(map).not.toHaveAttribute('data-earth', { timeout: 20_000 });
+  await expect(page.locator('.live-map-google')).toHaveCount(0);
+});
+
 for (const back of [true, false])
   test(`when the phone takes its graphics ${back ? 'away and gives them back' : 'away for good'}, the flat map returns without Google's credits`, async ({ page }) => {
     const { map, canvas, follow } = await openMap(page);
