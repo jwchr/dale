@@ -18,7 +18,9 @@ Design: `docs/LOCKED_STOP_ALERTS.md`. Code: `ride-alerts.ts` (rules, ride table,
 - `POST /v1/ride-alerts`: register a pending ride (household code, push endpoint on a known push service, trip, date, vehicle, stop indexes, language). At most 20 rides; one per push subscription.
 - `POST /v1/ride-alerts/:id/activate`, `GET /v1/ride-alerts/:id/latest`, `POST /v1/ride-alerts/:id/ack`, `POST /v1/ride-alerts/:id/notice-ack`, `DELETE /v1/ride-alerts/:id?reason=got_off|unlocked`.
 
-Owner-set secrets, by name only: `VAPID_PRIVATE_KEY` (P-256 private JWK) and `HOUSEHOLD_CODE_HASH` (SHA-256 hex of the normalized household code). Without both, every ride route answers 503 and config says not available. Rides live in the same SQLite object; health shows only the count of active rides. With history collection off, an alarm runs only while a ride is active or pending, polls no faster than the shared 30-second pace and stops when no ride remains; with collection on, rides use the collector's own polls.
+Google's 3D tiles (`earth.ts`, plan `docs/plans/2026-12-29-google-earth-map.md`) need the owner-set secret `GOOGLE_TILES_KEY`; without it both routes answer 503 and nothing is asked of Google.
+
+Owner-set secrets for the alerts, by name only: `VAPID_PRIVATE_KEY` (P-256 private JWK) and `HOUSEHOLD_CODE_HASH` (SHA-256 hex of the normalized household code). Without both, every ride route answers 503 and config says not available. Rides live in the same SQLite object; health shows only the count of active rides. With history collection off, an alarm runs only while a ride is active or pending, polls no faster than the shared 30-second pace and stops when no ride remains; with collection on, rides use the collector's own polls.
 
 Actual live readiness and real-ride acceptance must be checked separately from compilation, tests and merging. See issue #89's deployment evidence for current status.
 

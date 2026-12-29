@@ -1,6 +1,7 @@
 import pkg from '../package.json' with { type: 'json' };
 import { ROAD_BATCH_SIZE, ROAD_WORKER_DEADLINE, WALK_METERS, type Coordinates, type RoadAnswer, type RoadStop, type RoadTime } from '../src/domain/nyNow';
 import { inServedArea } from '../src/domain/chargers';
+import { EarthGate, type EarthEnv } from './earth';
 
 export const ROAD_PATH = '/v1/road-times';
 const DALE_ORIGIN = 'https://jwchr.github.io';
@@ -153,6 +154,7 @@ export class RoutingGate {
   private calls: number[] = [];
   private lastRefusal?: RoadRefusal;
   private loadPending?: Promise<void>;
+  private earth?: EarthGate;
 
   private load() {
     return this.loadPending ??= this.state.storage.get(CALLS_KEY).then(saved => {
@@ -165,9 +167,11 @@ export class RoutingGate {
     }).catch(error => { this.loadPending = undefined; throw error; });
   }
 
-  constructor(private readonly state: { storage: GateStorage }, private readonly env: RoutingSettings, private readonly fetchImpl: typeof fetch = fetch, private readonly clock = Date.now) {}
+  constructor(private readonly state: { storage: GateStorage }, private readonly env: RoutingSettings & EarthEnv, private readonly fetchImpl: typeof fetch = fetch, private readonly clock = Date.now) {}
 
   async fetch(request: Request): Promise<Response> {
+    // Another object of this class, with its own storage, counts what Dale asks Google for (worker/earth.ts).
+    if (EarthGate.owns(request)) return (this.earth ??= new EarthGate(this.state.storage, this.env, this.fetchImpl, this.clock)).fetch(request);
     if (request.method === 'GET' && new URL(request.url).pathname === '/health') {
       try { await this.load(); } catch { return error(503); }
       return Response.json({ lastRefusal: this.lastRefusal ?? null });
