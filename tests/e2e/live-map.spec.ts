@@ -231,6 +231,7 @@ const EMPTY_PHOTO = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAA
 const PHOTO = Buffer.concat([EMPTY_PHOTO, Buffer.alloc(3000)]);
 
 test('up close the map shows the state\'s air photos with their credit, and asks for none before that (D138)', async ({ page }) => {
+  test.setTimeout(90_000); // about 25 seconds on GitHub's computers, which draw without a graphics chip
   const asked: string[] = [];
   page.on('request', request => { if (new URL(request.url()).hostname === 'maps.nj.gov') asked.push(request.url()); });
   await openMap(page, 'en', 200);
@@ -242,7 +243,7 @@ test('up close the map shows the state\'s air photos with their credit, and asks
   const map = page.getByRole('region', { name: 'Live map' });
   for (let i = 0; i < 6; i++) await page.getByRole('button', { name: 'Zoom in' }).click();
   await expect(map).toHaveAttribute('data-photo', 'shown', { timeout: 20_000 });
-  await expect(map.locator('.maplibregl-ctrl-attrib-inner')).toContainText('Photos: NJ Office of GIS, 2020');
+  await expect(map.locator('.maplibregl-ctrl-attrib-inner')).toContainText('Photos: NJ Office of GIS, 2020', { timeout: 15_000 });
   expect(asked[0]).toMatch(/\/Orthos_Natural_2020_NJ_WM\/MapServer\/tile\/\d+\/\d+\/\d+$/);
   // Past the state line the photos are empty: the drawn buildings come back.
   photo = EMPTY_PHOTO;

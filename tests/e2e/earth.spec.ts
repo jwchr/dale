@@ -77,10 +77,12 @@ test('a driving bus keeps its street under Google\'s scene', async ({ page }) =>
   const { map, follow } = await openMap(page, { driving: true });
   await follow();
   await expect(map).toHaveAttribute('data-earth', 'shown', { timeout: 40_000 });
-  // The streets are read again every second from the map's own tiles, which it drops when nothing uses them.
-  await page.waitForTimeout(4000);
+  // The streets are read again every second from the map's own tiles, which it drops when nothing uses them: wait for that, then ask for a new reading.
+  await expect(map).toHaveAttribute('data-beside', '0');
+  await page.waitForTimeout(2000);
+  await map.evaluate((element: HTMLElement) => { delete element.dataset.streets; });
+  await expect(map).toHaveAttribute('data-streets', /^[1-9]/, { timeout: 10_000 });
   await expect(map).toHaveAttribute('data-earth', 'shown');
-  await expect(map).toHaveAttribute('data-streets', /^[1-9]/);
 });
 
 test('zooming out from a followed bus brings the flat map back', async ({ page }) => {
