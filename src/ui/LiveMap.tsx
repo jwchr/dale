@@ -7,11 +7,13 @@ import { liveNow } from '../data/appClock';
 import { holdUpdates } from '../data/appUpdate';
 import type { FleetVehicle2 } from '../domain/fleet';
 import { fleetBearing, fleetMotion, isFreshFleetFix, startFleetMotion, type FleetMotion } from '../domain/fleetMotion';
+import { easeToRoad, type Pull, type RoadPiece } from '../domain/nearRoad';
 import { inkOn, railLineByCode } from '../domain/railLines';
 import { formatTime12 } from '../domain/time';
 import type { Dataset } from '../domain/types';
 import type { Lang } from './i18n';
 import { liveMapStrings } from './liveMapStrings';
+import { BUILDINGS_UNDER_PHOTO, CLOSE_ZOOM, drawSign, enlarged, photoSource, REAL_SIZE, signLayer, withPhoto } from './liveMapUpClose';
 import { isFatalMapError } from './mapErrors';
 import { mapGlyphs } from './mapGlyphs';
 import { ensureMapProtocol, resetMapProtocol } from './mapProtocol';
@@ -25,12 +27,14 @@ const PITCH = 58;
 const BERGEN = { center: [-74.05, 40.89] as [number, number], zoom: 10.6, pitch: PITCH };
 const NORTH_NJ: LngLatBoundsLike = [[-75.22, 40.48], [-73.89, 41.38]];
 const ALL_NJ: LngLatBoundsLike = [[-75.57, 38.92], [-73.89, 41.37]];
-/** Standing buses are drawn larger than life so they read on a phone: 19 m long, 4.4 m wide, 5.4 m tall. */
-const BUS = { half: 13, halfWide: 3, lower: 3, band: 5.4, top: 7.4 };
-const BOX_ZOOM = 14;
-const FOLLOW_ZOOM = 19.1;
-const FOLLOW_PITCH = 72;
+/** The shape a vehicle is drawn in, before it is fitted to its real size (D138). */
+const BUS = { half: 13, halfWide: 3, lower: 3, band: 5.4, top: 7.4, roof: 8 };
+const FOLLOW_ZOOM = 19;
+const FOLLOW_PITCH = 60;
 const MAX_ZOOM = 19.5;
+/** From this zoom in a vehicle is drawn on the map's nearest street or track: further out the difference is a few pixels. */
+const STREET_ZOOM = 15;
+const STREETS_EVERY_MS = 1000;
 /** One steady color per route, so the same route is the same color all day. */
 const ROUTE_COLORS = ['#b933ad', '#0039a6', '#ee352e', '#ff6319', '#00933c', '#996633', '#6cbe45', '#a7a9ac', '#00a1de', '#c60c30'];
 const RAIL_COLOR = '#f2a900';
@@ -50,24 +54,25 @@ const MOTION_QUERY = '(prefers-reduced-motion: reduce)';
 const DRAW_INTERVAL_MS = 50;
 const ATTRIBUTION = '<a href="https://protomaps.com">Protomaps</a> © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
 
-function vehicleData(vehicles: readonly FleetVehicle2[]): FeatureCollection<Point> {
-  return { type: 'FeatureCollection', features: vehicles.map(({ key, kind, route, lat, lon }) => ({
-    type: 'Feature', properties: { key, kind, route: bundledMapLabel(route), color: vehicleColor(kind, route), ink: kind === 'train' ? inkOn(vehicleColor(kind, route)) : '#ffffff' },
-    geometry: { type: 'Point', coordinates: [lon, lat] },
-  })) };
-}
+const vehiclePoint = ({ key, kind, route, lat, lon }: FleetVehicle2): Feature<Point> => ({
+  type: 'Feature', properties: { key, kind, route: bundledMapLabel(route), color: vehicleColor(kind, route), ink: kind === 'train' ? inkOn(vehicleColor(kind, route)) : '#ffffff' },
+  geometry: { type: 'Point', coordinates: [lon, lat] },
+});
+const vehicleData = (vehicles: readonly FleetVehicle2[]): FeatureCollection<Point> => ({ type: 'FeatureCollection', features: vehicles.map(vehiclePoint) });
 
-/** A standing bus for each vehicle, turned to its measured direction of travel. */
-function boxData(vehicles: readonly FleetVehicle2[], bearings: ReadonlyMap<string, number>): FeatureCollection<Polygon> {
-  const features: Feature<Polygon>[] = [];
+/** A standing bus for each vehicle, turned to its direction of travel, and the point its sign stands on: together, so the two never part. */
+function boxData(vehicles: readonly FleetVehicle2[], bearings: ReadonlyMap<string, number>, zoom: number): FeatureCollection<Polygon | Point> {
+  const features: Feature<Polygon | Point>[] = vehicles.map(vehiclePoint);
   for (const { key, kind, route, lat, lon } of vehicles) {
     // A bus that has not moved since the screen opened has no measured direction yet; it stands facing north until it does.
     const bearing = bearings.get(key) ?? 0;
     const rad = bearing * Math.PI / 180, perLat = 1 / 111_320, perLon = 1 / (111_320 * Math.cos(lat * Math.PI / 180));
-    const corner = (along: number, across: number): [number, number] => [
+    const real = REAL_SIZE[kind], times = enlarged(kind, lat, zoom), roof = kind === 'bus' ? BUS.roof : BUS.top;
+    const long = real.long * times / (2 * BUS.half), wide = real.wide * times / (2 * BUS.halfWide), tall = real.tall * times / roof;
+    const corner = (a: number, b: number): [number, number] => { const along = a * long, across = b * wide; return [
       lon + (along * Math.sin(rad) + across * Math.cos(rad)) * perLon,
       lat + (along * Math.cos(rad) - across * Math.sin(rad)) * perLat,
-    ];
+    ]; };
     const rect = (from: number, to: number, halfWide: number) => {
       const first = corner(to, halfWide);
       return [first, corner(to, -halfWide), corner(from, -halfWide), corner(from, halfWide), first];
@@ -82,7 +87,7 @@ function boxData(vehicles: readonly FleetVehicle2[], bearings: ReadonlyMap<strin
         [0.3, 0.8, '#1b1f26', ring], [0.8, 2.4, '#ffffff', ring],
         [2.4, 2.8, '#f47b20', ring], [2.8, 3.2, '#b5338a', ring], [3.2, 3.6, '#0a3d91', ring],
         [3.6, 5.6, '#12161c', ring], [5.6, BUS.top, '#ffffff', ring],
-        [BUS.top, BUS.top + 0.6, '#59616d', rect(-BUS.half * 0.45, BUS.half * 0.45, BUS.halfWide * 0.6)],
+        [BUS.top, BUS.roof, '#59616d', rect(-BUS.half * 0.45, BUS.half * 0.45, BUS.halfWide * 0.6)],
         // The windshield wraps the front; white posts split the side glass into windows.
         [2.4, 5.6, '#12161c', rect(BUS.half - 0.6, BUS.half + 0.12, BUS.halfWide + 0.06)],
         [1, 2, '#fff3c4', rect(BUS.half - 0.2, BUS.half + 0.16, BUS.halfWide * 0.85)],
@@ -91,7 +96,7 @@ function boxData(vehicles: readonly FleetVehicle2[], bearings: ReadonlyMap<strin
       slabs.push([3.6, 5.6, '#ffffff', rect(post, post + 0.45, BUS.halfWide + 0.06)]);
     }
     for (const [base, height, paint, shape] of slabs) {
-      features.push({ type: 'Feature', properties: { key, base, height, color: paint }, geometry: { type: 'Polygon', coordinates: [shape] } });
+      features.push({ type: 'Feature', properties: { key, base: base * tall, height: height * tall, color: paint }, geometry: { type: 'Polygon', coordinates: [shape] } });
     }
   }
   return { type: 'FeatureCollection', features };
@@ -176,9 +181,10 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
             statewide: { type: 'vector', tiles: [`${tiles}/{z}/{x}/{y}`], maxzoom: 7, attribution: ATTRIBUTION },
             protomaps: { type: 'vector', url: tiles, attribution: ATTRIBUTION },
             fleet: { type: 'geojson', data: vehicleData([]), maxzoom: 12 },
-            boxes: { type: 'geojson', data: boxData([], new Map()) },
+            boxes: { type: 'geojson', data: boxData([], new Map(), 0) },
+            photo: photoSource,
           },
-          layers: [...overview, ...statewide, ...detail, {
+          layers: [...overview, ...statewide, ...withPhoto(detail), {
             // Standing buildings in the map's own stone color (heights from the map file; none on record = one low storey).
             id: 'buildings-3d', type: 'fill-extrusion', source: 'protomaps', 'source-layer': 'buildings', minzoom: 12,
             paint: {
@@ -188,23 +194,21 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
               'fill-extrusion-opacity': 0.9,
             },
           }, {
-            id: 'fleet-boxes', type: 'fill-extrusion', source: 'boxes', minzoom: BOX_ZOOM,
+            id: 'fleet-boxes', type: 'fill-extrusion', source: 'boxes', minzoom: CLOSE_ZOOM,
             paint: { 'fill-extrusion-color': ['get', 'color'], 'fill-extrusion-base': ['get', 'base'], 'fill-extrusion-height': ['get', 'height'] },
           }, {
-            // The route badge: a plain colored dot from far away, a numbered badge from the county view in.
-            id: 'fleet-dots', type: 'circle', source: 'fleet',
+            // The route badge: a plain colored dot from far away, a numbered badge from the county view in, a sign over the vehicle up close.
+            id: 'fleet-dots', type: 'circle', source: 'fleet', maxzoom: CLOSE_ZOOM,
             paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, 2.5, 9.5, 4,
               10.4, ['case', trainBadge, 19, 10], 16, ['case', trainBadge, 24, 13]],
-              'circle-color': ['get', 'color'], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1.5,
-              'circle-translate': ['interpolate', ['linear'], ['zoom'], BOX_ZOOM, ['literal', [0, 0]], BOX_ZOOM + 1.5, ['literal', [0, -46]]] },
+              'circle-color': ['get', 'color'], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1.5 },
           }, {
-            id: 'fleet-routes', type: 'symbol', source: 'fleet', minzoom: 10.4,
+            id: 'fleet-routes', type: 'symbol', source: 'fleet', minzoom: 10.4, maxzoom: CLOSE_ZOOM,
             layout: { 'text-field': ['get', 'route'], 'text-font': ['Noto Sans Medium'], 'text-allow-overlap': true, 'text-ignore-placement': true,
               // A five-letter line code (MNBNP) is set smaller so it stays inside its badge.
               'text-size': ['interpolate', ['linear'], ['zoom'], 10.4, ['case', ['>=', ['length', ['get', 'route']], 5], 8, 9], 16, ['case', ['>=', ['length', ['get', 'route']], 5], 10.5, 12]] },
-            paint: { 'text-color': ['get', 'ink'],
-              'text-translate': ['interpolate', ['linear'], ['zoom'], BOX_ZOOM, ['literal', [0, 0]], BOX_ZOOM + 1.5, ['literal', [0, -46]]] },
-          }],
+            paint: { 'text-color': ['get', 'ink'] },
+          }, signLayer],
         },
       });
     } catch {
@@ -213,6 +217,10 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
       return;
     }
     map.current = m;
+    m.setMissingStyleImageResolver(id => {
+      const ratio = Math.min(3, Math.ceil(window.devicePixelRatio || 1)), sign = drawSign(id, ratio);
+      if (sign && !m.hasImage(id)) m.addImage(id, sign, { pixelRatio: ratio });
+    });
     setArea('bergen');
     m.touchZoomRotate.disableRotation();
     m.addControl(new NavigationControl({ showCompass: false }), 'top-right');
@@ -224,15 +232,12 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
     m.on('moveend', event => { if (event.originalEvent) redraw(); });
     // A fingertip is wider than a dot: take the nearest vehicle within 14 px of the tap, by its badge or its 3D body.
     m.on('click', ({ point }) => {
-      const near = m.queryRenderedFeatures([[point.x - 14, point.y - 14], [point.x + 14, point.y + 14]], { layers: ['fleet-dots', 'fleet-boxes'] });
-      // A badge right under the tap wins over a nearer neighbor's body: the badge floats above its own bus.
-      // The followed bus's badge is hidden up close (see paint below) but still answers hit tests; it must not catch taps.
-      const seen = (feature: { layer: { id: string }; properties: { key?: unknown } }) =>
-        feature.layer.id !== 'fleet-dots' || feature.properties.key !== follow.current || m.getZoom() < BOX_ZOOM + 1.5;
-      const exact = m.queryRenderedFeatures(point, { layers: ['fleet-dots'] }).filter(seen);
+      const near = m.queryRenderedFeatures([[point.x - 14, point.y - 14], [point.x + 14, point.y + 14]], { layers: ['fleet-dots', 'fleet-signs', 'fleet-boxes'] });
+      // A badge or sign right under the tap wins over a nearer neighbor's body: the sign floats above its own bus.
+      const exact = m.queryRenderedFeatures(point, { layers: ['fleet-dots', 'fleet-signs'] });
       let at: FleetVehicle2 | undefined, bestD = Infinity;
-      for (const feature of exact.length ? exact : near.filter(seen)) {
-        const vehicle = typeof feature.properties.key === 'string' ? drawn.current.find(v => v.key === feature.properties.key) : undefined;
+      for (const feature of exact.length ? exact : near) {
+        const vehicle = typeof feature.properties.key === 'string' ? (placed.find(v => v.key === feature.properties.key) ?? drawn.current.find(v => v.key === feature.properties.key)) : undefined;
         if (!vehicle) continue;
         const spot = m.project([vehicle.lon, vehicle.lat]);
         const d = (spot.x - point.x) ** 2 + (spot.y - point.y) ** 2;
@@ -245,11 +250,28 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
       followFrom = performance.now() + (preference.matches ? 0 : 1450);
     });
     const preference = window.matchMedia(MOTION_QUERY);
+    /** The vehicles in view up close, where they are drawn. */
+    let placed: FleetVehicle2[] = [];
     let styleLoaded = false, frame = 0, lastDraw = -Infinity, lostTimer: ReturnType<typeof setTimeout> | undefined;
     let contextLost = false;
     const cancelFrame = () => { cancelAnimationFrame(frame); frame = 0; };
-    const bearings = new Map<string, number>();
-    let followFrom = 0;
+    const bearings = new Map<string, number>(), pulls = new Map<string, Pull>();
+    let followFrom = 0, streets: Record<'road' | 'rail', RoadPiece[]> = { road: [], rail: [] }, streetsRead = -Infinity;
+    /** The streets and tracks of the map tiles around the camera, in straight pieces. */
+    const readStreets = () => {
+      if (performance.now() - streetsRead < STREETS_EVERY_MS) return;
+      streetsRead = performance.now();
+      streets = { road: [], rail: [] };
+      const view = m.getBounds(), pad = 0.002, west = view.getWest() - pad, east = view.getEast() + pad, south = view.getSouth() - pad, north = view.getNorth() + pad;
+      for (const { geometry, properties } of m.querySourceFeatures('protomaps', { sourceLayer: 'roads', filter: ['!=', ['get', 'kind'], 'path'] })) {
+        const into = properties.kind === 'rail' ? streets.rail : streets.road, oneway = properties.oneway === 'yes';
+        for (const line of geometry.type === 'LineString' ? [geometry.coordinates] : geometry.type === 'MultiLineString' ? geometry.coordinates : [])
+          for (let i = 1; i < line.length; i++) {
+            const [lon1, lat1] = line[i - 1] as [number, number], [lon2, lat2] = line[i] as [number, number];
+            if (Math.max(lon1, lon2) > west && Math.min(lon1, lon2) < east && Math.max(lat1, lat2) > south && Math.min(lat1, lat2) < north) into.push({ lon1, lat1, lon2, lat2, oneway });
+          }
+      }
+    };
     const draw = () => {
       if (!styleLoaded || document.hidden || contextLost) return;
       const source = m.getSource<GeoJSONSource>('fleet');
@@ -260,26 +282,37 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
         return old?.key === key && old.kind === kind && old.route === route && old.lat === lat && old.lon === lon;
       });
       if (!unchanged) {
-        source.setData(vehicleData(vehicles));
+        const zoom = m.getZoom(), now = performance.now(), gone = Math.min(1000, now - lastDraw);
+        // The badges are not drawn up close, and the standing vehicles not from afar.
+        if (zoom < CLOSE_ZOOM + 0.5) source.setData(vehicleData(vehicles));
         // A stopped bus keeps the direction it was last measured traveling.
         for (const { key } of vehicles) {
           const heading = fleetBearing(tracks.current.get(key), liveNow(clock.current));
           if (heading !== undefined) bearings.set(key, heading);
         }
         if (bearings.size > vehicles.length + 500) { const live = new Set(vehicles.map(v => v.key)); for (const key of bearings.keys()) if (!live.has(key)) bearings.delete(key); }
-        const followed = follow.current && vehicles.find(v => v.key === follow.current);
-        if (followed && performance.now() > followFrom) {
+        const view = m.getBounds(), padLat = (view.getNorth() - view.getSouth()) * 0.15, padLon = (view.getEast() - view.getWest()) * 0.15;
+        const inView = zoom >= CLOSE_ZOOM - 0.5 ? vehicles.filter(({ key, lat, lon }) => key === follow.current ||
+          (lat > view.getSouth() - padLat && lat < view.getNorth() + padLat && lon > view.getWest() - padLon && lon < view.getEast() + padLon)) : [];
+        if (zoom >= STREET_ZOOM) readStreets(); else pulls.clear();
+        const facing = new Map(bearings);
+        placed = zoom < STREET_ZOOM ? inView : inView.map(vehicle => {
+          const pull = easeToRoad(pulls.get(vehicle.key), vehicle, bearings.get(vehicle.key), streets[vehicle.kind === 'bus' ? 'road' : 'rail'], gone);
+          pulls.set(vehicle.key, pull);
+          if (pull.heading !== undefined) facing.set(vehicle.key, pull.heading);
+          return { ...vehicle, lat: vehicle.lat + pull.lat, lon: vehicle.lon + pull.lon };
+        });
+        if (pulls.size > placed.length + 200) for (const key of pulls.keys()) if (!placed.some(v => v.key === key)) pulls.delete(key);
+        const followed = follow.current && (placed.find(v => v.key === follow.current) ?? vehicles.find(v => v.key === follow.current));
+        if (followed && now > followFrom) {
           // Turn with the bus a little each frame, the short way round, so corners swing instead of snapping.
           // On a phone set to less motion the map keeps the heading it had when the bus was tapped (D139).
-          const heading = bearings.get(followed.key), now = m.getBearing();
-          const turn = heading === undefined ? 0 : ((heading - now + 540) % 360) - 180;
-          m.jumpTo({ center: [followed.lon, followed.lat], bearing: preference.matches ? now : now + turn * 0.12 });
+          const heading = facing.get(followed.key), was = m.getBearing();
+          const turn = heading === undefined ? 0 : ((heading - was + 540) % 360) - 180;
+          m.jumpTo({ center: [followed.lon, followed.lat], bearing: preference.matches ? was : was + turn * 0.12 });
         }
-        const view = m.getBounds(), padLat = (view.getNorth() - view.getSouth()) * 0.15, padLon = (view.getEast() - view.getWest()) * 0.15;
-        const inView = m.getZoom() >= BOX_ZOOM - 0.5 ? vehicles.filter(({ lat, lon }) =>
-          lat > view.getSouth() - padLat && lat < view.getNorth() + padLat && lon > view.getWest() - padLon && lon < view.getEast() + padLon) : [];
-        m.getSource<GeoJSONSource>('boxes')?.setData(boxData(inView, bearings));
-        lastDraw = performance.now();
+        m.getSource<GeoJSONSource>('boxes')?.setData(boxData(placed, facing, zoom));
+        lastDraw = now;
       }
       drawn.current = vehicles;
     };
@@ -303,6 +336,14 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
     preference.addEventListener('change', motion);
     document.addEventListener('visibilitychange', visibility);
     m.on('style.load', () => { styleLoaded = true; refresh(); });
+    // Without the photos (no signal, or the state's server is down) the drawn buildings stay.
+    const photoCame = (event: { sourceId?: string; tile?: { hasData?: () => boolean } }) => {
+      if (event.sourceId !== 'photo' || !event.tile?.hasData?.() || !m.getLayer('buildings-3d')) return;
+      m.off('sourcedata', photoCame);
+      m.setPaintProperty('buildings-3d', 'fill-extrusion-opacity', BUILDINGS_UNDER_PHOTO);
+      m.getContainer().dataset.photo = 'shown'; // for tests
+    };
+    m.on('sourcedata', photoCame);
     m.on('error', event => { if (isFatalMapError(event, styleLoaded)) setFailed(true); });
     m.on('webglcontextlost', () => { contextLost = true; visibility(); });
     m.on('webglcontextrestored', () => { contextLost = false; visibility(); });
@@ -321,20 +362,13 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
     const m = map.current;
     if (!m || failed) return;
     const paint = () => {
-      // Up close the followed bus is its own 3D body and the panel names it, so its round badge steps aside;
-      // zoomed out it keeps the badge, with a thicker ring.
+      // The followed one keeps a thicker ring from afar; up close its sign is drawn over every other sign.
       const mine: ExpressionSpecification = ['==', ['get', 'key'], picked?.key ?? ''];
-      const shown: ExpressionSpecification = ['step', ['zoom'], 1, BOX_ZOOM + 1.5, ['case', mine, 0, 1]];
       m.setPaintProperty('fleet-dots', 'circle-stroke-width', ['case', mine, 4, 1.5]);
-      m.setPaintProperty('fleet-dots', 'circle-opacity', shown);
-      m.setPaintProperty('fleet-dots', 'circle-stroke-opacity', shown);
-      // While a bus is followed, the far-off route numbers pile up unreadably along the horizon, so they step aside too.
-      m.getContainer().dataset.badgeAside = picked?.key ?? ''; // for tests
-      m.setPaintProperty('fleet-routes', 'text-opacity', picked ? ['step', ['zoom'], 1, BOX_ZOOM + 1.5, 0] : 1);
+      m.setLayoutProperty('fleet-signs', 'symbol-sort-key', ['case', mine, 1, 0]);
     };
     // isStyleLoaded() is false whenever tiles are still arriving (always, right after the camera moves to a bus), so ask for the
-    // layer itself. Without it the style is still to come, and one waiting paint is dropped when another bus is picked: it used
-    // to wait for every tile, then put the round badge back on the front of the followed bus.
+    // layer itself. Without it the style is still to come, and one waiting paint is dropped when another bus is picked.
     if (m.getLayer('fleet-dots')) { paint(); return; }
     void m.once('style.load', paint);
     return () => { m.off('style.load', paint); };
