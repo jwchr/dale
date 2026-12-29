@@ -138,6 +138,7 @@ it('marks a price you saw once it is old, and gives way to a newer one from the 
   expect(mine({ seen: seen(200) }, kwh(0.45), old)).toMatchObject({ big: '$0.45', updated: 'Updated Nov 18, 2026 (manual)', aged: true });
   expect(mine({ price: 0.5, seen: seen(2) }, kwh(0.45), old)).toMatchObject({ big: '$0.50', updated: 'Updated Dec 26', aged: false, rank: 0.5 });
   expect(mine({ price: 0.5, seen: seen(2) }, kwh(0.45), now - 29 * DAY).big).toBe('$0.45');
+  expect(mine({ price: null, perMin: 0, seen: seen(2) }, kwh(0.45), old)).toMatchObject({ big: 'Free', updated: 'Updated Dec 26', aged: false, rank: 0 }); // free by the minute
   // Newer, but with no price: nothing to give way to.
   expect(mine({ price: null, seen: seen(2) }, kwh(0.45), old)).toMatchObject({ big: '$0.45', aged: true, rank: 0.45 });
 });

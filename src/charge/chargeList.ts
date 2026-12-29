@@ -64,7 +64,7 @@ export function costNow(r: Charger, now: number, yours?: SeenPrice, /** Whether 
   const seen = Date.parse(r.seen), member = account && r.company === POINT;
   const updated = (at: number, typed = false) => s.updated(day(at, now - at > OLD), typed);
   // What someone saw there comes first. Once it is over 30 days old, a newer price from the list takes its place back.
-  if (yours && !(now - yours.at > OLD && seen > yours.at && (r.price !== null || r.perMin))) return { ...typedCost(r, now, yours, member), updated: updated(yours.at, true), aged: now - yours.at > OLD };
+  if (yours && !(now - yours.at > OLD && seen > yours.at && (r.price !== null || r.perMin !== null))) return { ...typedCost(r, now, yours, member), updated: updated(yours.at, true), aged: now - yours.at > OLD };
   const times = r.until !== undefined && now < r.until ? r.times : [], clock = easternClock(now), fee = connectionFee(r, member), min = r.perMin ?? 0;
   let price = r.price ?? (r.perMin === 0 ? 0 : null), unit = s.kwh, says = price === null ? s.noneListed : price === 0 ? s.free : money(price) + s.kwh, shape = (write: (n: number) => string) => write(price ?? 0);
   const at = times.find(([from, to]) => from <= clock && clock < to);

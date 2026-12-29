@@ -128,10 +128,10 @@ test('an old price is marked on the card, and ChargePoint and Tesla cards link t
   await expect(old.getByRole('link', { name: live })).toHaveAttribute('href', 'https://driver.chargepoint.com/mapCenter/40.91/-74.05/18');
   // Small, and all three on one line, on narrow phones too.
   const three = [old.getByRole('link', { name: live }), old.getByRole('button', { name: s.markOff }), old.getByRole('button', { name: s.editPrice })];
-  for (const width of [390, 360]) {
+  for (const width of [390, 360, 320]) {
     await page.setViewportSize({ width, height: 820 });
     const pills = await Promise.all(three.map(async pill => (await pill.boundingBox())!));
-    for (const { y, height } of pills) { expect(y).toBeCloseTo(pills[0]!.y, 0); expect(height).toBeLessThan(34); }
+    for (const { y, height, width: wide } of pills) { expect(y).toBeCloseTo(pills[0]!.y, 0); expect(height).toBeLessThan(34); expect(wide).toBeGreaterThanOrEqual(44); }
   }
   await recent.locator('summary').click();
   await expect(recent.getByRole('link')).toHaveCount(2);
