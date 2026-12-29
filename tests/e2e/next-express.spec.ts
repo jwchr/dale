@@ -22,7 +22,9 @@ for (const lang of ['en', 'es'] as const) test(`one small line names the next ex
   await expect(cue).toHaveText(lang === 'en' ? 'Next express 165 7:40 AM, in the city 8:20 AM' : 'Próximo expreso 165 7:40 a. m., en la ciudad 8:20 a. m.');
   await expect(card.locator('.dep-boards + [data-testid="next-express"]')).toBeVisible();
   await expect(cue).not.toContainText(lang === 'en' ? 'Scheduled only' : 'Solo horario');
-  expect(await cue.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeLessThan(await card.locator('.dep-time').first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize)));
+  // It stands out: its own amber strip, no smaller than the clock times on the boards above it.
+  await expect(cue).toHaveCSS('background-color', 'rgb(255, 201, 60)');
+  expect(await cue.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(await card.locator('.dep-time').first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize)));
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([]);
   if (lang === 'en') await page.screenshot({ path: 'test-results/next-express-preview.png', fullPage: true });
@@ -68,4 +70,6 @@ test('a live express carries its source and age: in the Dashboard pill, and on t
   await expect(lands('local-0')).toHaveText('8:00 AM');
   await expect(lines.nth(1).locator('.muted')).toBeVisible();
   await expect(lines.nth(1).locator('.muted')).toContainText(/NJ Transit.*4\d/);
+  expect((await new AxeBuilder({ page }).include('[data-testid="next-express"]').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([]);
+  if (process.env.SHOT) { await page.setViewportSize({ width: 390, height: 1100 }); await page.screenshot({ path: process.env.SHOT, fullPage: true }); }
 });

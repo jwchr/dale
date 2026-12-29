@@ -606,10 +606,11 @@ main { flex: 1; padding-bottom: 24px; }
 /* Enlarged header metadata must wrap before reaching the settings control. */
 .top-version .nowrap { white-space: normal; }
 
-/* Secondary scheduled express: smaller than a departure row, with no extra tap target. */
-.next-express { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; margin: 6px 4px; font-size: .82rem; color: var(--text); }
-.next-express .live-symbol { inline-size: 1em; block-size: 1em; }
-.express-mini { font-weight: 800; padding: 0 4px; border: 1px solid currentColor; border-radius: 4px; }
+/* The next express, one amber strip under the boards so it doesn't blend in (Jeff, Dec 28, 2026). No extra tap target. */
+.next-express { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin: 8px 0; padding: 8px 12px; border-radius: 10px; background: #ffc93c; color: #14243a; font-size: .95rem; font-weight: 600; }
+.next-express .muted { color: inherit; font-size: .8rem; font-weight: 500; }
+.next-express .live-symbol[data-live='true'] { inline-size: 1em; block-size: 1em; color: #04492a; filter: none; }
+.express-mini { font-weight: 800; padding: 1px 7px; border-radius: 6px; background: #0c0c0a; color: #ffb627; }
 
 .badge-live { font-size: .72rem; font-weight: 750; color: var(--text); border: 1px solid currentColor; border-radius: .3rem; padding: .1rem .35rem; }
 .dep-original, .dep-evidence { font-size: .82rem; }
