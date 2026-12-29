@@ -1,12 +1,19 @@
 // Prices the rider saw at a charger and typed in. They stay on this phone: where someone was, and when, is never sent.
-import type { Charger } from '../domain/chargers';
 
-export interface Typed { price: number; per: 'kWh' | 'min' }
+export interface Typed {
+  price: number; per: 'kWh' | 'min';
+  /** Fees on top, in dollars. Missing when none was typed: the list's own then stays. 0 says there is none. */
+  session?: number; min?: number;
+}
 export interface YourPrice extends Typed { /** When it was typed in. */ at: number }
 export type YourPrices = Readonly<Record<string, YourPrice>>;
 const KEPT = 'dale.charge.seen.v1', HIGHEST = 5, LAST_DATE = 8.64e15;
 
-const real = (p: Partial<YourPrice> | null) => !!p && typeof p.price === 'number' && p.price >= 0 && p.price <= HIGHEST
+/** The most a session fee can be. Over $5 for a kWh or a minute is cents typed as dollars, or a whole bill. */
+export const HIGHEST_SESSION = 20;
+const upTo = (most: number, n: unknown) => typeof n === 'number' && n >= 0 && n <= most;
+const real = (p: Partial<YourPrice> | null) => !!p && upTo(HIGHEST, p.price)
+  && (p.session === undefined || upTo(HIGHEST_SESSION, p.session)) && (p.min === undefined || upTo(HIGHEST, p.min))
   && (p.per === 'kWh' || p.per === 'min') && typeof p.at === 'number' && p.at > 0 && p.at <= LAST_DATE;
 
 /** All of them, when the phone refused to keep the last change: they last until Dale closes, whichever tab is open. */
@@ -27,11 +34,8 @@ export function keepYourPrice(id: string, price: YourPrice | undefined): { all: 
   return { all, kept: !unkept };
 }
 
-/** What someone typed, in dollars and whole cents. Over $5 is cents typed as dollars, or a whole bill, so it is asked for again. */
-export function typedPrice(text: string): number | undefined {
+/** What someone typed, in dollars and whole cents, or undefined to ask for it again. */
+export function typedPrice(text: string, most = HIGHEST): number | undefined {
   const plain = text.trim().replace(/^\$/, '').replace(',', '.');
-  return /^(\d+\.?\d*|\.\d+)$/.test(plain) && Number(plain) <= HIGHEST ? Math.round(Number(plain) * 100) / 100 : undefined;
+  return /^(\d+\.?\d*|\.\d+)$/.test(plain) && Number(plain) <= most ? Math.round(Number(plain) * 100) / 100 : undefined;
 }
-
-/** Per kWh, except at the few places the list prices only by the minute. */
-export const pricedPer = (r: Charger): YourPrice['per'] => r.price === null && r.perMin !== null ? 'min' : 'kWh';

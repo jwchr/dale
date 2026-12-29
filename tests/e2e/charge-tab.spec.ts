@@ -170,7 +170,7 @@ test('takes a price you saw, keeps it on this phone only, and lets you change or
   const sent: string[] = [];
   page.on('request', request => sent.push(request.url() + (request.postData() ?? '')));
   await openCharge(page);
-  const card = cards(page).filter({ hasText: 'Placeholder Electric Vehicle Network' }), field = card.getByLabel(s.priceSeen), button = (name: string) => card.getByRole('button', { name, exact: true });
+  const card = cards(page).filter({ hasText: 'Placeholder Electric Vehicle Network' }), field = card.getByLabel(s.perKwhLong), session = card.getByLabel(s.sessionLong), min = card.getByLabel(s.perMinuteLong), button = (name: string) => card.getByRole('button', { name, exact: true });
   await expect(card).toContainText('Price not listed');
   await card.locator('summary').click();
   await card.getByRole('button', { name: 'Enter the price you saw' }).click();
@@ -179,10 +179,21 @@ test('takes a price you saw, keeps it on this phone only, and lets you change or
   await button('Save').click();
   await expect(card).toContainText('Type it in dollars, like 0.45.');
   expect((await new AxeBuilder({ page }).include('.charge-list').analyze()).violations).toEqual([]);
+  // A fee alone is no price, and the box that needs a look gets the keyboard.
+  await field.fill('');
+  await session.fill('0.99');
+  await button('Save').click();
+  await expect(card).toContainText('Type a price per kWh or per minute.');
+  await expect(field).toBeFocused();
   await field.fill('0.23');
-  await field.press('Enter');
+  await min.fill('12');
+  await min.press('Enter');
+  await expect(min).toBeFocused();
+  await expect(min).toHaveAttribute('aria-invalid', 'true');
+  await min.fill('0.02');
+  await min.press('Enter');
   await expect(card.locator('summary')).toContainText('$0.23/kWh');
-  await expect(card.locator('summary')).toContainText('You saw this Dec 28');
+  await expect(card.locator('summary')).toContainText('You saw this Dec 28 · $0.99 session fee · $0.02/min');
   await expect(card).toContainText('Saved on this phone.');
   expect((await companies(page)).at(-1)).toBe('Placeholder Electric Vehicle Network'); // it stays put, still open
   await expect(card.getByRole('button', { name: 'Change your price' })).toBeFocused();
@@ -193,6 +204,8 @@ test('takes a price you saw, keeps it on this phone only, and lets you change or
   await card.locator('summary').click();
   await card.getByRole('button', { name: 'Change your price' }).click();
   await expect(field).toHaveValue('0.23');
+  await expect(session).toHaveValue('0.99');
+  await expect(min).toHaveValue('0.02');
   await button('Remove').click();
   await expect(card.locator('summary')).toContainText('Price not listed');
   expect(sent.filter(what => /0\.23|made-up-3/.test(what))).toEqual([]);

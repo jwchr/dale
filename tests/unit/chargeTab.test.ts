@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { askChargers, drivesTo } from '../../src/charge/chargeData';
 import { costNow, easternClock, HACKENSACK, listed } from '../../src/charge/chargeList';
-import { keepYourPrice, pricedPer, typedPrice, yourPrices } from '../../src/charge/yourPrices';
+import { keepYourPrice, typedPrice, yourPrices, type Typed } from '../../src/charge/yourPrices';
 import type { Charger } from '../../src/domain/chargers';
 import { charger, LIST_AT, question } from '../helpers/chargers';
 
@@ -105,22 +105,46 @@ it('keeps the drives it has when the road service fails', async () => {
 });
 
 const DAY = 86_400_000;
-const mine = (patch: Partial<Charger>, price = 0.45, at = now, per: 'kWh' | 'min' = 'kWh') => {
+const mine = (patch: Partial<Charger>, price = 0.45, at = now, more: Partial<Typed> = {}) => {
   const row = charger(1, { seen: '2026-12-27T12:00:00Z', ...patch });
-  return listed([row], new Map([[row.id, 1]]), { miles: 10, order: 'cheapest' }, now, { [row.id]: { price, per, at } })[0]!.cost;
+  return listed([row], new Map([[row.id, 1]]), { miles: 10, order: 'cheapest' }, now, { [row.id]: { price, per: 'kWh', at, ...more } })[0]!.cost;
 };
 
 it('puts a price you saw first, and keeps the list\u2019s own price and every fee', () => {
-  expect(mine({ price: 0.5, tags: ['$0.99 session fee'], extras: ['Plus $0.99 session fee'] })).toEqual({ big: '$0.45', unit: '/kWh', old: '', rank: 0.45,
-    note: 'You saw this Dec 28 · $0.99 session fee', next: '', more: 'The list says $0.50/kWh. Plus $0.99 session fee. Checked Dec 27' });
+  expect(mine({ price: 0.5, tags: ['$0.99 session fee'], extras: ['Plus $0.99 session fee'] })).toEqual({ big: '$0.45', unit: '/kWh', old: '', rank: 0.45 + 0.99 / 40,
+    note: 'You saw this Dec 28 · $0.99 session fee', next: '', more: 'Comes to about $0.47/kWh for 40 kWh in 30 minutes. The list says $0.50/kWh. Plus $0.99 session fee. Checked Dec 27' });
   expect(mine({ price: null, seen: '' }, 0)).toEqual({ big: 'Free', unit: '', old: '', rank: 0, note: 'You saw this Dec 28', next: '', more: '' });
   // The list's next price goes under Details with the list's own: beside theirs it would promise a change to it.
   expect(mine({ price: 0.6, times: night, until: now + 1e9, tags: ['Varies by time', 'Idle fee'] })).toMatchObject({ big: '$0.45', unit: '/kWh',
     note: 'You saw this Dec 28 · Varies by time · Idle fee', more: 'The list says $0.30/kWh now, $0.60 from 8 AM. Checked Dec 27' });
   expect(mine({ price: 0.6, top: true }).more).toMatch(/^The list says up to \$0\.60\/kWh\. /);
   expect(mine({ closed: true }).rank).toBe(Infinity);
-  expect(mine({ price: null, perMin: 0.3 }, 0.4, now, 'min')).toMatchObject({ big: '$0.40', unit: '/min', rank: Infinity });
-  expect(mine({ price: null, perMin: 0.3 }, 0, now, 'min')).toMatchObject({ big: 'Free', unit: '', rank: 0 });
+  expect(mine({ price: null, perMin: 0.3 }, 0.4, now, { per: 'min' })).toMatchObject({ big: '$0.40', unit: '/min', rank: 0.3 });
+  expect(mine({ price: null, perMin: 0.3 }, 0, now, { per: 'min' })).toMatchObject({ big: 'Free', unit: '', rank: 0 });
+});
+
+it('takes the fees you saw with a price, in place of the list\u2019s, and counts them', () => {
+  const point = { price: 0.5, tags: ['$0.99 session fee', 'Idle fee', 'Time fees possible'], extras: ['Plus $0.99 session fee'] };
+  expect(mine(point, 0.4, now, { session: 1.5, min: 0.1 })).toMatchObject({ big: '$0.40', unit: '/kWh', rank: 0.4 + (1.5 + 0.1 * 30) / 40,
+    note: 'You saw this Dec 28 · $1.50 session fee · $0.10/min · Idle fee', more: 'Comes to about $0.51/kWh for 40 kWh in 30 minutes. The list says $0.50/kWh. Plus $0.99 session fee. Checked Dec 27' });
+  // 0 says there is no such fee; one left empty leaves the list's word standing.
+  expect(mine(point, 0.4, now, { session: 0 })).toMatchObject({ rank: 0.4, note: 'You saw this Dec 28 · Idle fee · Time fees possible' });
+  expect(mine(point, 0.4, now, { min: 0 }).note).toBe('You saw this Dec 28 · $0.99 session fee · Idle fee');
+  const timed = { price: 0.5, perMin: 0.2 };
+  expect(mine(timed, 0.4)).toMatchObject({ rank: 0.4 + 0.2 * 30 / 40, note: 'You saw this Dec 28 · $0.20/min' });
+  expect(mine(timed, 0.4, now, { min: 0 })).toMatchObject({ rank: 0.4, note: 'You saw this Dec 28' });
+  expect(mine(timed, 0.4, now, { min: 0.1 }).rank).toBe(0.4 + 0.1 * 30 / 40);
+  expect(mine({ price: null, perMin: 0.3 }, 0.4)).toMatchObject({ big: '$0.40', unit: '/kWh', rank: 0.4 }); // that was its price, not a fee
+  // A slow charger takes longer, so the minutes cost more. Nothing is free with a fee on it.
+  expect(mine({ kw: 50 }, 0, now, { min: 0.1 })).toMatchObject({ big: '$0.00', unit: '/kWh', rank: 0.1 * 48 / 40, more: expect.stringContaining('for 40 kWh in 48 minutes') as string });
+  expect(mine({ price: null, perMin: 0.3 }, 0.4, now, { per: 'min', session: 1 })).toMatchObject({ big: '$0.40', unit: '/min', note: 'You saw this Dec 28 · $1.00 session fee', rank: (1 + 0.4 * 30) / 40 });
+  expect(mine({ price: 0.5, seen: new Date(now - DAY).toISOString() }, 0.4, now - 40 * DAY, { session: 1, min: 0.1 }).more).toMatch(/You saw \$0\.40\/kWh, \$1\.00 session fee, \$0\.10\/min on Nov 18, 2026$/);
+});
+
+it('puts the cheapest first with the fees counted, whoever says them', () => {
+  const rows = [charger(1, { price: 0.4, tags: ['$2.00 session fee'] }), charger(2, { price: 0.44 }), charger(3, { price: null, perMin: 0.5 }), charger(4, { price: null }), charger(5, { price: 0.3 })];
+  const order = listed(rows, new Map(rows.map(row => [row.id, 1])), { miles: 10, order: 'cheapest' }, now, { 'made-up-5': { price: 0.3, per: 'kWh', min: 0.3, at: now } });
+  expect(order.map(({ row }) => row.id.at(-1))).toEqual(['3', '2', '1', '5', '4']);
 });
 
 it('marks a price you saw once it is old, and gives way to a newer one from the list', () => {
@@ -143,9 +167,9 @@ it('leaves the order alone until the next list when a price is saved', () => {
 });
 
 it('reads the ways a price gets typed, and nothing else', () => {
-  expect(['0.45', '.45', ' $0.45 ', '0,45', '1', '0', '0.455', '5'].map(typedPrice)).toEqual([0.45, 0.45, 0.45, 0.45, 1, 0, 0.46, 5]);
+  expect(['0.45', '.45', ' $0.45 ', '0,45', '1', '0', '0.455', '5'].map(text => typedPrice(text))).toEqual([0.45, 0.45, 0.45, 0.45, 1, 0, 0.46, 5]);
   for (const bad of ['', ' ', '$', '45', '5.01', '-1', '1e-1', '0.4.5', 'free', '.']) expect(typedPrice(bad), bad).toBeUndefined();
-  expect([charger(1), charger(1, { price: null }), charger(1, { price: null, perMin: 0.3 })].map(pricedPer)).toEqual(['kWh', 'kWh', 'min']);
+  expect([typedPrice('20', 20), typedPrice('20.01', 20)]).toEqual([20, undefined]);
 });
 
 it('keeps the prices you saw on this phone, and drops damaged ones', () => {
@@ -158,8 +182,8 @@ it('keeps the prices you saw on this phone, and drops damaged ones', () => {
     expect(Object.keys(keepYourPrice('a', undefined).all)).toEqual(['b', 'c']);
     store.delete(key); // another open Dale removed them all
     expect(Object.keys(keepYourPrice('c', good).all)).toEqual(['c']);
-    store.set(key, JSON.stringify({ a: good, b: { ...good, price: '0.3' }, c: { ...good, price: 9 }, d: null, e: { ...good, at: 1e99 }, f: { ...good, per: 'mile' } }));
-    expect(yourPrices()).toEqual({ a: good });
+    store.set(key, JSON.stringify({ a: good, g: { ...good, session: 0.99, min: 0 }, h: { ...good, session: 21 }, i: { ...good, min: '1' }, b: { ...good, price: '0.3' }, c: { ...good, price: 9 }, d: null, e: { ...good, at: 1e99 }, f: { ...good, per: 'mile' } }));
+    expect(yourPrices()).toEqual({ a: good, g: { ...good, session: 0.99, min: 0 } });
     for (const damaged of ['{', 'null', '5']) { store.set(key, damaged); expect(yourPrices()).toEqual({}); }
   } finally { vi.unstubAllGlobals(); }
 });
