@@ -78,8 +78,8 @@ for (const lang of ['en', 'es'] as const) test(`counts and follows a commuter tr
   await expect(async () => {
     await canvas.click({ position: { x: (await canvas.boundingBox())!.width / 2 + 6, y: (await canvas.boundingBox())!.height / 2 + 6 } });
     await expect(picked).toHaveText(lang === 'en'
-      ? 'Train · Pascack Valley Line · NJ Transit update 100 seconds ago'
-      : 'Tren · Pascack Valley Line · actualización de NJ Transit hace 100 segundos', { timeout: 1000 });
+      ? 'Train · Pascack Valley Line ID MOCK- · NJ Transit update 100 seconds ago'
+      : 'Tren · Pascack Valley Line ID MOCK- · actualización de NJ Transit hace 100 segundos', { timeout: 1000 });
   }).toPass({ timeout: 15_000 });
   await expect(page.locator('.live-map-load')).toHaveText(lang === 'en' ? 'Few seats left' : 'Quedan pocos asientos');
   await page.screenshot({ path: `test-results/map-train-load-${lang}.png` });
@@ -147,7 +147,7 @@ async function followMiddleBus(page: Page, start?: FleetPacket2) {
   await expect(picked).toHaveCount(0);
   await expect(async () => {
     await canvas.click({ position: { x: (await canvas.boundingBox())!.width / 2 + 6, y: (await canvas.boundingBox())!.height / 2 + 6 } });
-    await expect(picked).toHaveText(/^Bus 165 · NJ Transit update \d+ seconds ago$/, { timeout: 1000 });
+    await expect(picked).toHaveText(/^Bus 165 ID MOCK- · NJ Transit update \d+ seconds ago$/, { timeout: 1000 });
   }).toPass({ timeout: 15_000 });
   return { canvas, picked };
 }
@@ -172,7 +172,8 @@ test('a followed bus that drops out of NJ Transit\'s list is named "not reportin
   const { picked } = await followMiddleBus(page);
   const other: FleetPacket = { ...fleet, vehicles: [{ key: 'mock-other', kind: 'bus', route: '163', lat: 40.88, lon: -74.14, at: AT }] };
   await page.route(url => url.pathname === FLEET_PATH, route => route.fulfill({ json: other }));
-  await expect(picked).toHaveText('Bus 165 · not reporting', { timeout: 60_000 });
+  await expect(picked).toHaveText('Bus 165 · not reporting ID MOCK-', { timeout: 60_000 });
+  // Its ID stays, so a rider can still say which bus it was (Jeff, Dec 29, 2026).
   await page.getByRole('button', { name: liveMapStrings.en.stop, exact: true }).click();
   await expect(picked).toHaveCount(0);
 });

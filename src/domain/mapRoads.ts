@@ -32,24 +32,29 @@ const FORK_M = 60;
 /** How often along the drive ahead the shapes are compared. */
 const LOOK_M = 50;
 
-/** The road a bus drove between its last two places, `ms` apart. Only a drive that fits the shape counts: forward, and no longer than a
- *  few turns would make it. When the shapes that fit part ways within the next minute's drive, which one it takes is not known: no road. */
-export function roadBetween(roads: MapRoads | undefined, route: string, from: Spot, to: Spot, ms: number): OnRoad | undefined {
-  const straight = distanceM(from, to), fits: OnRoad[] = [];
-  for (const line of roads?.get(number(route)) ?? []) {
-    const start = roadProgress(line, from), end = start === undefined ? undefined : roadProgress(line, to);
-    if (start === undefined || end === undefined) continue;
-    const driven = end - start;
-    if (driven < straight * 0.8 - 30 || driven > straight * 2 + 60 || driven <= 0) continue;
-    fits.push({ line, meters: end, metersPerMs: driven / ms });
-  }
-  const [road, ...others] = fits;
-  if (!road) return;
+/** One shape between two places `ms` apart, `start` meters along it at the first. Only a drive that fits the shape counts: forward, and no
+ *  longer than a few turns would make it. */
+function fit(line: Line, start: number | undefined, to: Spot, straight: number, ms: number): OnRoad[] {
+  if (start === undefined) return [];
+  const end = roadProgress(line, to) ?? roadProgress(line, to, start + straight), driven = end === undefined ? -1 : end - start;
+  return end === undefined || driven < straight * 0.8 - 30 || driven > straight * 2 + 60 || driven <= 0 ? [] : [{ line, meters: end, metersPerMs: driven / ms }];
+}
+/** The route's shapes a bus may have driven between its last two places. */
+export function roadsBetween(roads: MapRoads | undefined, route: string, from: Spot, to: Spot, ms: number): OnRoad[] {
+  const straight = distanceM(from, to);
+  return (roads?.get(number(route)) ?? []).flatMap(line => fit(line, roadProgress(line, from), to, straight, ms));
+}
+/** Of the shapes it may have been on, those its next place still fits. */
+export const keptRoads = (roads: readonly OnRoad[], to: Spot, straight: number, ms: number) => roads.flatMap(({ line, meters }) => fit(line, meters, to, straight, ms));
+
+/** How far along the first shape the others go the same way. Past there Dale cannot tell which one the bus takes. */
+export function forkAhead([road, ...others]: readonly OnRoad[]): number {
+  if (!road || !others.length) return Infinity;
   const ahead = road.metersPerMs * drivenMs(DRIVE_ENDS_MS);
-  for (let on = 0; others.length && on < ahead;) {
+  for (let on = 0; on < ahead;) {
     on = Math.min(on + LOOK_M, ahead);
     const place = spotAt(road.line, road.meters + on);
-    if (others.some(o => distanceM(place, spotAt(o.line, o.meters + on)) > FORK_M)) return;
+    if (others.some(o => distanceM(place, spotAt(o.line, o.meters + on)) > FORK_M)) return road.meters + on - LOOK_M;
   }
-  return road;
+  return Infinity;
 }
