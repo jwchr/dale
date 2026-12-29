@@ -130,6 +130,11 @@ it('takes the fees you saw with a price, in place of the list\u2019s, and counts
   // 0 says there is no such fee; one left empty leaves the list's word standing.
   expect(mine(point, 0.4, now, { session: 0 })).toMatchObject({ rank: 0.4, note: 'You saw this Dec 28 · Idle fee · Time fees possible' });
   expect(mine(point, 0.4, now, { min: 0 }).note).toBe('You saw this Dec 28 · $0.99 session fee · Idle fee');
+  const timed = { price: 0.5, perMin: 0.2 };
+  expect(mine(timed, 0.4)).toMatchObject({ rank: 0.4 + 0.2 * 30 / 40, note: 'You saw this Dec 28 · $0.20/min' });
+  expect(mine(timed, 0.4, now, { min: 0 })).toMatchObject({ rank: 0.4, note: 'You saw this Dec 28' });
+  expect(mine(timed, 0.4, now, { min: 0.1 }).rank).toBe(0.4 + 0.1 * 30 / 40);
+  expect(mine({ price: null, perMin: 0.3 }, 0.4)).toMatchObject({ big: '$0.40', unit: '/kWh', rank: 0.4 }); // that was its price, not a fee
   // A slow charger takes longer, so the minutes cost more. Nothing is free with a fee on it.
   expect(mine({ kw: 50 }, 0, now, { min: 0.1 })).toMatchObject({ big: '$0.00', unit: '/kWh', rank: 0.1 * 48 / 40, more: expect.stringContaining('for 40 kWh in 48 minutes') as string });
   expect(mine({ price: null, perMin: 0.3 }, 0.4, now, { per: 'min', session: 1 })).toMatchObject({ big: '$0.40', unit: '/min', note: 'You saw this Dec 28 · $1.00 session fee', rank: (1 + 0.4 * 30) / 40 });

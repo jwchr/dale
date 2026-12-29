@@ -71,18 +71,19 @@ export function costNow(r: Charger, now: number): Cost {
 
 /** The price the rider saw goes first, and the list's moves under Details with every fee. Once theirs is over 30 days old, a newer one from the list takes its place back. */
 export function withYours(cost: Cost, yours: YourPrice, row: Charger, now: number): Cost {
-  const { price, per, at } = yours, min = per === 'min' ? price : yours.min, session = yours.session ?? sessionFee(row);
+  // A fee left empty is the list's. At a place the list prices only by the minute, that is its price and no fee, and theirs per kWh replaces it.
+  const { price, per, at } = yours, min = per === 'min' ? price : yours.min ?? (row.price === null ? undefined : row.perMin ?? undefined), session = yours.session ?? sessionFee(row);
   const age = now - at, free = price === 0 && !session && !min, big = free ? s.free : money(price), unit = free ? '' : per === 'min' ? s.perMinute : s.kwh;
   const all = (...parts: (string | false | undefined)[]) => parts.filter(Boolean);
-  const fees = all(!!yours.session && s.session(money(yours.session)), per === 'kWh' && !!min && money(min) + s.perMinute);
+  const fees = (min: number | undefined) => all(!!yours.session && s.session(money(yours.session)), per === 'kWh' && !!min && money(min) + s.perMinute);
   const priced = !!cost.unit || cost.big === s.free; // a list with no price has nothing to put in its place
-  if (priced && age > OLD && Date.parse(row.seen) > at) return { ...cost, more: all(cost.more, s.sawOn([free ? 'it free' : big + unit, ...fees].join(', '), day(at, true))).join('. ') };
+  if (priced && age > OLD && Date.parse(row.seen) > at) return { ...cost, more: all(cost.more, s.sawOn([free ? 'it free' : big + unit, ...fees(yours.min)].join(', '), day(at, true))).join('. ') };
   const listSays = priced && s.listSays(cost.big[0]!.toLowerCase() + cost.big.slice(1) + cost.unit + (cost.next && `, ${cost.next}`));
   const rank = allIn(row, per === 'min' ? 0 : price, session, min ?? 0);
   // A fee they typed stands in for the list's word on it. The list's next price says nothing about theirs, only that the price moves.
   const tags = (cost.next ? cost.note.replace(cost.next, s.varies) : cost.note).split(' · ').filter(tag => !(yours.session !== undefined && SESSION.test(tag)) && !(min !== undefined && tag === s.timeFees));
   return { big, unit, old: age > OLD ? s.old(Math.max(1, Math.floor(age / MONTH))) : '', next: '',
-    note: all(s.youSaw(day(at, age > OLD)), ...fees, ...tags).join(' · '),
+    note: all(s.youSaw(day(at, age > OLD)), ...fees(min), ...tags).join(' · '),
     more: all((!!session || !!min) && s.comesTo(money(rank), STOP, stopMinutes(row)), listSays, cost.more).join('. '), rank: row.closed ? Infinity : rank };
 }
 
