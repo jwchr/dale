@@ -15,7 +15,7 @@ const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 /** The longest month, and a minute for a request saved in one month that reaches Google in the next. */
 const MONTH = 31 * DAY + MINUTE;
 export const ROOTS_PER_MONTH = 1000;
-export const ROOTS_PER_DAY = 60;
+export const ROOTS_PER_DAY = 32;
 /** Under Google's 12,000 a minute for the whole project. A guess until the trial measures it. Counted in memory by each running copy of the
  *  Worker, so it is approximate: tiles cost nothing, and past Google's own limit they only fail for the rest of that minute. */
 export const TILES_PER_MINUTE = 3000;

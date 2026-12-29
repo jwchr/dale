@@ -7,7 +7,7 @@ import { standInEarth } from './earthStandIn';
 test.use({ serviceWorkers: 'block' });
 const LAT = 40.89, LON = -74.05, NOW = '2026-12-22T18:59';
 
-async function openMap(page: Page, { trial = true, member = true, answer = {} as { root?: number; tile?: number }, driving = false } = {}) {
+async function openMap(page: Page, { member = true, answer = {} as { root?: number; tile?: number }, driving = false } = {}) {
   test.setTimeout(90_000); // GitHub's computers draw without a graphics chip
   await page.route('**/*', route => new URL(route.request().url()).hostname === 'localhost' ? route.fallback() : route.abort());
   // Only a driving bus needs the running clock: a pinned ?now= holds every estimate still.
@@ -17,7 +17,7 @@ async function openMap(page: Page, { trial = true, member = true, answer = {} as
     vehicles: [{ key: 'mock-mid', kind: 'bus', route: bus.route, lat: LAT, lon: LON, at: bus.at, ...(driving && { was: [[LAT - 0.004, LON, at - 60_000], [LAT - 0.002, LON, at - 30_000]] }) }] } }));
   const asked = await standInEarth(page, LAT, LON, -10, answer, member);
   await page.addInitScript(() => localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang: 'en', skin: 'household', tourSeen: true })));
-  await page.goto(`/?printed=1${trial ? '&earth=1' : ''}${driving ? '' : `&now=${NOW}`}`);
+  await page.goto(`/?printed=1${driving ? '' : `&now=${NOW}`}`);
   await page.getByRole('button', { name: 'Map', exact: true }).click();
   await expect(page.locator('.live-map-count')).toContainText('1 bus live');
   const map = page.getByRole('region', { name: 'Live map' }), canvas = map.locator('canvas'), picked = page.locator('.live-map-picked');
@@ -52,14 +52,13 @@ test('following a bus signed in opens Google\'s 3D scene once, with its credits 
   for (const tile of asked.tiles) expect(tile).toMatch(/\/v1\/earth\/tile\/v1\/3dtiles\/datasets\/Stand\/files\/In\.glb\?session=made-up&pass=made-up-pass$/);
 });
 
-for (const [who, set] of [['a guest', { member: false }], ['anyone while it is on trial', { trial: false }]] as const)
-  test(`following a bus never opens Google's scene for ${who}`, async ({ page }) => {
-    const { asked, map, follow } = await openMap(page, set);
-    await follow();
-    await page.waitForTimeout(3000);
-    expect(asked.roots).toBe(0);
-    await expect(map).not.toHaveAttribute('data-earth');
-  });
+test("following a bus never opens Google's scene for a guest", async ({ page }) => {
+  const { asked, map, follow } = await openMap(page, { member: false });
+  await follow();
+  await page.waitForTimeout(3000);
+  expect(asked.roots).toBe(0);
+  await expect(map).not.toHaveAttribute('data-earth');
+});
 
 for (const [why, answer] of [['the day\'s openings are used up', { root: 429 }], ['Google\'s tiles do not come', { tile: 502 }]] as const)
   test(`when ${why}, the bus is still followed over the flat map`, async ({ page }) => {

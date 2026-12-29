@@ -16,10 +16,10 @@ Google's pricing pages, read Dec 29, 2026: only the first ("root") request of a 
 free, then $6 per 1,000. Dale never makes request 1,001:
 1. The Worker counts each root request in its Durable Object **before** sending it, over the last 31 days and a minute, so it holds wherever Google's
    month begins, and refuses the next one at 1,000. A count that cannot be read or saved is a refusal. A failed request stays counted.
-2. At most 60 a day, so one bad day cannot use up the month, and one open root request per signed-in person at a time.
+2. At most 32 a day, the same as the limit set on Google's side, so one bad day cannot use up the month, and one open root request per signed-in person at a time.
 3. A session is used again for as long as Google allows, so reopening the map within it costs nothing.
-4. In Google's console: the key works for the Map Tiles API only, and the daily quota is lowered if the console accepts it (its
-   pages do not say it does), with a budget alert to Jeff. These are the second lock, not the first.
+4. In Google's console: the key works for the Map Tiles API only, and the daily quota is lowered to 32 root requests (done Dec 29,
+   2026), with a budget alert to Jeff. These are the second lock, not the first.
 
 ## The key never reaches a phone
 Google's tiles need the key on **every** request, not only the first, so handing the phone a session is not enough. The Worker therefore passes every

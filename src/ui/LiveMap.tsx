@@ -44,8 +44,6 @@ const SLOWEST = 2 / 2236.94;
 const TOP_BAR = 60;
 /** Google's 3D scene opens when a vehicle is followed, and closes when the map is this far out again (D138). */
 const EARTH_ZOOM = 16;
-/** The trial: only with ?earth=1 in the address. */
-const EARTH_TRIAL = new URLSearchParams(location.search).has('earth');
 /** Draws nothing. The map drops the tiles no shown layer uses, and vehicles are eased onto the streets in them: this keeps them under Google's scene too. */
 const STREETS_LAYER = { id: 'streets-kept', type: 'line', source: 'protomaps', 'source-layer': 'roads', filter: ['==', ['get', 'kind'], 'none'] } as const satisfies LayerSpecification;
 const NO_PADDING = { top: 0, bottom: 0, left: 0, right: 0 };
@@ -278,7 +276,7 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
     };
     /** Google's scene, for someone signed in. Anything that goes wrong leaves the photos as they are. */
     const openScene = async () => {
-      const me = EARTH_TRIAL && !earthAsked ? who() : undefined;
+      const me = !earthAsked ? who() : undefined;
       if (me?.as !== 'member') return;
       earthAsked = true;
       try {
