@@ -1,9 +1,12 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { liveDataset, NOW } from '../helpers/liveBus';
 const ds = structuredClone(liveDataset); ds.meta.feedVersion = 'abcdef123456'; ds.meta.source = 'NJ Transit GTFS BUS G2';
 const text = JSON.stringify(ds), context = ds.meta.feedVersion + ':' + createHash('sha256').update(text).digest('hex');
+// The reviewed list of feeds saved in packs.
+const PACKS = (JSON.parse(readFileSync(new URL('../../worker/wrangler.jsonc', import.meta.url), 'utf8')) as { vars: { RAW_PACKS: string } }).vars.RAW_PACKS;
 const entry = new URL('../../scripts/deploy-live-worker.mjs', import.meta.url).href;
 const identityModule = new URL('../../scripts/worker-content-identity.mjs', import.meta.url).href;
 const continuityModule = new URL('../../scripts/enabled-continuity.mjs', import.meta.url).href;
@@ -22,7 +25,7 @@ function deployment(scenario: string) {
       // The live Worker has the backup on but the file leaves it out: the deploy must refuse instead of turning it off unseen.
       : scenario === 'overflow-live-on' && String(path).includes('wrangler.jsonc') ? String(originalRead(path, ...args)).replace(', "RAW_OVERFLOW": "enabled"', '')
       // The same for a feed whose answers are packed.
-      : scenario === 'packs-live-on' && String(path).includes('wrangler.jsonc') ? String(originalRead(path, ...args)).replace(', "RAW_PACKS": "weather-poll"', '')
+      : scenario === 'packs-live-on' && String(path).includes('wrangler.jsonc') ? String(originalRead(path, ...args)).replace(/, "RAW_PACKS": "[^"]*"/, '')
       // Without the backup timer a deploy would remove it, so the deploy must refuse.
       : scenario === 'no-timer' && String(path).includes('wrangler.jsonc') ? String(originalRead(path, ...args)).replace('"crons": ["*/5 * * * *"]', '"crons": []') : originalRead(path, ...args);
     cp.spawnSync = (exe, args) => {
@@ -64,7 +67,7 @@ function deployment(scenario: string) {
       const path=url.pathname.split('/dale-live')[1], id=uploaded?newVersion:oldVersion;
       const bindings=[...(uploaded?[{name:'ROUTING_GATE',type:'durable_object_namespace',namespace_id:'routing-test'}]:[]),{name:'FEED',type:'durable_object_namespace',namespace_id:uploaded&&scenario==='namespace-change'?'changed':'retained'},
         {name:'HISTORY_ARCHIVE',type:'r2_bucket',bucket_name:'dale-history'},{name:'NJT_API_USERNAME',type:'secret_text'},{name:'NJT_API_PASSWORD',type:'secret_text'},
-        {name:'HISTORY_COLLECTION',type:'plain_text',text:'enabled'},...((uploaded&&scenario!=='read-limit-missing')||scenario==='read-limit-raised'?[{name:'PUBLIC_READS',type:'ratelimit',namespace_id:'1001',simple:{limit:scenario==='read-limit-mismatch'?3:uploaded?300:120,period:60}}]:[]),...((uploaded&&scenario!=='chargers-missing')||scenario==='chargers-whole-before'?[{name:'CHARGERS',type:'service',service:'dale-drive',...(scenario.startsWith('chargers-whole')?{}:{entrypoint:'NearbyChargers'})}]:[]),...(uploaded?[{name:'RAW_PACKS',type:'plain_text',text:scenario==='packs-on'?'busdv-poll':'weather-poll'},{name:'LIVE_GATES',type:'plain_text',text:scenario==='gates-mismatch'?'off':'enabled'},{name:'EARLIER_BUSES',type:'plain_text',text:scenario==='earlier-mismatch'?'off':'public'},{name:'TRANSIT_TROUBLE',type:'plain_text',text:scenario==='trouble-mismatch'?'off':'on'},{name:'SECOND_FEED_GPS',type:'plain_text',text:scenario==='second-feed-mismatch'?'off':'on'},{name:'ARRIVAL_CONFIDENCE',type:'plain_text',text:scenario==='confidence-off'?'off':'public'}]:[]),...((uploaded&&scenario!=='raw-off')||scenario==='raw-already-on'?[{name:'RAW_ARCHIVE',type:'plain_text',text:'enabled'},{name:'RAIL_GTFSRT_RAW',type:'plain_text',text:'enabled'},{name:'RAILDATA_RAW',type:'plain_text',text:'enabled'},{name:'BUSDV_RAW',type:'plain_text',text:'enabled'},{name:'TRAFFIC_RAW',type:'plain_text',text:'enabled'},{name:'WEATHER_RAW',type:'plain_text',text:'enabled'},{name:'RAW_OVERFLOW',type:'plain_text',text:scenario==='overflow-mismatch'?'off':'enabled'}]:[]),...(scenario==='raw-before-bad'&&!uploaded?[{name:'RAW_ARCHIVE',type:'plain_text',text:'disabled'}]:[]),...(scenario==='overflow-live-on'&&!uploaded?[{name:'RAW_OVERFLOW',type:'plain_text',text:'enabled'}]:[]),...(scenario==='packs-live-on'&&!uploaded?[{name:'RAW_PACKS',type:'plain_text',text:'weather-poll'}]:[])];
+        {name:'HISTORY_COLLECTION',type:'plain_text',text:'enabled'},...((uploaded&&scenario!=='read-limit-missing')||scenario==='read-limit-raised'?[{name:'PUBLIC_READS',type:'ratelimit',namespace_id:'1001',simple:{limit:scenario==='read-limit-mismatch'?3:uploaded?300:120,period:60}}]:[]),...((uploaded&&scenario!=='chargers-missing')||scenario==='chargers-whole-before'?[{name:'CHARGERS',type:'service',service:'dale-drive',...(scenario.startsWith('chargers-whole')?{}:{entrypoint:'NearbyChargers'})}]:[]),...(uploaded?[{name:'RAW_PACKS',type:'plain_text',text:scenario==='packs-on'?'busdv-poll':${JSON.stringify(PACKS)}},{name:'LIVE_GATES',type:'plain_text',text:scenario==='gates-mismatch'?'off':'enabled'},{name:'EARLIER_BUSES',type:'plain_text',text:scenario==='earlier-mismatch'?'off':'public'},{name:'TRANSIT_TROUBLE',type:'plain_text',text:scenario==='trouble-mismatch'?'off':'on'},{name:'SECOND_FEED_GPS',type:'plain_text',text:scenario==='second-feed-mismatch'?'off':'on'},{name:'ARRIVAL_CONFIDENCE',type:'plain_text',text:scenario==='confidence-off'?'off':'public'}]:[]),...((uploaded&&scenario!=='raw-off')||scenario==='raw-already-on'?[{name:'RAW_ARCHIVE',type:'plain_text',text:'enabled'},{name:'RAIL_GTFSRT_RAW',type:'plain_text',text:'enabled'},{name:'RAILDATA_RAW',type:'plain_text',text:'enabled'},{name:'BUSDV_RAW',type:'plain_text',text:'enabled'},{name:'TRAFFIC_RAW',type:'plain_text',text:'enabled'},{name:'WEATHER_RAW',type:'plain_text',text:'enabled'},{name:'RAW_OVERFLOW',type:'plain_text',text:scenario==='overflow-mismatch'?'off':'enabled'}]:[]),...(scenario==='raw-before-bad'&&!uploaded?[{name:'RAW_ARCHIVE',type:'plain_text',text:'disabled'}]:[]),...(scenario==='overflow-live-on'&&!uploaded?[{name:'RAW_OVERFLOW',type:'plain_text',text:'enabled'}]:[]),...(['packs-live-on','packs-widened'].includes(scenario)&&!uploaded?[{name:'RAW_PACKS',type:'plain_text',text:'weather-poll'}]:[])];
       let result;
       if(path==='/deployments')result={deployments:[{versions:[{version_id:id,percentage:100}]}]};
       else if(path==='/versions')result={items:[{id}]};
@@ -91,7 +94,7 @@ function deployment(scenario: string) {
     HISTORY_COLLECTION_MODE: 'preserve-enabled', HISTORY_CANONICAL_CONTEXT: context, HISTORY_EXPECTED_WORKER_VERSION: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
     CLOUDFLARE_API_TOKEN: 'PRIVATE_SENTINEL_TOKEN', CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32), DALE_WORKER_URL: 'https://dale-live.synthetic.workers.dev', NJT_API_USERNAME: 'PRIVATE_SENTINEL_USER', NJT_API_PASSWORD: 'PRIVATE_SENTINEL_PASSWORD' }, encoding: 'utf8', timeout: 10000 });
 }
-it.each(['ok', 'slow-ack', 'late-valid', 'raw-already-on', 'guard-1tb', 'read-limit-raised'])('actual native preservation waits beyond the acknowledged transition before proving native/archive progress: %s', scenario => {
+it.each(['ok', 'slow-ack', 'late-valid', 'raw-already-on', 'guard-1tb', 'packs-widened', 'read-limit-raised'])('actual native preservation waits beyond the acknowledged transition before proving native/archive progress: %s', scenario => {
   const r = deployment(scenario); expect(r.error).toBeUndefined(); expect(r.status, r.stderr).toBe(0);
   const proofLine = r.stdout.split('\n').find(line => line.startsWith('Post-deferral proof:'))!;
   const proof = Object.fromEntries([...proofLine.matchAll(/(\w+)=(\d+)/g)].map(m => [m[1]!, Number(m[2])]));

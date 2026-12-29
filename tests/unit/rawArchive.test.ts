@@ -2778,7 +2778,8 @@ describe('raw pack writer', () => {
 
   it('checks the configured list and rejects an unknown feed', () => {
     const config = JSON.parse(readFileSync(new URL('../../worker/wrangler.jsonc', import.meta.url), 'utf8'));
-    expect([...rawPackFeeds(config.vars.RAW_PACKS)]).toEqual(['weather-poll']);
+    expect([...rawPackFeeds(config.vars.RAW_PACKS)]).toEqual(['weather-poll', 'traffic-poll', 'getVehiclePositions', 'getTripUpdates', 'getAlerts',
+      'rail-getVehiclePositions', 'rail-getTripUpdates', 'rail-getAlerts', 'raildata-poll']);
     expect([...rawPackFeeds(' weather-poll ,busdv-poll,weather-poll ')]).toEqual(['weather-poll', 'busdv-poll']);
     expect(() => rawPackFeeds('weather-poll,weather-typo')).toThrow('raw-pack-config');
   });
