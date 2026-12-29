@@ -133,6 +133,33 @@ describe('BUSDV2 private raw archive', () => {
     expect(JSON.stringify(entries(r))).not.toContain('upstream details');
   });
 
+  it('asks a board that gave no answer once more at the next poll, without moving the round of boards', async () => {
+    const down = (stop: string, times: number) => {
+      let left = times;
+      return (c: Call) => c.fields.stop === stop && left-- > 0 ? new Response('', { status: 503 }) : Response.json({ DVTrip: [] });
+    };
+    /** Every board asked, poll by poll, over 20 polls. */
+    const asked = async (answer: Answer) => {
+      const h = harness(12); h.answers.getBusDV = answer;
+      const polls: string[][] = [];
+      for (let n = 0; n < 20; n++) {
+        h.time(NOW + n * 42_000); const from = h.calls.length; await h.run();
+        polls.push(h.calls.slice(from).filter(c => c.method === 'getBusDV').map(c => c.fields.stop!));
+      }
+      return polls;
+    };
+    const usual = await asked(() => Response.json({ DVTrip: [] }));
+    const at = usual.findIndex(p => p.some(stop => stop !== 'PABT')), stop = usual[at]!.find(v => v !== 'PABT')!;
+    const extra = (polls: string[][]) => polls.map((p, n) => p.length - usual[n]!.length);
+    const once = usual.map((_, n) => n === at + 1 ? 1 : 0);
+    for (const times of [1, 2]) {
+      const polls = await asked(down(stop, times));
+      expect(polls[at + 1]).toEqual([...usual[at + 1]!, stop]);
+      expect(extra(polls)).toEqual(once); // asked again once, and never a third time in a row
+      expect(polls.map((p, n) => n === at + 1 ? p.slice(0, -1) : p)).toEqual(usual); // the round goes on as if nothing happened
+    }
+  });
+
   it('retains failure-only bundles when every data request fails', async () => {
     const h = harness();
     for (const method of ['getVehicleLocations', 'getBusDV', 'getLocations', 'getBusRoutes']) h.answers[method] = () => new Response('', { status: 503 });
