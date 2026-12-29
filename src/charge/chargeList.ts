@@ -12,7 +12,7 @@ const EASTERN = 'America/New_York', DAY = 86_400_000;
 /** A price last checked longer ago than this is marked as old on the card, in months. */
 const OLD = 30 * DAY, MONTH = 30.44 * DAY;
 
-export interface Cost { big: string; unit: string; /** "Price is 7 months old", or '' for a recent one. */ old: string; note: string; /** The change it announces in `note`, like "$0.60 from 8 AM", or ''. */ next: string; more: string; /** To sort by, fees counted: no price, or closed, goes last. */ rank: number }
+export interface Cost { big: string; unit: string; /** "Price is 7 months old", or '' for a recent one. */ old: string; note: string; more: string; /** To sort by, fees counted: no price, or closed, goes last. */ rank: number }
 
 const money = (n: number) => `$${n.toFixed(2)}`;
 const day = (at: number, year: boolean) => new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(year && { year: 'numeric' }), timeZone: EASTERN });
@@ -38,53 +38,80 @@ function hour(time: string) {
 const STOP = 40;
 const stopMinutes = ({ kw }: Charger) => Math.max(30, Math.ceil(STOP / (kw ?? Infinity) * 60));
 const allIn = (r: Charger, price: number, session: number, min: number) => price + (session + min * stopMinutes(r)) / STOP;
-const SESSION = /^\$([\d.]+) (?:session|connection) fee$/;
-const sessionFee = (r: Charger) => Number(r.tags.map(tag => SESSION.exec(tag)?.[1]).find(Boolean) ?? 0);
+const SESSION = /^\$([\d.]+) (?:session|connection) fee$/, PLUS_SESSION = /^Plus \$[\d.]+ (?:session|connection) fee$/;
+const sessionTag = (r: Charger) => r.tags.find(tag => SESSION.test(tag));
+const sessionFee = (r: Charger) => Number(SESSION.exec(sessionTag(r) ?? '')?.[1] ?? 0);
+
+/** Writes a price with whatever writes its numbers: alone, or with the fees counted. */
+type Shape = (write: (n: number) => string) => string;
+const lower = (text: string) => text.slice(0, 1).toLowerCase() + text.slice(1);
+const all = (...parts: (string | false | undefined)[]) => parts.filter(Boolean) as string[];
+/** With fees of a known amount, the big number is what a usual stop comes to, marked ~. What it is made of goes in the note. */
+function withFees(r: Charger, shape: Shape, session: number, min: number, fee: string | undefined) {
+  if (!session && !min) return undefined;
+  return {
+    big: shape(n => `~${money(allIn(r, n, session, min))}`).replace('–~', '–'),
+    parts: s.withFees(all(lower(shape(money)) + s.kwh, !!session && fee, !!min && money(min) + s.perMinute).join(' + ')),
+    spread: s.spread(STOP, min ? stopMinutes(r) : 0),
+  };
+}
+
+/** What the list says about a place, without its fees counted in: for under Details, once the rider's own price is the big one. */
+interface ListSays { said: string; tags: string[]; notes: string[] }
 
 /** What it costs right now, in the few words a card has room for. The rest goes under Details; no fee is ever dropped. */
-export function costNow(r: Charger, now: number): Cost {
+export function costNow(r: Charger, now: number, yours?: YourPrice): Cost {
   const times = r.until !== undefined && now < r.until ? r.times : [], seen = Date.parse(r.seen), old = now - seen > OLD;
-  let next = '';
-  const tags = [...r.tags], more = r.extras.filter(x => !times.length || !x.startsWith('By time of day'));
-  let price = r.price, big = price === null ? s.noPrice : money(price), unit = price === null ? '' : s.kwh;
+  const tags = [...r.tags], notes = r.extras.filter(x => !times.length || !x.startsWith('By time of day')), session = sessionFee(r), min = r.perMin ?? 0;
+  let price = r.price, unit = s.kwh, next: Shape | undefined, shape: Shape = write => write(price ?? 0);
   const clock = easternClock(now), at = times.findIndex(([from, to]) => from <= clock && clock < to);
-  if (r.perMin !== null && price === null) { big = money(r.perMin); unit = s.perMinute; }
   if (at >= 0) {
-    price = times[at]![2]; big = money(price); unit = s.now;
+    price = times[at]![2]; unit = s.now;
     // Windows next to each other, and across midnight, can cost the same: the next change is the first one that doesn't.
     const change = [...times.slice(at + 1), ...times.slice(0, at)].find(([, , other]) => other !== price), varies = tags.indexOf(s.varies);
-    // A change after the times run out is not known, only that the price varies.
-    if (change && nextAt(change[0], now) < r.until!) next = s.next(money(change[2]), hour(change[0]));
-    const says = change && (next || s.varies);
     if (varies >= 0) tags.splice(varies, 1);
-    if (says) tags.splice(Math.max(varies, 0), 0, says);
+    if (change) tags.splice(Math.max(varies, 0), 0, s.varies);
+    // A change after the times run out is not known, only that the price varies.
+    if (change && nextAt(change[0], now) < r.until!) next = write => s.next(write(change[2]), hour(change[0]));
   } else if (price !== null && ((r.low !== null && r.low < price) || r.top || r.times.length > 0)) {
     // Only the range is known, or only the highest price.
-    big = r.low !== null && r.low < price ? `${money(r.low)}–${money(price)}` : s.upTo(money(price));
+    const { low } = r, top = price;
+    shape = low !== null && low < top ? write => `${write(low)}–${write(top)}` : write => s.upTo(write(top));
     if (!tags.some(tag => tag.startsWith('Varies'))) tags.unshift(s.varies);
   }
-  if (price === 0) { big = s.free; unit = ''; }
-  if (r.company === 'Tesla' && price !== null) more.unshift(s.tesla);
-  if (seen && (price !== null || unit || more.length)) more.push(old ? `${s.priceFrom(day(seen, true))}, ${s.mayDiffer}` : s.checked(day(seen, false)));
-  return { big, unit, old: old && (unit || price === 0) ? s.old(Math.max(1, Math.floor((now - seen) / MONTH))) : '', note: tags.join(' · '), next, more: more.join('. '), rank: r.closed || (price === null && r.perMin === null) ? Infinity : allIn(r, price ?? 0, sessionFee(r), r.perMin ?? 0) };
+  const fees = price === null ? undefined : withFees(r, shape, session, min, sessionTag(r)), byMinute = price === null && r.perMin !== null;
+  const said = byMinute ? money(min) + s.perMinute : price === null ? '' : price === 0 ? lower(s.free) : lower(shape(money)) + unit;
+  if (r.company === 'Tesla' && price !== null) notes.unshift(s.tesla);
+  if (seen && (said || notes.length)) notes.push(old ? `${s.priceFrom(day(seen, true))}, ${s.mayDiffer}` : s.checked(day(seen, false)));
+  const rank = price === null && !byMinute ? Infinity : allIn(r, price ?? 0, session, min);
+  const shown = tags.filter(tag => !(fees && SESSION.test(tag))).map(tag => tag === s.varies && next ? next(n => fees ? `~${money(allIn(r, n, session, min))}` : money(n)) : tag);
+  const cost: Cost = {
+    big: fees ? fees.big : byMinute ? money(min) : price === null ? s.noPrice : price === 0 ? s.free : shape(money),
+    unit: byMinute ? s.perMinute : price === null || (price === 0 && !fees) ? '' : unit,
+    old: old && said ? s.old(Math.max(1, Math.floor((now - seen) / MONTH))) : '', note: all(fees?.parts, ...shown).join(' · '),
+    more: all(fees ? fees.spread : byMinute && s.comesTo(money(rank), STOP, stopMinutes(r)), ...notes.filter(x => !(fees && PLUS_SESSION.test(x)))).join('. '),
+    rank: r.closed ? Infinity : rank,
+  };
+  return yours ? withYours(r, yours, cost, { said: said && said + (next ? `, ${next(money)}` : ''), tags, notes }, now) : cost;
 }
 
 /** The price the rider saw goes first, and the list's moves under Details with every fee. Once theirs is over 30 days old, a newer one from the list takes its place back. */
-export function withYours(cost: Cost, yours: YourPrice, row: Charger, now: number): Cost {
+function withYours(row: Charger, yours: YourPrice, cost: Cost, list: ListSays, now: number): Cost {
   // A fee left empty is the list's. At a place the list prices only by the minute, that is its price and no fee, and theirs per kWh replaces it.
-  const { price, per, at } = yours, min = per === 'min' ? price : yours.min ?? (row.price === null ? undefined : row.perMin ?? undefined), session = yours.session ?? sessionFee(row);
-  const age = now - at, free = price === 0 && !session && !min, big = free ? s.free : money(price), unit = free ? '' : per === 'min' ? s.perMinute : s.kwh;
-  const all = (...parts: (string | false | undefined)[]) => parts.filter(Boolean);
-  const fees = (min: number | undefined) => all(!!yours.session && s.session(money(yours.session)), per === 'kWh' && !!min && money(min) + s.perMinute);
-  const priced = !!cost.unit || cost.big === s.free; // a list with no price has nothing to put in its place
-  if (priced && age > OLD && Date.parse(row.seen) > at) return { ...cost, more: all(cost.more, s.sawOn([free ? 'it free' : big + unit, ...fees(yours.min)].join(', '), day(at, true))).join('. ') };
-  const listSays = priced && s.listSays(cost.big[0]!.toLowerCase() + cost.big.slice(1) + cost.unit + (cost.next && `, ${cost.next}`));
-  const rank = allIn(row, per === 'min' ? 0 : price, session, min ?? 0);
-  // A fee they typed stands in for the list's word on it. The list's next price says nothing about theirs, only that the price moves.
-  const tags = (cost.next ? cost.note.replace(cost.next, s.varies) : cost.note).split(' · ').filter(tag => !(yours.session !== undefined && SESSION.test(tag)) && !(min !== undefined && tag === s.timeFees));
-  return { big, unit, old: age > OLD ? s.old(Math.max(1, Math.floor(age / MONTH))) : '', next: '',
-    note: all(s.youSaw(day(at, age > OLD)), ...fees(min), ...tags).join(' · '),
-    more: all((!!session || !!min) && s.comesTo(money(rank), STOP, stopMinutes(row)), listSays, cost.more).join('. '), rank: row.closed ? Infinity : rank };
+  const { price, per, at } = yours, perMin = per === 'min', min = perMin ? price : yours.min ?? (row.price === null ? undefined : row.perMin ?? undefined), session = yours.session ?? sessionFee(row);
+  const age = now - at, unit = perMin ? s.perMinute : s.kwh, fee = yours.session === undefined ? sessionTag(row) : s.session(money(session));
+  // Newer in the list, unless it has no price to put in its place.
+  if (list.said && age > OLD && Date.parse(row.seen) > at) {
+    const typed = all(!price && !yours.session && !yours.min ? 'it free' : money(price) + unit, !!yours.session && s.session(money(yours.session)), !!yours.min && money(yours.min) + s.perMinute);
+    return { ...cost, more: all(cost.more, s.sawOn(typed.join(', '), day(at, true))).join('. ') };
+  }
+  const fees = perMin ? undefined : withFees(row, write => write(price), session, min ?? 0, fee), free = !fees && !price && !session, rank = allIn(row, perMin ? 0 : price, session, min ?? 0);
+  return {
+    big: fees ? fees.big : free ? s.free : money(price), unit: free ? '' : unit, old: age > OLD ? s.old(Math.max(1, Math.floor(age / MONTH))) : '',
+    note: all(s.youSaw(day(at, age > OLD)), fees ? fees.parts : session > 0 && fee, ...list.tags.filter(tag => !SESSION.test(tag) && !(min !== undefined && tag === s.timeFees))).join(' · '),
+    more: all(fees ? fees.spread : perMin && !free && s.comesTo(money(rank), STOP, stopMinutes(row)), list.said && s.listSays(list.said), ...list.notes).join('. '),
+    rank: row.closed ? Infinity : rank,
+  };
 }
 
 /** `miles` is always by road, and missing when no drive is known: a straight line never stands in for it. */
@@ -93,7 +120,7 @@ export interface Listed { row: Charger; cost: Cost; miles: number | undefined }
 /** The stations in order. A longer drive than the limit is left out; one with no known drive goes last, since it may be one. */
 export function listed(rows: readonly Charger[], drives: ReadonlyMap<string, number>, { miles: limit, order }: { miles: number; order: ChargerOrder }, now: number,
   yours: YourPrices = {}, /** The prices the order goes by, so a card stays put under the thumb that just saved one. */ placed = yours): Listed[] {
-  const costs = (row: Charger, mine: YourPrices) => { const cost = costNow(row, now), own = mine[row.id]; return own ? withYours(cost, own, row, now) : cost; };
+  const costs = (row: Charger, mine: YourPrices) => costNow(row, now, mine[row.id]);
   return rows.map(row => ({ row, cost: costs(row, yours), rank: costs(row, placed).rank, miles: drives.get(row.id) })).filter(({ miles }) => miles === undefined || miles <= limit)
     // Two without a price are equal: Infinity minus Infinity is no order at all.
     .sort((a, b) => Number(a.miles === undefined) - Number(b.miles === undefined)

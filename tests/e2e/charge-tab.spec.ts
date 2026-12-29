@@ -192,8 +192,8 @@ test('takes a price you saw, keeps it on this phone only, and lets you change or
   await expect(min).toHaveAttribute('aria-invalid', 'true');
   await min.fill('0.02');
   await min.press('Enter');
-  await expect(card.locator('summary')).toContainText('$0.23/kWh');
-  await expect(card.locator('summary')).toContainText('You saw this Dec 28 · $0.99 session fee · $0.02/min');
+  await expect(card.locator('summary')).toContainText('~$0.27/kWh');
+  await expect(card.locator('summary')).toContainText('You saw this Dec 28 · With fees: $0.23/kWh + $0.99 session fee + $0.02/min');
   await expect(card).toContainText('Saved on this phone.');
   expect((await companies(page)).at(-1)).toBe('Placeholder Electric Vehicle Network'); // it stays put, still open
   await expect(card.getByRole('button', { name: 'Change your price' })).toBeFocused();
@@ -209,6 +209,33 @@ test('takes a price you saw, keeps it on this phone only, and lets you change or
   await button('Remove').click();
   await expect(card.locator('summary')).toContainText('Price not listed');
   expect(sent.filter(what => /0\.23|made-up-3/.test(what))).toEqual([]);
+});
+
+test('takes a place that isn’t available off the list, on this phone only, and puts it back', async ({ page }) => {
+  const sent: string[] = [];
+  page.on('request', request => sent.push(request.url() + (request.postData() ?? '')));
+  await openCharge(page);
+  const name = 'Placeholder Electric Vehicle Network', card = cards(page).filter({ hasText: name });
+  const mark = async () => { await card.locator('summary').click(); await card.getByRole('button', { name: s.markOff }).click(); };
+  await mark();
+  // A slip of the thumb is one tap to undo, right where the card was.
+  await expect(card).toContainText('is off your list.');
+  await expect(card.getByRole('button', { name: s.putBack })).toBeFocused();
+  expect((await new AxeBuilder({ page }).include('.charge-list').analyze()).violations).toEqual([]);
+  await card.getByRole('button', { name: s.putBack }).click();
+  await expect(card.locator('summary')).toContainText('Price not listed');
+  await mark();
+  await page.reload();
+  await page.getByRole('navigation', { name: strings.en.journey.compare }).getByRole('button', { name: 'Charge', exact: true }).click();
+  await expect(cards(page)).toHaveCount(named.length - 1);
+  await expect(card).toHaveCount(0);
+  await page.locator('.charge-gear').click();
+  await expect(page.locator('.charge-offs')).toContainText(name);
+  expect((await new AxeBuilder({ page }).include('.charge-bar').analyze()).violations).toEqual([]);
+  await page.locator('.charge-offs').getByRole('button', { name: s.putBack }).click();
+  await expect(card).toHaveCount(1);
+  await expect(page.locator('.charge-offs')).toHaveCount(0);
+  expect(sent.filter(what => /made-up-3/.test(what))).toEqual([]);
 });
 
 test('shows twenty at a time', async ({ page }) => {
