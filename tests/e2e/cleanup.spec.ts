@@ -57,7 +57,7 @@ async function setupLive(page: Page, lang: Lang) {
       };
       return route.fulfill({ json: body, headers });
     }
-    if (!['/v1/earlier-buses', '/v1/arrival-confidence', '/v1/geometry', '/v1/buses', '/v1/latest'].includes(url.pathname)) unexpected.push(url.pathname);
+    if (!['/v2/schedule', '/v1/earlier-buses', '/v1/arrival-confidence', '/v1/geometry', '/v1/buses', '/v1/latest'].includes(url.pathname)) unexpected.push(url.pathname);
     return route.fulfill({ status: 404, headers });
   });
   return { ds, trip, unexpected };

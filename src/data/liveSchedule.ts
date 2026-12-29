@@ -1,5 +1,6 @@
 import { parseDataset } from '../domain/dataset';
 import { withHolidayCorrections } from '../domain/holidayCorrections';
+import { isPacked, unpackSchedule } from '../domain/packedSchedule';
 import type { Dataset } from '../domain/types';
 import { sha256Hex } from './sha256';
 
@@ -76,7 +77,8 @@ export function mayReloadForSchedule(store: Pick<Storage, 'getItem' | 'setItem'>
 /** Keep only a validated static schedule offline. Live packets are never cached by this loader. */
 export async function loadLiveSchedule(api: string | undefined, signal: AbortSignal, refreshSignal = signal): Promise<ScheduleLoad> {
   if (!api) throw new Error('Live service not configured');
-  const url = api + '/v1/schedule';
+  // The small answer first. The full one stays for a server without it, or an answer that did not come through whole.
+  const smallUrl = api + '/v2/schedule', fullUrl = api + '/v1/schedule';
   const validate = (raw: unknown) => {
     const ds = parseDataset(raw);
     if (ds.meta.realtime?.provider !== 'njt-bus-g2') throw new Error('Incompatible live schedule');
@@ -84,9 +86,10 @@ export async function loadLiveSchedule(api: string | undefined, signal: AbortSig
   };
   let cache: Cache | undefined;
   const readSaved = async () => {
-    const copy = await cache!.match(url);
+    // The full address holds what a build from before the small schedule saved, and that build may still open: it is left alone.
+    const copy = await cache!.match(smallUrl) ?? await cache!.match(fullUrl);
     if (!copy) return undefined;
-    const ds = validate(await copy.json()), at = Number(copy.headers.get('x-arriba-saved-at'));
+    const body: unknown = await copy.json(), ds = validate(isPacked(body) ? unpackSchedule(body).raw : body), at = Number(copy.headers.get('x-arriba-saved-at'));
     return { saved: { ds, ...(Number.isFinite(at) && at > 0 ? { savedAt: at } : {}) }, version: copy.headers.get(VERSION_HEADER) };
   };
   let saved: { ds: Dataset; savedAt?: number } | undefined;
@@ -97,9 +100,16 @@ export async function loadLiveSchedule(api: string | undefined, signal: AbortSig
     if (copy) { saved = copy.saved; savedVersion = copy.version; }
   } catch { /* Invalid or inaccessible saved data needs a full download. */ }
 
-  const download = async (signal: AbortSignal) => {
+  const downloadSmall = async (signal: AbortSignal) => {
+    const response = await fetch(smallUrl, { signal, cache: 'no-store', credentials: 'omit', redirect: 'error' });
+    if (!response.ok) throw new Error('Schedule unavailable');
+    const text = await response.text(), { raw, version } = unpackSchedule(JSON.parse(text));
     signal.throwIfAborted();
-    const response = await fetch(url, { signal, cache: 'no-store', credentials: 'omit', redirect: 'error' });
+    return { ds: validate(raw), checkedAt: Date.now(), text, version };
+  };
+  const downloadFull = async (signal: AbortSignal) => {
+    signal.throwIfAborted();
+    const response = await fetch(fullUrl, { signal, cache: 'no-store', credentials: 'omit', redirect: 'error' });
     if (!response.ok) throw new Error('Schedule unavailable');
     const text = await response.text();
     signal.throwIfAborted();
@@ -110,11 +120,16 @@ export async function loadLiveSchedule(api: string | undefined, signal: AbortSig
     signal.throwIfAborted();
     return { ds, checkedAt, text, version };
   };
+  const download = async (signal: AbortSignal): Promise<{ ds: Dataset; checkedAt: number; text: string; version: string | undefined }> => {
+    signal.throwIfAborted();
+    return downloadSmall(signal).catch(() => downloadFull(signal));
+  };
   /** False when this phone would not keep it (full, or storage blocked): the rider is told, since a later opening would miss it. */
-  const save = async (text: string, version: string | undefined): Promise<boolean> => {
+  const save = async ({ text, version }: Pick<Awaited<ReturnType<typeof download>>, 'text' | 'version'>): Promise<boolean> => {
     if (!cache) return false;
     try {
-      await cache.put(url, new Response(text, { headers: {
+      // Either kind goes under this one address: two tabs saving at once can never leave none (CodeRabbit, #704).
+      await cache.put(smallUrl, new Response(text, { headers: {
         'content-type': 'application/json', 'x-arriba-saved-at': String(Date.now()), ...(version ? { [VERSION_HEADER]: version } : {}),
       } }));
       return true;
@@ -158,7 +173,7 @@ export async function loadLiveSchedule(api: string | undefined, signal: AbortSig
       const finishRefresh = async (fresh: Awaited<ReturnType<typeof download>>): Promise<ScheduleRefresh> => {
         refreshSignal.throwIfAborted();
         // A schedule that passed the checks is kept even when no version could be worked out for it.
-        if (!await save(fresh.text, fresh.version)) return 'unsaved';
+        if (!await save(fresh)) return 'unsaved';
         if (!fresh.version) return 'offline';
         return fresh.version === savedVersion ? 'same' : { result: 'updated', version: fresh.version };
       };
@@ -178,13 +193,13 @@ export async function loadLiveSchedule(api: string | undefined, signal: AbortSig
       const early = await Promise.race([work, grace]).finally(() => clearTimeout(graceTimer));
       if (early === graceElapsed) return backgroundRefresh(work.then(finishRefresh));
       loadedVersion = early.version;
-      const kept = await save(early.text, early.version);
+      const kept = await save(early);
       return { ds: early.ds, checkedAt: early.checkedAt, ...(kept ? {} : { unsaved: true }) };
     }
 
-    const { ds, checkedAt, text, version } = await download(signal);
-    loadedVersion = version;
-    const kept = await save(text, version);
+    const fresh = await download(signal), { ds, checkedAt } = fresh;
+    loadedVersion = fresh.version;
+    const kept = await save(fresh);
     return { ds, checkedAt, ...(kept ? {} : { unsaved: true }) };
   } catch {
     // The caller guards obsolete loads. A timed-out network still gets the saved static schedule: the newest

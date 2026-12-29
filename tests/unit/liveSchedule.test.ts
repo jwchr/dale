@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { checkLoadedSchedule, loadLiveSchedule, mayReloadForSchedule, SCHEDULE_RELOAD_TRIES } from '../../src/data/liveSchedule';
+import { packSchedule } from '../../src/domain/packedSchedule';
 import { nyDataset, nyTrip } from '../helpers/nyNow';
 
 const api = 'https://worker.example.test';
 const scheduleUrl = api + '/v1/schedule';
+const smallUrl = api + '/v2/schedule';
 const versionUrl = api + '/v1/schedule-version';
 const savedAt = Date.parse('2026-12-05T17:00:00Z');
 const now = Date.parse('2026-12-06T17:00:00Z');
@@ -22,9 +24,12 @@ const entries = new Map<string, Response>();
 const cache = {
   match: vi.fn(async (url: string) => entries.get(url)?.clone()),
   put: vi.fn(async (url: string, response: Response) => { entries.set(url, response.clone()); }),
+  delete: vi.fn(async (url: string) => entries.delete(url)),
 };
 const open = vi.fn(async () => cache);
 const fetchMock = vi.fn<typeof fetch>();
+/** The small schedule: a server without it, unless a test says otherwise. */
+const smallMock = vi.fn<typeof fetch>();
 
 function seed(text = body, headers: Record<string, string> = { [versionHeader]: version }) {
   entries.set(scheduleUrl, new Response(text, { headers: { 'x-arriba-saved-at': String(savedAt), ...headers } }));
@@ -34,7 +39,8 @@ beforeEach(() => {
   entries.clear();
   vi.clearAllMocks();
   fetchMock.mockReset().mockRejectedValue(new Error('Unexpected request'));
-  vi.stubGlobal('fetch', fetchMock);
+  smallMock.mockReset().mockImplementation(async () => new Response('Not found', { status: 404 }));
+  vi.stubGlobal('fetch', (...args: Parameters<typeof fetch>) => (args[0] === smallUrl ? smallMock : fetchMock)(...args));
   vi.stubGlobal('caches', { open });
   vi.spyOn(Date, 'now').mockReturnValue(now);
 });
@@ -123,7 +129,7 @@ it('saves a valid background download under the downloaded version after the ope
   await vi.advanceTimersByTimeAsync(1_200);
   await expect(refresh).resolves.toEqual({ result: 'updated', version: updatedVersion });
   expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([versionUrl, scheduleUrl]);
-  const saved = entries.get(scheduleUrl)!;
+  const saved = entries.get(smallUrl)!;
   expect(saved.headers.get(versionHeader)).toBe(updatedVersion);
   expect(await saved.clone().json()).toEqual(updated);
 });
@@ -141,7 +147,7 @@ it('opens the saved timetable at 800 ms when a newer version answers fast but it
   expect(opened).toEqual({ ds: dataset, savedAt, fromCache: true, refresh: expect.any(Promise) });
   await vi.advanceTimersByTimeAsync(5_000);
   await expect(opened!.refresh).resolves.toEqual({ result: 'updated', version: updatedVersion });
-  expect(await entries.get(scheduleUrl)!.clone().json()).toEqual(updated);
+  expect(await entries.get(smallUrl)!.clone().json()).toEqual(updated);
 });
 
 it('uses a newer version that answers fast and downloads within 800 ms', async () => {
@@ -159,7 +165,7 @@ it('keeps a valid background download even when it cannot be hashed (Greptile, #
   const { refresh } = await openAtGrace(loadLiveSchedule(api, new AbortController().signal), waiting);
   await vi.advanceTimersByTimeAsync(1_200);
   await expect(refresh).resolves.toBe('offline');
-  const saved = entries.get(scheduleUrl)!;
+  const saved = entries.get(smallUrl)!;
   expect(saved.headers.get(versionHeader)).toBeNull();
   expect(await saved.clone().text()).toBe(updatedBody);
 });
@@ -253,7 +259,7 @@ it('downloads and saves the exact response text and its SHA-256 on first open', 
   expect(await loadLiveSchedule(api, signal)).toEqual({ ds: dataset, checkedAt: now });
   expect(fetchMock.mock.calls).toEqual([[scheduleUrl, { signal, cache: 'no-store', credentials: 'omit', redirect: 'error' }]]);
   expect(open).toHaveBeenCalledWith('dale-live-schedule-v1');
-  const saved = entries.get(scheduleUrl)!;
+  const saved = entries.get(smallUrl)!;
   expect(saved.headers.get(versionHeader)).toBe(version);
   expect(saved.headers.get('x-arriba-saved-at')).toBe(String(now));
   expect(await saved.text()).toBe(body);
@@ -277,7 +283,7 @@ it('downloads and replaces the copy for a different hash even with the same feed
 
   expect(await loadLiveSchedule(api, new AbortController().signal)).toEqual({ ds: updated, checkedAt: now });
   expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([versionUrl, scheduleUrl]);
-  const saved = entries.get(scheduleUrl)!;
+  const saved = entries.get(smallUrl)!;
   expect(saved.headers.get(versionHeader)).toBe(updatedVersion);
   expect(saved.headers.get('x-arriba-saved-at')).toBe(String(now));
   expect(await saved.json()).toEqual(updated);
@@ -335,7 +341,7 @@ it.each(unusableAnswers)('downloads the full schedule when the reachable server 
 
   expect(await loadLiveSchedule(api, new AbortController().signal)).toEqual({ ds: updated, checkedAt: now });
   expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([versionUrl, scheduleUrl]);
-  expect(entries.get(scheduleUrl)!.headers.get(versionHeader)).toBe(updatedVersion);
+  expect(entries.get(smallUrl)!.headers.get(versionHeader)).toBe(updatedVersion);
 });
 
 it.each(unusableAnswers)('keeps the saved copy offline when the version check gets %s and the full download fails', async (_, respond) => {
@@ -370,7 +376,7 @@ it.each([
 
   expect(await loadLiveSchedule(api, new AbortController().signal)).toEqual({ ds: updated, checkedAt: now });
   expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([scheduleUrl]);
-  expect(entries.get(scheduleUrl)?.headers.get(versionHeader)).toBe(updatedVersion);
+  expect(entries.get(smallUrl)?.headers.get(versionHeader)).toBe(updatedVersion);
 });
 
 it.each([
@@ -395,7 +401,7 @@ it('saves a valid download with no version when the phone cannot hash (no crypto
   fetchMock.mockResolvedValueOnce(Response.json({ v: 1, version: updatedVersion })).mockResolvedValueOnce(new Response(updatedBody));
 
   expect(await loadLiveSchedule(api, new AbortController().signal)).toEqual({ ds: updated, checkedAt: now });
-  const saved = entries.get(scheduleUrl)!;
+  const saved = entries.get(smallUrl)!;
   expect(saved.headers.get(versionHeader)).toBeNull();
   expect(await saved.clone().text()).toBe(updatedBody);
 
@@ -453,4 +459,47 @@ it('reloads for a new schedule version a few times at most, so a failed download
   // Storage that cannot remember never allows a reload.
   expect(mayReloadForSchedule({ getItem: () => { throw new Error('blocked'); }, setItem: () => {} }, 'k', 'a'.repeat(64))).toBe(false);
   expect(mayReloadForSchedule({ getItem: () => null, setItem: () => { throw new Error('full'); } }, 'k', 'a'.repeat(64))).toBe(false);
+});
+
+const small = JSON.stringify(packSchedule(dataset, version));
+
+it('opens from the small schedule alone, saves it beside the copy an older build still needs, and opens from it next time', async () => {
+  seed('the full copy an older build saved');
+  smallMock.mockResolvedValue(new Response(small));
+  const signal = new AbortController().signal;
+  const first = await loadLiveSchedule(api, signal);
+  expect(first).toEqual({ ds: dataset, checkedAt: now });
+  expect(fetchMock).not.toHaveBeenCalled();
+  // An older build still open in another tab reads only the full address, and could not read the small kind there (Greptile, #704).
+  expect(await entries.get(scheduleUrl)!.clone().text()).toBe('the full copy an older build saved');
+  expect(entries.has(smallUrl)).toBe(true);
+  fetchMock.mockResolvedValueOnce(Response.json({ v: 1, version }));
+  expect(await loadLiveSchedule(api, signal)).toEqual({ ds: dataset, savedAt: now, checkedAt: now });
+  expect(smallMock).toHaveBeenCalledTimes(1);
+  // With no connection the saved small copy opens too.
+  fetchMock.mockRejectedValueOnce(new TypeError('offline'));
+  expect(await loadLiveSchedule(api, signal)).toEqual({ ds: dataset, savedAt: now, fromCache: true });
+});
+
+it.each([['cut short', small.slice(0, -40)], ['of another kind', '{"v":2}'], ['with a trip on a run that is not there', small.replace(/"run":\[0/, '"run":[9')]])('takes the full schedule when the small one is %s', async (_what, text) => {
+  smallMock.mockResolvedValue(new Response(text));
+  fetchMock.mockResolvedValueOnce(new Response(body));
+  const opened = await loadLiveSchedule(api, new AbortController().signal);
+  expect(opened).toEqual({ ds: dataset, checkedAt: now });
+  expect([...entries.keys()]).toEqual([smallUrl]);
+});
+
+it('leaves a saved timetable when two tabs save the two kinds at the same moment', async () => {
+  // Tab A gets the small one, tab B only the full one; both finish writing before either goes on.
+  smallMock.mockResolvedValueOnce(new Response(small)).mockResolvedValueOnce(new Response('Not found', { status: 404 }));
+  fetchMock.mockResolvedValueOnce(new Response(body));
+  let writes = 0, both!: () => void;
+  const written = new Promise<void>(resolve => { both = resolve; }), put = cache.put.getMockImplementation()!;
+  cache.put.mockImplementation(async (...args: Parameters<typeof put>) => { await put(...args); if (++writes === 2) both(); await written; });
+  try {
+    await Promise.all([loadLiveSchedule(api, new AbortController().signal), loadLiveSchedule(api, new AbortController().signal)]);
+  } finally { cache.put.mockImplementation(put); }
+  expect([...entries.keys()]).toEqual([smallUrl]);
+  fetchMock.mockRejectedValueOnce(new TypeError('offline'));
+  expect(await loadLiveSchedule(api, new AbortController().signal)).toMatchObject({ ds: dataset, fromCache: true });
 });

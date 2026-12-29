@@ -38,7 +38,7 @@ async function setup(page: Page, dataset: Dataset, lang = 'en', pin = PIN, notic
     if (url.origin === API) {
       if (url.pathname === '/v1/schedule') return route.fulfill({ json: dataset, headers: { 'access-control-allow-origin': '*' } });
       if (url.pathname === '/v1/schedule-version') return route.fulfill({ json: { v: 1, version: sha256(JSON.stringify(dataset)) }, headers: { 'access-control-allow-origin': '*' } });
-      if (!['/v1/departures','/v1/geometry','/v1/arrival-confidence','/v1/earlier-buses','/v1/latest'].includes(url.pathname)) unexpected.push(url.pathname);
+      if (!['/v2/schedule','/v1/departures','/v1/geometry','/v1/arrival-confidence','/v1/earlier-buses','/v1/latest'].includes(url.pathname)) unexpected.push(url.pathname);
       return route.abort();
     }
     if (url.hostname === 'localhost' || url.hostname === '127.0.0.1') return route.continue();
