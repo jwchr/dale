@@ -8,7 +8,7 @@ test.use({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce', servi
 const API = 'https://dale-live.test.workers.dev';
 const NOW = Date.parse('2026-11-04T07:25:00-05:00');
 const SLOW = 'The network is slow or down. Showing the schedule saved 11/4/2026, 7:25 AM.';
-const NEWER = 'A newer schedule is ready. Close and reopen Dale to use it now.';
+const NEWER = 'A newer schedule is ready. Close and reopen Dale! to use it now.';
 const body = (feedVersion: string) => JSON.stringify({ ...liveDataset, meta: { ...liveDataset.meta, feedVersion } });
 
 /** Opens Dale once so the phone saves the first schedule, then hands back the server's switches. */
@@ -111,7 +111,7 @@ test('a full phone is told the newer schedule could not be saved, not that the n
   await fullPhone(page);
   server.schedule = body('new-2'); server.versionDelay = 1_500;
   await page.reload();
-  await expect(page.locator('.status-line')).toHaveText('A newer schedule came in, but this phone could not save it. Showing the one saved 11/4/2026. If the phone is full, free up space, then reopen Dale.');
+  await expect(page.locator('.status-line')).toHaveText('A newer schedule came in, but this phone could not save it. Showing the one saved 11/4/2026. If the phone is full, free up space, then reopen Dale!');
   expect(await usedVersion(page)).toBe('old-1');
   expect(lines.filter(line => line === SLOW)).toEqual([]);
   await page.screenshot({ path: test.info().outputPath('full.png') });
@@ -122,6 +122,6 @@ test('a full phone still opens the current schedule, and is told it was not save
   await fullPhone(page);
   server.schedule = body('new-2');
   await page.reload();
-  await expect(page.locator('.status-line')).toHaveText('Dale can’t save the bus schedule on this phone, so it needs a connection each time it opens. A full phone or private browsing can cause this.');
+  await expect(page.locator('.status-line')).toHaveText('Dale! can’t save the bus schedule on this phone, so it needs a connection each time it opens. A full phone or private browsing can cause this.');
   expect(await usedVersion(page)).toBe('old-1');
 });

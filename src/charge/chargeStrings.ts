@@ -2,7 +2,7 @@
 export const chargeStrings = {
   title: 'Fast chargers', order: 'Order', cheapest: 'Cheapest', nearest: 'Nearest',
   limit: (miles: number) => `${miles} miles`, settings: 'Settings', noNycLong: 'Exclude New York City', within: 'Within', here: 'Use my location',
-  finding: 'Finding you…', measuring: 'Measuring the drives…', stillHere: 'Still looking for you.', off: 'Location is turned off for Dale.', missed: 'Your location didn’t come through.',
+  finding: 'Finding you…', measuring: 'Measuring the drives…', stillHere: 'Still looking for you.', off: 'Location is turned off for Dale!', missed: 'Your location didn’t come through.',
   outside: 'You’re outside New Jersey, New York, Connecticut and Pennsylvania.', fromHackensack: 'Distances are from Hackensack, NJ.', last: 'Distances are from where you last were.',
   found: (n: number) => `${n} ${n === 1 ? 'charging place' : 'charging places'}`, none: (miles: number, longest = false, noNyc = false) => `No fast chargers within ${miles} miles${noNyc ? ' outside New York City' : ''}.${longest ? '' : ' Try a longer distance.'}`,
   failed: 'The charger list didn’t load.', busy: 'That was a lot of looks at once. Wait a minute, then try again.', retry: 'Try again', more: 'Show more',
@@ -21,7 +21,7 @@ export const chargeStrings = {
   failedSave: 'That didn’t save. Check your connection and try again.', busySave: 'That was a lot at once. Wait a minute, then try again.', gone: 'That charger isn’t in the list right now.', refused: 'That price doesn’t read right.',
   account: 'I have a ChargePoint account',
   signInWhy: 'Sign in to see the prices we update ourselves, or go on as a guest with public prices only.', signIn: 'Sign in with Google', guest: 'Continue as guest', signOut: 'Sign out', signingIn: 'Signing you in…',
-  signInFailed: 'That sign-in didn’t go through. Try again.', signInEnded: 'Your sign-in ended. Sign in again to see the prices we update ourselves.', cantKeep: 'This phone won’t let Dale remember a sign-in, so only public prices can show.',
+  signInFailed: 'That sign-in didn’t go through. Try again.', signInEnded: 'Your sign-in ended. Sign in again to see the prices we update ourselves.', cantKeep: 'This phone won’t let Dale! remember a sign-in, so only public prices can show.',
   leftover: (n: number) => `${n} ${n === 1 ? 'price or mark is' : 'prices and marks are'} saved only on this phone.`, share: 'Share with everyone', removeRefused: 'Remove what can’t be shared',
   about: 'A price with ~ counts the fees, spread over a stop of 40 kWh and at least 30 minutes. ',
   maps: (address: string) => `${address}, in Google Maps`, send: 'Send to Tesla', sendTo: (place: string) => `Send to Tesla: ${place}`,

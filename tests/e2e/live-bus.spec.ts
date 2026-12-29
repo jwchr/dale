@@ -147,7 +147,7 @@ test('live schedule is available offline without turning a saved position into l
   await expect(page.getByText(/Showing the schedule saved/)).toBeVisible();
   await page.getByRole('button', { name: 'Resume', exact: true }).click();
   // Offline: Dale cannot be reached, which is not blamed on NJ Transit.
-  await expect(page.getByTestId('live-bus-status')).toContainText("Can't reach Dale right now.");
+  await expect(page.getByTestId('live-bus-status')).toContainText("Can't reach Dale! right now.");
   expect((await saved(page)).session.lock.vehicleId).toBe('bus-A');
 });
 
@@ -220,11 +220,11 @@ test('GPS alone tells a waiting rider the locked bus is past their stop, as Dale
   const next = NOW + 31000; body = gpsOnly(next, stop.lat!, stop.lon!);
   await page.clock.fastForward(31000);
   const notice = page.locator('.bus-lock p.warn').filter({ hasText: 'The bus already passed' });
-  await expect(notice).toContainText('Dale’s estimate from NJ Transit GPS');
-  await expect(page.locator('#backup-buses-heading + p')).toContainText('NJ Transit’s GPS shows your bus past your stop (Dale’s estimate)');
+  await expect(notice).toContainText('Dale!’s estimate from NJ Transit GPS');
+  await expect(page.locator('#backup-buses-heading + p')).toContainText('NJ Transit’s GPS shows your bus past your stop (Dale!’s estimate)');
   await expect(page.locator('.bus-lock')).not.toContainText(/without stopping|already stopped past/);
   // The countdown card at the top must not keep saying the bus is coming.
-  await expect(page.getByText('NJ Transit’s GPS shows this bus past your stop (Dale’s estimate)').first()).toBeVisible();
+  await expect(page.getByText('NJ Transit’s GPS shows this bus past your stop (Dale!’s estimate)').first()).toBeVisible();
   await expect(page.locator('main')).not.toContainText(/min away|Coming ·/);
   const session = (await saved(page)).session;
   expect(session.phase).toBe('passed'); expect(session.stopCalls ?? []).toEqual([]); expect(session.reports).toEqual([]);
@@ -243,7 +243,7 @@ test('GPS alone records a boarded rider’s arrival as an estimate', async ({ pa
   const next = NOW + 31000; body = gpsOnly(next, stop.lat!, stop.lon!);
   await page.clock.fastForward(31000);
   await expect(result).toContainText('Estimated arrival');
-  await expect(result).toContainText('Dale’s estimate from NJ Transit GPS');
+  await expect(result).toContainText('Dale!’s estimate from NJ Transit GPS');
   await expect(result).not.toContainText('NJ Transit observed the bus stopped');
   const arrival = await page.evaluate(() => JSON.parse(localStorage.getItem('arriba.arrival.v1.g2')!));
   expect(arrival.source).toBe('gps_estimate'); expect(arrival.at).toBe(next - 15000); expect(arrival).not.toHaveProperty('lat');

@@ -173,8 +173,8 @@ test.describe('the home map', () => {
     await expect(page.getByTestId('map-you')).toHaveCount(0);
     await page.getByRole('button', { name: 'Open the map', exact: true }).click();
     // On the street map the bus keeps moving between reports, so the line no longer says it is where GPS last saw it.
-    await expect(page.locator('.map-bus-status')).toContainText('Between reports Dale keeps the bus moving');
-    await expect(page.locator('.map-status > [role="status"]').first()).toHaveText(/^Bus .+: Live GPS\. Between reports Dale keeps the bus moving at its average speed\.$/);
+    await expect(page.locator('.map-bus-status')).toContainText('Between reports Dale! keeps the bus moving');
+    await expect(page.locator('.map-status > [role="status"]').first()).toHaveText(/^Bus .+: Live GPS\. Between reports Dale! keeps the bus moving at its average speed\.$/);
     await expect(page.getByTestId('map-you')).toHaveCount(0);
     const showMe = page.getByRole('button', { name: 'Show me on the map' });
     await expect(showMe).toHaveAttribute('aria-pressed', 'false');

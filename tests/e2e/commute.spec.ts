@@ -157,7 +157,7 @@ test('first-ride guide from home and Settings, in English and Spanish', async ({
   await page.getByRole('button', { name: 'First time riding? How it works' }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Your first ride');
   await expect(page.locator('.guide .card')).toHaveCount(6);
-  await expect(page.locator('.guide')).toContainText('Put Dale on your home screen');
+  await expect(page.locator('.guide')).toContainText('Put Dale! on your home screen');
   await expect(page.locator('.guide')).toContainText('Buy your ticket or pass before you board');
   await expect(page.getByRole('link', { name: 'Call NJ Transit: 973-275-5555' })).toHaveAttribute('href', 'tel:+19732755555');
   await expect(page.locator('.guide')).toContainText('checked 11/3/2026');
@@ -231,7 +231,7 @@ test.describe('real data', () => {
     await page.goto('/?printed=1&now=2026-11-04T07:50');
     await expect(page.locator('footer.foot')).toContainText('may not be real time');
     await page.locator('footer').getByRole('button', { name: 'About & sources', exact: true }).click();
-    await expect(page.locator('.about-sources')).toContainText('obtained from NJ Transit and redistributed from Dale');
+    await expect(page.locator('.about-sources')).toContainText('obtained from NJ Transit and redistributed from Dale!');
     await page.getByRole('button', { name: 'Back', exact: true }).click();
     await expect(page.locator('.demo-banner')).toHaveCount(0);
 
@@ -241,13 +241,13 @@ test.describe('real data', () => {
     // 8:20 AM at this stop is the filled-in time; the third entry is tomorrow's 8:20 AM.
     await expect(card.locator('.dep-time')).toContainText(['~8:20 AM', '9:10 AM', '~8:20 AM']);
     await expect(card.locator('.destination-clock .dep-arrival-scheduled').first()).toContainText('9:00 AM');
-    await expect(card).toContainText('Estimated by Dale');
+    await expect(card).toContainText('Estimated by Dale!');
     await expect(card.locator('.dash-zones')).toHaveCount(0); // no fare table in this dataset
 
     await card.locator('.dep').first().click();
     await openMoreDetails(page);
     await expect(page.locator('.trip-ticket .big-time').first()).toContainText('~8:20 AM');
-    await expect(page.locator('.trip-ticket')).toContainText('Estimated by Dale');
+    await expect(page.locator('.trip-ticket')).toContainText('Estimated by Dale!');
     await expect(page.locator('.fare-card')).toHaveCount(0); // no fare table in this dataset
     await expect(page.locator('.stop-list .stop-time')).toContainText(['8:00 AM', '~8:20 AM', '9:00 AM']);
     await page.screenshot({ path: 'test-results/estimated.png', fullPage: true });
@@ -509,7 +509,7 @@ test.describe('Get me home (issue #32)', () => {
     const items = page.locator('.rescue-list li');
     expect(await items.count()).toBeGreaterThan(2);
     await expect(items.first()).toContainText('Gate');
-    await expect(page.locator('.rescue')).toContainText('Only routes in Dale’s data are searched: 165, 165 · Turnpike Express');
+    await expect(page.locator('.rescue')).toContainText('Only routes in Dale!’s data are searched: 165, 165 · Turnpike Express');
     await expect(page.locator('.rescue')).toContainText('No walking routes or transfers are suggested');
     await expect(page.locator('.rescue')).toContainText('Last tonight on your line');
     const { violations } = await new AxeBuilder({ page }).include('.rescue').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
@@ -713,7 +713,7 @@ test.describe('leave-by countdown (issue #54)', () => {
     await expect(leave.locator('.leave-count')).toHaveText('Leave in 3 min');
     await expect(leave).toContainText('for the 7:00 AM bus · 5 min walk + 3 min spare');
     await expect(leave.locator('.leave-arrive')).toHaveText('To arrive by 9:00 AM: leave by 7:44 AM for the 7:52 AM bus (scheduled to arrive 8:37 AM).');
-    await expect(leave).toContainText('Dale does not remind you in the background');
+    await expect(leave).toContainText('Dale! does not remind you in the background');
     await expect(card.locator('.dep').first().locator('.dep-toosoon')).toHaveText("Can't walk there in time");
     await expect(card.locator('.dep').nth(1).locator('.dep-toosoon')).toHaveCount(0);
     expect((await new AxeBuilder({ page }).include('.fav').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([]);
@@ -754,7 +754,7 @@ test.describe('saved backup plans (issue #62)', () => {
     await page.getByRole('button', { name: 'Get me the fuck home now!' }).click();
     const box = page.locator('.backups');
     await expect(box.getByRole('heading', { name: 'Your backup plans' })).toBeVisible();
-    await expect(box).toContainText('Your own notes, not Dale schedule data');
+    await expect(box).toContainText('Your own notes, not Dale! schedule data');
 
     await box.getByRole('button', { name: 'Add a backup plan' }).click();
     await expect(box.getByLabel('Plan', { exact: true })).toBeFocused();

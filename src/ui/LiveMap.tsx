@@ -329,11 +329,15 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
       m.setPaintProperty('fleet-dots', 'circle-opacity', shown);
       m.setPaintProperty('fleet-dots', 'circle-stroke-opacity', shown);
       // While a bus is followed, the far-off route numbers pile up unreadably along the horizon, so they step aside too.
+      m.getContainer().dataset.badgeAside = picked?.key ?? ''; // for tests
       m.setPaintProperty('fleet-routes', 'text-opacity', picked ? ['step', ['zoom'], 1, BOX_ZOOM + 1.5, 0] : 1);
     };
-    // isStyleLoaded() is false whenever tiles are still arriving (always, right after the camera moves to a bus),
-    // and 'style.load' fires only once, so ask for the layer itself.
-    if (m.getLayer('fleet-dots')) paint(); else void m.once('load', paint);
+    // isStyleLoaded() is false whenever tiles are still arriving (always, right after the camera moves to a bus), so ask for the
+    // layer itself. Without it the style is still to come, and one waiting paint is dropped when another bus is picked: it used
+    // to wait for every tile, then put the round badge back on the front of the followed bus.
+    if (m.getLayer('fleet-dots')) { paint(); return; }
+    void m.once('style.load', paint);
+    return () => { m.off('style.load', paint); };
   }, [picked?.key, failed]);
 
   function zoomTo(next: Area) {
@@ -344,7 +348,8 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
     const duration = reduced ? 0 : 650;
     setPick(undefined);
     if (next === 'bergen') m.flyTo({ ...BERGEN, bearing: 0, duration });
-    else m.fitBounds(next === 'north' ? NORTH_NJ : ALL_NJ, { padding: 22, duration, bearing: 0, pitch: next === 'north' ? 45 : 30 });
+    // The top and bottom of the map lie under the logo and the buttons.
+    else m.fitBounds(next === 'north' ? NORTH_NJ : ALL_NJ, { padding: { top: 70, bottom: 130, left: 22, right: 22 }, duration, bearing: 0, pitch: next === 'north' ? 45 : 30 });
   }
 
   function stopFollowing() {
@@ -356,38 +361,36 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
   const track = picked && tracks.current.get(picked.key), mph = track?.step && track.metersPerMs * 1000 * 2.23694;
 
   return <section className="card live-map">
-    <h1>{s.title}</h1>
-    <p className="small live-map-count" role="status">{state === 'loading' ? s.loading : fresh.length && packet
-      ? s.counts(counts, [...new Set(Object.values(packet.sources).map(({ source }) => sourceName(source)))].join(', '),
-        formatTime12(Math.max(...fresh.map(vehicle => vehicle.at)), 'America/New_York', lang))
-        + ` ${s.estimate}`
-      : s.none}</p>
+    <h1 className="sr-only">{s.title}</h1>
     {failed ? <div className="map-failed"><p className="warn small" role="note">{s.failed}</p>
       <button type="button" className="ghost" onClick={() => { resetMapProtocol(); setFailed(false); }}>{mapStrings[lang].retry}</button></div>
-      : <>
-        <div className="choice-list" role="group" aria-label={s.zoom}>
-          {AREAS.map(key => <button key={key} type="button" className="chip" aria-pressed={area === key} onClick={() => zoomTo(key)}>{s[key]}</button>)}
+      : <div ref={mapElement} className="route-map live-map-canvas" role="region" aria-label={s.title} />}
+    <div className="live-map-bottom">
+      {!picked && pick && <div className="live-map-follow">
+        {/* With no live vehicle at all the count line already says so; the bus is not singled out as "not reporting". */}
+        <div><p className="live-map-picked" role="status">{s.gone(pick.kind, (pick.kind === 'train' && railLineByCode(pick.route)?.name) || bundledMapLabel(pick.route), fresh.length > 0)}</p></div>
+        <button type="button" className="ghost" onClick={stopFollowing}>{s.stop}</button>
+      </div>}
+      {picked && pickedSource && <div className="live-map-follow">
+        <span className="live-map-badge" aria-hidden="true" style={{ background: vehicleColor(picked.kind, picked.route),
+          color: picked.kind === 'train' ? inkOn(vehicleColor(picked.kind, picked.route)) : undefined }}>{bundledMapLabel(picked.route)}</span>
+        <div>
+          <p className="live-map-picked" role="status">
+            {s.picked(picked.kind, (picked.kind === 'train' && railLineByCode(picked.route)?.name) || bundledMapLabel(picked.route),
+              Math.max(0, Math.round((time - picked.at) / 1000)), sourceName(pickedSource.source))}</p>
+          <p className="small live-map-speed">{mph === undefined ? s.unmeasured : mph < 2 ? s.stopped : s.moving(Math.round(mph))}</p>
+          {picked.load && <p className="small live-map-load">{s.load[picked.load]}</p>}
         </div>
-        <div className="live-map-stage">
-          <div ref={mapElement} className="route-map live-map-canvas" role="region" aria-label={s.title} />
-          {!picked && pick && <div className="live-map-follow">
-            {/* With no live vehicle at all the count line already says so; the bus is not singled out as "not reporting". */}
-            <div><p className="live-map-picked" role="status">{s.gone(pick.kind, (pick.kind === 'train' && railLineByCode(pick.route)?.name) || bundledMapLabel(pick.route), fresh.length > 0)}</p></div>
-            <button type="button" className="ghost" onClick={stopFollowing}>{s.stop}</button>
-          </div>}
-          {picked && pickedSource && <div className="live-map-follow">
-            <span className="live-map-badge" aria-hidden="true" style={{ background: vehicleColor(picked.kind, picked.route),
-              color: picked.kind === 'train' ? inkOn(vehicleColor(picked.kind, picked.route)) : undefined }}>{bundledMapLabel(picked.route)}</span>
-            <div>
-              <p className="live-map-picked" role="status">
-                {s.picked(picked.kind, (picked.kind === 'train' && railLineByCode(picked.route)?.name) || bundledMapLabel(picked.route),
-                  Math.max(0, Math.round((time - picked.at) / 1000)), sourceName(pickedSource.source))}</p>
-              <p className="small live-map-speed">{mph === undefined ? s.unmeasured : mph < 2 ? s.stopped : s.moving(Math.round(mph))}</p>
-              {picked.load && <p className="small live-map-load">{s.load[picked.load]}</p>}
-            </div>
-            <button type="button" className="ghost" onClick={stopFollowing}>{s.stop}</button>
-          </div>}
-        </div>
-      </>}
+        <button type="button" className="ghost" onClick={stopFollowing}>{s.stop}</button>
+      </div>}
+      {!failed && !pick && <div className="choice-list" role="group" aria-label={s.zoom}>
+        {AREAS.map(key => <button key={key} type="button" className="chip" aria-pressed={area === key} onClick={() => zoomTo(key)}>{s[key]}</button>)}
+      </div>}
+      <p className="small live-map-count" role="status">{state === 'loading' ? s.loading : fresh.length && packet
+        ? s.counts(counts, [...new Set(Object.values(packet.sources).map(({ source }) => sourceName(source)))].join(', '),
+          formatTime12(Math.max(...fresh.map(vehicle => vehicle.at)), 'America/New_York', lang))
+          + ` ${s.estimate}`
+        : s.none}</p>
+    </div>
   </section>;
 }

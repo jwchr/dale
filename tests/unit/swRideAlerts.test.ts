@@ -34,11 +34,11 @@ let clients: { matchAll: () => Promise<{ url: string; focus: () => Promise<void>
 
 const T0 = Date.parse('2026-11-17T12:00:00Z');
 const text = (lang: 'en' | 'es') => lang === 'en'
-  ? { cantCheck: { title: 'Dale: your stop', body: 'Dale can’t check your bus right now. Open Dale.' }, ended: { title: 'Dale', body: 'Your Dale stop alert has ended.' } }
-  : { cantCheck: { title: 'Dale: tu parada', body: 'Dale no puede revisar tu autobús ahora. Abre Dale.' }, ended: { title: 'Dale', body: 'Tu alerta de parada de Dale terminó.' } };
+  ? { cantCheck: { title: 'Dale! Your stop', body: 'Dale! can’t check your bus right now. Open Dale!' }, ended: { title: 'Dale!', body: 'Your Dale! stop alert has ended.' } }
+  : { cantCheck: { title: 'Dale! Tu parada', body: 'Dale! no puede revisar tu autobús ahora. Abre Dale!' }, ended: { title: 'Dale!', body: 'Tu alerta de parada de Dale! terminó.' } };
 const makeRecord = (patch: Record<string, unknown> = {}) => ({ rideId: RIDE, endpoint: 'https://fcm.googleapis.com/fcm/send/new', apiBase: API, lang: 'en', highestShown: 0, noticeShown: false, text: text('en'), ...patch });
 const stage = (stageName: string, rank: number, body: string, observedAt = clock - 10_000) =>
-  ({ v: 1, kind: 'stage', stage: stageName, rank, stopsAway: 0, observedAt, receivedAt: observedAt + 2_000, title: 'Dale: your stop', body });
+  ({ v: 1, kind: 'stage', stage: stageName, rank, stopsAway: 0, observedAt, receivedAt: observedAt + 2_000, title: 'Dale! Your stop', body });
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 beforeEach(() => {
@@ -81,8 +81,8 @@ const requests = () => log.filter((l) => /^(GET|POST|DELETE) /.test(l));
 describe('locked-phone stop alerts in the service worker', () => {
   it('shows a new, higher stage with sound, saves it, then acknowledges it', async () => {
     await push();
-    expect(shown).toEqual([{ title: 'Dale: your stop', options: expect.objectContaining({ body: '3 stops to Port Authority', tag: 'dale-ride-alert', renotify: true, silent: false, lang: 'en' }) }]);
-    expect(record).toMatchObject({ highestShown: 1, shown: { title: 'Dale: your stop', body: '3 stops to Port Authority' } });
+    expect(shown).toEqual([{ title: 'Dale! Your stop', options: expect.objectContaining({ body: '3 stops to Port Authority', tag: 'dale-ride-alert', renotify: true, silent: false, lang: 'en' }) }]);
+    expect(record).toMatchObject({ highestShown: 1, shown: { title: 'Dale! Your stop', body: '3 stops to Port Authority' } });
     // Saved before it is shown, and acknowledged only after both.
     expect(log.filter((l) => ['write', 'show'].includes(l) || l.startsWith('POST'))).toEqual(['write', 'show', `POST /v1/ride-alerts/${RIDE}/ack {"stage":"three"}`]);
     expect(requests()[0]).toBe(`GET /v1/ride-alerts/${RIDE}/latest`);
@@ -128,7 +128,7 @@ describe('locked-phone stop alerts in the service worker', () => {
       return json(answer);
     };
     await push();
-    expect(shown).toEqual([{ title: 'Dale: your stop', options: expect.objectContaining({ body: 'Dale can’t check your bus right now. Open Dale.', silent: true }) }]);
+    expect(shown).toEqual([{ title: 'Dale! Your stop', options: expect.objectContaining({ body: 'Dale! can’t check your bus right now. Open Dale!', silent: true }) }]);
     expect(requests().some((r) => r.includes('/ack'))).toBe(false);
     expect(record).toMatchObject({ highestShown: 0 });
   });
@@ -137,31 +137,31 @@ describe('locked-phone stop alerts in the service worker', () => {
     record = makeRecord({ lang: 'es', text: text('es') });
     server = async () => { throw new TypeError('offline'); };
     await push();
-    expect(shown[0]).toMatchObject({ title: 'Dale: tu parada', options: { body: 'Dale no puede revisar tu autobús ahora. Abre Dale.', silent: true, lang: 'es' } });
+    expect(shown[0]).toMatchObject({ title: 'Dale! Tu parada', options: { body: 'Dale! no puede revisar tu autobús ahora. Abre Dale!', silent: true, lang: 'es' } });
     expect(requests().filter((r) => r.startsWith('POST'))).toEqual([]);
     server = async () => new Response('busy', { status: 503 });
     await push();
-    expect(shown[1]!.options.body).toBe('Dale no puede revisar tu autobús ahora. Abre Dale.');
+    expect(shown[1]!.options.body).toBe('Dale! no puede revisar tu autobús ahora. Abre Dale!');
   });
 
   it('an ended ride (410) shows the silent ended line in the ride\'s language', async () => {
     record = makeRecord({ lang: 'es', text: text('es') });
     server = async () => json({ v: 1, kind: 'ended', reason: 'arrived' }, 410);
     await push();
-    expect(shown).toEqual([{ title: 'Dale', options: expect.objectContaining({ body: 'Tu alerta de parada de Dale terminó.', silent: true, renotify: false }) }]);
+    expect(shown).toEqual([{ title: 'Dale!', options: expect.objectContaining({ body: 'Tu alerta de parada de Dale! terminó.', silent: true, renotify: false }) }]);
   });
 
   it('server "not checkable" answers are shown as sent, silently, without acknowledgement', async () => {
-    server = async () => json({ v: 1, kind: 'uncertain', title: 'Dale: your stop', body: 'Dale can’t check your bus right now. Open Dale.' });
+    server = async () => json({ v: 1, kind: 'uncertain', title: 'Dale! Your stop', body: 'Dale! can’t check your bus right now. Open Dale!' });
     await push();
-    expect(shown[0]!.options).toMatchObject({ silent: true, body: 'Dale can’t check your bus right now. Open Dale.' });
+    expect(shown[0]!.options).toMatchObject({ silent: true, body: 'Dale! can’t check your bus right now. Open Dale!' });
     expect(requests().filter((r) => r.startsWith('POST'))).toEqual([]);
   });
 
   it('a service change is shown once with sound, saved, then acknowledged; repeats are silent and acknowledged again', async () => {
-    server = async (url) => url.endsWith('/latest') ? json({ v: 1, kind: 'service_change', title: 'Dale: your stop', body: 'Stops on this trip changed. Open Dale.' }) : json({ v: 1 });
+    server = async (url) => url.endsWith('/latest') ? json({ v: 1, kind: 'service_change', title: 'Dale! Your stop', body: 'Stops on this trip changed. Open Dale!' }) : json({ v: 1 });
     await push();
-    expect(shown[0]!.options).toMatchObject({ silent: false, renotify: true, body: 'Stops on this trip changed. Open Dale.' });
+    expect(shown[0]!.options).toMatchObject({ silent: false, renotify: true, body: 'Stops on this trip changed. Open Dale!' });
     expect(record).toMatchObject({ noticeShown: true });
     expect(log.filter((l) => ['write', 'show'].includes(l) || l.startsWith('POST'))).toEqual(['write', 'show', `POST /v1/ride-alerts/${RIDE}/notice-ack {}`]);
     await push();
@@ -173,7 +173,7 @@ describe('locked-phone stop alerts in the service worker', () => {
     record = makeRecord({ endpoint: 'https://fcm.googleapis.com/fcm/send/old' });
     await push();
     expect(requests()).toEqual([`DELETE /v1/ride-alerts/${RIDE}`]);
-    expect(shown).toEqual([{ title: 'Dale', options: expect.objectContaining({ body: 'Your Dale stop alert has ended. / Tu alerta de parada de Dale terminó.', silent: true }) }]);
+    expect(shown).toEqual([{ title: 'Dale!', options: expect.objectContaining({ body: 'Your Dale! stop alert has ended. / Tu alerta de parada de Dale! terminó.', silent: true }) }]);
   });
 
   it('a ride replaced while its answer was on the way never shows the old ride\'s line', async () => {
@@ -193,20 +193,20 @@ describe('locked-phone stop alerts in the service worker', () => {
     record = undefined;
     await push();
     expect(requests()).toEqual([]);
-    expect(shown[0]!.options).toMatchObject({ body: 'Your Dale stop alert has ended. / Tu alerta de parada de Dale terminó.', silent: true });
+    expect(shown[0]!.options).toMatchObject({ body: 'Your Dale! stop alert has ended. / Tu alerta de parada de Dale! terminó.', silent: true });
   });
 
   it('a ride that ended while its answer was on the way shows the ended line, not the stage', async () => {
     server = async (url) => { if (url.endsWith('/latest')) record = undefined; return json(stage('one', 3, 'Next stop is yours.')); };
     await push();
-    expect(shown.map((s) => s.options.body)).toEqual(['Your Dale stop alert has ended. / Tu alerta de parada de Dale terminó.']);
+    expect(shown.map((s) => s.options.body)).toEqual(['Your Dale! stop alert has ended. / Tu alerta de parada de Dale! terminó.']);
     expect(requests().some((r) => r.includes('/ack'))).toBe(false);
   });
 
   it('a ride the page ended or replaced after the worker\'s transaction, before display, is not shown or acknowledged', async () => {
     afterWrite = () => { afterWrite = undefined; record = undefined; }; // the rider got off right after the save
     await push();
-    expect(shown.map((s) => s.options.body)).toEqual(['Your Dale stop alert has ended. / Tu alerta de parada de Dale terminó.']);
+    expect(shown.map((s) => s.options.body)).toEqual(['Your Dale! stop alert has ended. / Tu alerta de parada de Dale! terminó.']);
     expect(shown[0]!.options).toMatchObject({ silent: true, renotify: false });
     expect(record).toBeUndefined();
     expect(requests().some((r) => r.includes('/ack'))).toBe(false);
@@ -214,7 +214,7 @@ describe('locked-phone stop alerts in the service worker', () => {
     record = makeRecord();
     afterWrite = () => { afterWrite = undefined; record = makeRecord({ rideId: NEW_RIDE }); };
     await push();
-    expect(shown.slice(1).map((s) => s.options.body)).toEqual(['Your Dale stop alert has ended. / Tu alerta de parada de Dale terminó.']);
+    expect(shown.slice(1).map((s) => s.options.body)).toEqual(['Your Dale! stop alert has ended. / Tu alerta de parada de Dale! terminó.']);
     expect(record).toMatchObject({ rideId: NEW_RIDE, highestShown: 0 });
     expect(requests().some((r) => r.includes('/ack'))).toBe(false);
   });
@@ -223,7 +223,7 @@ describe('locked-phone stop alerts in the service worker', () => {
     const read = io.read;
     afterWrite = () => { afterWrite = undefined; io.read = async () => { throw new DOMException('Read failed', 'UnknownError'); }; };
     await push();
-    expect(shown[0]!.options).toMatchObject({ body: 'Dale can’t check your bus right now. Open Dale.', silent: true });
+    expect(shown[0]!.options).toMatchObject({ body: 'Dale! can’t check your bus right now. Open Dale!', silent: true });
     expect(record).toMatchObject({ highestShown: 0 });
     expect(requests().some((r) => r.includes('/ack'))).toBe(false);
     io.read = read;
@@ -231,15 +231,15 @@ describe('locked-phone stop alerts in the service worker', () => {
 
   it('a service change whose record cannot be read again before display puts the notice marker back, so it still sounds later', async () => {
     const read = io.read;
-    server = async (url) => url.endsWith('/latest') ? json({ v: 1, kind: 'service_change', title: 'Dale: your stop', body: 'Stops on this trip changed. Open Dale.' }) : json({ v: 1 });
+    server = async (url) => url.endsWith('/latest') ? json({ v: 1, kind: 'service_change', title: 'Dale! Your stop', body: 'Stops on this trip changed. Open Dale!' }) : json({ v: 1 });
     afterWrite = () => { afterWrite = undefined; io.read = async () => { throw new DOMException('Read failed', 'UnknownError'); }; };
     await push();
-    expect(shown[0]!.options).toMatchObject({ body: 'Dale can’t check your bus right now. Open Dale.', silent: true });
+    expect(shown[0]!.options).toMatchObject({ body: 'Dale! can’t check your bus right now. Open Dale!', silent: true });
     expect(record).toMatchObject({ noticeShown: false });
     expect(requests().some((r) => r.includes('/notice-ack'))).toBe(false);
     io.read = read;
     await push();
-    expect(shown[1]!.options).toMatchObject({ body: 'Stops on this trip changed. Open Dale.', silent: false, renotify: true });
+    expect(shown[1]!.options).toMatchObject({ body: 'Stops on this trip changed. Open Dale!', silent: false, renotify: true });
     expect(record).toMatchObject({ noticeShown: true });
   });
 
@@ -248,7 +248,7 @@ describe('locked-phone stop alerts in the service worker', () => {
     server = async (url) => url.endsWith('/latest') ? json(stage('two', 2, '2 stops to Port Authority', clock - 119_000)) : json({ v: 1 });
     afterWrite = () => { afterWrite = undefined; io.read = async () => { clock += 2_000; return read(); }; }; // the read took 2 s
     await push();
-    expect(shown[0]!.options).toMatchObject({ body: 'Dale can’t check your bus right now. Open Dale.', silent: true });
+    expect(shown[0]!.options).toMatchObject({ body: 'Dale! can’t check your bus right now. Open Dale!', silent: true });
     expect(record).toMatchObject({ highestShown: 0 });
     expect(requests().some((r) => r.includes('/ack'))).toBe(false);
     io.read = read;
@@ -259,9 +259,9 @@ describe('locked-phone stop alerts in the service worker', () => {
     await push();
     expect(shown[0]!.options).toMatchObject({ body: '3 stops to Port Authority', silent: true, renotify: false });
     expect(record).toMatchObject({ highestShown: 0 });
-    server = async (url) => url.endsWith('/latest') ? json({ v: 1, kind: 'service_change', title: 'Dale: your stop', body: 'Stops on this trip changed. Open Dale.' }) : json({ v: 1 });
+    server = async (url) => url.endsWith('/latest') ? json({ v: 1, kind: 'service_change', title: 'Dale! Your stop', body: 'Stops on this trip changed. Open Dale!' }) : json({ v: 1 });
     await push();
-    expect(shown[1]!.options).toMatchObject({ body: 'Stops on this trip changed. Open Dale.', silent: true, renotify: false });
+    expect(shown[1]!.options).toMatchObject({ body: 'Stops on this trip changed. Open Dale!', silent: true, renotify: false });
     expect(record).toMatchObject({ noticeShown: false });
     expect(requests().filter((r) => r.startsWith('POST'))).toEqual([]);
   });
@@ -270,7 +270,7 @@ describe('locked-phone stop alerts in the service worker', () => {
     server = async (url) => url.endsWith('/latest') ? json(stage('two', 2, '2 stops to Port Authority', clock - 100_000)) : json({ v: 1 });
     afterWrite = () => { afterWrite = undefined; clock += 30_000; }; // the write took 30 s
     await push();
-    expect(shown).toEqual([{ title: 'Dale: your stop', options: expect.objectContaining({ body: 'Dale can’t check your bus right now. Open Dale.', silent: true }) }]);
+    expect(shown).toEqual([{ title: 'Dale! Your stop', options: expect.objectContaining({ body: 'Dale! can’t check your bus right now. Open Dale!', silent: true }) }]);
     expect(requests().some((r) => r.includes('/ack'))).toBe(false);
     expect(record).toMatchObject({ highestShown: 0 });
     expect(record!.shown).toBeUndefined();
@@ -286,7 +286,7 @@ describe('locked-phone stop alerts in the service worker', () => {
     // The marker transaction fails, and takes 30 s doing so.
     io.update = async (change) => { change(record ? structuredClone(record) : undefined); clock += 30_000; throw new DOMException('Storage full', 'QuotaExceededError'); };
     await push();
-    expect(shown).toEqual([{ title: 'Dale: your stop', options: expect.objectContaining({ body: 'Dale can’t check your bus right now. Open Dale.', silent: true }) }]);
+    expect(shown).toEqual([{ title: 'Dale! Your stop', options: expect.objectContaining({ body: 'Dale! can’t check your bus right now. Open Dale!', silent: true }) }]);
     expect(requests().some((r) => r.includes('/ack'))).toBe(false);
     // Nothing was saved, so nothing is rolled back over the record.
     expect(log.filter((l) => l === 'write')).toEqual([]);
@@ -302,7 +302,7 @@ describe('locked-phone stop alerts in the service worker', () => {
     io.update = async (change) => { calls++; if (calls === 2) throw new DOMException('Transaction aborted', 'AbortError'); return update(change); };
     await push();
     expect(calls).toBe(3);
-    expect(shown[0]!.options).toMatchObject({ body: 'Dale can’t check your bus right now. Open Dale.', silent: true });
+    expect(shown[0]!.options).toMatchObject({ body: 'Dale! can’t check your bus right now. Open Dale!', silent: true });
     expect(record).toMatchObject({ highestShown: 0 });
     io.update = update;
     server = async (url) => url.endsWith('/latest') ? json(stage('two', 2, '2 stops to Port Authority')) : json({ v: 1 });
@@ -314,7 +314,7 @@ describe('locked-phone stop alerts in the service worker', () => {
     beforeUpdate = () => { beforeUpdate = undefined; record = undefined; }; // the rider got off
     await push();
     expect(record).toBeUndefined();
-    expect(shown.map((s) => s.options.body)).toEqual(['Your Dale stop alert has ended. / Tu alerta de parada de Dale terminó.']);
+    expect(shown.map((s) => s.options.body)).toEqual(['Your Dale! stop alert has ended. / Tu alerta de parada de Dale! terminó.']);
     expect(requests().some((r) => r.includes('/ack'))).toBe(false);
     // The page saved the next ride instead: ride A's line is never shown or saved over it.
     server = async (url) => url.includes(NEW_RIDE) ? json(stage('three', 1, 'NEW RIDE: 3 stops to go')) : json(stage('one', 3, 'OLD RIDE: next stop is yours.'));
@@ -348,7 +348,7 @@ describe('locked-phone stop alerts in the service worker', () => {
       await vi.advanceTimersByTimeAsync(20_000);
       await third;
       expect(shown.map((s) => s.options.body)).toEqual(['3 stops to Port Authority',
-        'Your Dale stop alert has ended. / Tu alerta de parada de Dale terminó.', 'Your Dale stop alert has ended. / Tu alerta de parada de Dale terminó.']);
+        'Your Dale! stop alert has ended. / Tu alerta de parada de Dale! terminó.', 'Your Dale! stop alert has ended. / Tu alerta de parada de Dale! terminó.']);
     });
   });
 

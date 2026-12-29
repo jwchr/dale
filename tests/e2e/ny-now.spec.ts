@@ -18,7 +18,7 @@ const words = {
     leaveHome: 'Leave home', leaveHere: 'Leave from here', leaveNow: 'Leave now', tomorrow: 'tomorrow',
     failed: 'Road times unavailable', unknown: 'Travel time unknown', date: 'Road times from Nov 30', map: 'Report a map error',
     save: 'Save where I am as Home', other: 'Other buses there',
-    privacy: "Get me to New York sends your exact location through Dale's server to FOSSGIS (routing.openstreetmap.de) to get walking times, and driving times when the road map on your phone can't give them. Dale keeps none of it; FOSSGIS keeps it in its server log.",
+    privacy: "Get me to New York sends your exact location through Dale!'s server to FOSSGIS (routing.openstreetmap.de) to get walking times, and driving times when the road map on your phone can't give them. Dale! keeps none of it; FOSSGIS keeps it in its server log.",
     osm: 'OpenStreetMap contributors',
     foot: 'Road times: estimated from road speeds, no traffic. Data © OpenStreetMap contributors (ODbL), routing by FOSSGIS.' },
   es: { title: '¡Llévame a la ciudad ya!', entry: '¡Llévame a la ciudad ya!', gps: 'GPS en vivo', source: 'Predicción de NJ Transit hace 40s',
@@ -27,7 +27,7 @@ const words = {
     leaveHome: 'Sal de casa', leaveHere: 'Sal de aquí', leaveNow: 'Sal ahora', tomorrow: 'mañana',
     failed: 'Tiempos de recorrido no disponibles', unknown: 'Tiempo de viaje desconocido', date: 'Tiempos de recorrido del 30 de nov.', map: 'Reportar un error del mapa',
     save: 'Guardar donde estoy como Casa', other: 'Otros autobuses hacia allá',
-    privacy: 'Llévame a Nueva York envía tu ubicación exacta a FOSSGIS (routing.openstreetmap.de) a través del servidor de Dale para obtener los tiempos a pie, y los tiempos en auto cuando el mapa de tu teléfono no puede darlos. Dale no guarda nada; FOSSGIS la guarda en el registro de su servidor.',
+    privacy: 'Llévame a Nueva York envía tu ubicación exacta a FOSSGIS (routing.openstreetmap.de) a través del servidor de Dale! para obtener los tiempos a pie, y los tiempos en auto cuando el mapa de tu teléfono no puede darlos. Dale! no guarda nada; FOSSGIS la guarda en el registro de su servidor.',
     osm: 'colaboradores de OpenStreetMap',
     foot: 'Tiempos de recorrido: estimados por la velocidad de las vías, sin tráfico. Datos © colaboradores de OpenStreetMap (ODbL), rutas de FOSSGIS.' },
 };
@@ -247,7 +247,7 @@ for (const lang of ['en', 'es'] as const) {
     await capture(page, `ny-${lang}-leave-home`);
     expect(requests.roads).toBe(0);
     await page.locator('[data-tab=household]').click();
-    await page.locator('button.tab-row', { hasText: lang === 'en' ? 'About & sources' : 'Acerca de Dale y sus fuentes' }).click();
+    await page.locator('button.tab-row', { hasText: lang === 'en' ? 'About & sources' : 'Acerca de Dale! y sus fuentes' }).click();
     await expect(page.getByText(s.privacy)).toBeVisible();
   });
 
@@ -351,7 +351,7 @@ test('a phone that cannot save Home says Home is used only until Dale closes', a
   await page.getByRole('button', { name: words.en.entry, exact: true }).click();
   await page.getByRole('button', { name: words.en.home, exact: true }).click();
   await page.getByRole('button', { name: words.en.save, exact: true }).click();
-  await expect(page.getByText('This phone did not save Home. It is used only until you close Dale.')).toBeVisible();
+  await expect(page.getByText('This phone did not save Home. It is used only until you close Dale!')).toBeVisible();
   await expect(page.locator('.ny-card')).toHaveCount(ds.trips.length);
 });
 
@@ -373,9 +373,9 @@ const trains = railFixture(nearStation, eastOf(NY_ORIGIN, 60_000), NY_DATE, [
 ]);
 const trainWords = {
   en: { boards: 'Train leaves Near station', tight: 'Tight: 3 min to change trains at Secaucus', onward: 'Northeast Corridor leaves 7:38 am', penn: 'Arrives at New York Penn Station', total: 'Total time: 12 min / 8 min by train',
-    outside: 'Trains are not shown: Dale’s train timetable does not cover this day.', noDrive: 'Trains are not shown: no drive time to a station from here.' },
+    outside: 'Trains are not shown: Dale!’s train timetable does not cover this day.', noDrive: 'Trains are not shown: no drive time to a station from here.' },
   es: { boards: 'El tren sale de la estación de Near', tight: 'Poco tiempo: 3 min para cambiar de tren en Secaucus', onward: 'Northeast Corridor sale a las 7:38 am', penn: 'Llega a New York Penn Station', total: 'Tiempo total: 12 min / 8 min en tren',
-    outside: 'No se muestran trenes: el itinerario de trenes de Dale no cubre este día.', noDrive: 'No se muestran trenes: no hay tiempo de manejo a una estación desde aquí.' },
+    outside: 'No se muestran trenes: el itinerario de trenes de Dale! no cubre este día.', noDrive: 'No se muestran trenes: no hay tiempo de manejo a una estación desde aquí.' },
 };
 test('a train leaves the list the moment its leave-by time passes, like a bus', async ({ page }) => {
   await page.clock.install({ time: nyAt(16.5) });

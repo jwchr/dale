@@ -76,7 +76,7 @@ for (const lang of ['en', 'es'] as const) test(`bus check shows Dale's labeled e
   await page.setViewportSize({ width: 390, height: 900 });
   const state = await setup(page, lang), check = page.locator('.bus-check'), hero = check.locator('.bus-check-hero');
   const prediction = en ? /Time from NJ Transit's prediction/ : /Hora del pronóstico de NJ Transit/;
-  const estimate = hero.getByText(en ? /^Dale's estimate:/ : /^Estimación de Dale:/);
+  const estimate = hero.getByText(en ? /^Dale!'s estimate:/ : /^Estimación de Dale!:/);
   const tiles = check.locator('.bus-check-speed > div'), top = tiles.last();
   await expect(hero.getByText(prediction)).toBeVisible();
   await expect(hero.locator('.bus-check-miles')).toBeVisible();
@@ -98,11 +98,11 @@ for (const lang of ['en', 'es'] as const) test(`bus check shows Dale's labeled e
   await advanceGps(page, state, 0.8);
   // Traveling 0.4 of the segment in 5 minutes leaves 0.2, or 2:30 at that pace.
   // The last fix is 7:24:48 AM, so Dale should display an arrival of 7:27 AM.
-  await expect(estimate).toHaveText(en ? "Dale's estimate: about 2 min (7:27 AM), from its speed over the last 5 min"
-    : 'Estimación de Dale: unos 2 min (7:27 a. m.), según su velocidad en los últimos 5 min');
-  await expect(hero.locator('.bus-check-note')).toHaveText([prediction, en ? /^Dale's estimate:/ : /^Estimación de Dale:/]);
+  await expect(estimate).toHaveText(en ? "Dale!'s estimate: about 2 min (7:27 AM), from its speed over the last 5 min"
+    : 'Estimación de Dale!: unos 2 min (7:27 a. m.), según su velocidad en los últimos 5 min');
+  await expect(hero.locator('.bus-check-note')).toHaveText([prediction, en ? /^Dale!'s estimate:/ : /^Estimación de Dale!:/]);
   await expect(hero.locator('.bus-check-big')).toHaveText(en ? '4 min away' : 'A 4 min');
-  await expect(hero.getByRole('status')).not.toContainText(en ? "Dale's estimate" : 'Estimación de Dale');
+  await expect(hero.getByRole('status')).not.toContainText(en ? "Dale!'s estimate" : 'Estimación de Dale!');
   await expect(tiles).toHaveCount(3);
   await expect(top).toContainText(en ? 'Top speed, last 5 min' : 'Máxima, últimos 5 min');
   await expect(top.locator('.bus-check-num')).toHaveText(/^\d+ mph/);
@@ -136,7 +136,7 @@ for (const lang of ['en', 'es'] as const) test(`bus check shows Dale's labeled e
 
 test("CodeRabbit #558: Dale's estimate goes away once GPS puts the bus past the stop, and the speeds stay", async ({ page }) => {
   const state = await setup(page, 'en'), check = page.locator('.bus-check');
-  const estimate = check.getByText(/^Dale's estimate:/), tiles = check.locator('.bus-check-speed > div');
+  const estimate = check.getByText(/^Dale!'s estimate:/), tiles = check.locator('.bus-check-speed > div');
   await expect(check.locator('.bus-check-miles')).toBeVisible();
   for (const fraction of [0.48, 0.56, 0.64, 0.72, 0.8]) await advanceGps(page, state, fraction);
   await expect(estimate).toBeVisible();
@@ -148,7 +148,7 @@ test("CodeRabbit #558: Dale's estimate goes away once GPS puts the bus past the 
 
 test("Dale's estimate goes away once NJ Transit says the bus passed the stop, even with fresh GPS short of it", async ({ page }) => {
   const state = await setup(page, 'en'), check = page.locator('.bus-check');
-  const estimate = check.getByText(/^Dale's estimate:/);
+  const estimate = check.getByText(/^Dale!'s estimate:/);
   await expect(check.locator('.bus-check-miles')).toBeVisible();
   for (const fraction of [0.48, 0.56, 0.64, 0.72, 0.8]) await advanceGps(page, state, fraction);
   await expect(estimate).toBeVisible();
@@ -160,7 +160,7 @@ test("Dale's estimate goes away once NJ Transit says the bus passed the stop, ev
 
 test("Dale's estimate and top speed reset when the reporting vehicle changes", async ({ page }) => {
   const state = await setup(page, 'en'), check = page.locator('.bus-check');
-  const estimate = check.getByText(/^Dale's estimate:/), tiles = check.locator('.bus-check-speed > div');
+  const estimate = check.getByText(/^Dale!'s estimate:/), tiles = check.locator('.bus-check-speed > div');
   await expect(check.locator('.bus-check-miles')).toBeVisible();
   for (const fraction of [0.48, 0.56, 0.64, 0.72, 0.8]) await advanceGps(page, state, fraction);
   await expect(estimate).toBeVisible();
@@ -275,7 +275,7 @@ test('a bus NJ Transit says already passed the stop never shows as alive, even w
   await expect(hero).toHaveAttribute('data-alive', 'true');
   await expect(hero.locator('.bus-check-miles')).toBeVisible();
   for (const fraction of [0.48, 0.56, 0.64, 0.72, 0.8]) await advanceGps(page, state, fraction);
-  const estimate = hero.getByText(/^Dale's estimate:/);
+  const estimate = hero.getByText(/^Dale!'s estimate:/);
   await expect(estimate).toBeVisible();
   state.departIn = -60_000;
   await advanceGps(page, state, 0.88);
@@ -455,8 +455,10 @@ test('the bus on the page keeps moving along its road, through new reports early
 test('the bus page and the Map tab both lead to the map of every bus', async ({ page }) => {
   await setup(page, 'en');
   await page.locator('.bus-check-map').getByRole('button', { name: strings.en.maps.every, exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Map', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await page.getByRole('button', { name: 'Bus', exact: true }).click();
+  await expect(page.locator('.live-map')).toBeVisible();
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(page.locator('.bus-check-map')).toBeVisible();
+  await page.goBack();
   await expect(page.locator('.deps li[data-trip-instance="T1@20261104"]')).toBeVisible();
   await page.getByRole('button', { name: 'Map', exact: true }).click();
   await expect(page.locator('.live-map')).toBeVisible();

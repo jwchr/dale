@@ -15,7 +15,7 @@ export const liveMapStrings = {
     loading: 'Checking for live vehicles…', none: 'No live vehicles right now.',
     counts: ({ bus, lightrail, train }: Record<FleetKind, number>, source: string, time: string) =>
       `${listed([[bus, 'bus', 'buses'], [lightrail, 'light rail car', 'light rail cars'], [train, 'train', 'trains']], 'en-US', 'and')} live · ${source} · newest\u00a0${time}.`,
-    estimate: 'Dots keep moving between reports; that part is an estimate.',
+    estimate: 'Movement between reports is an estimate.',
     picked: (kind: FleetKind, route: string, seconds: number, source: string) =>
       `${enKind[kind]}${kind === 'train' ? ' · ' : ' '}${route} · ${source} update ${seconds < 120 ? `${seconds} ${seconds === 1 ? 'second' : 'seconds'}` : `${Math.floor(seconds / 60)} minutes`} ago`,
     gone: (kind: FleetKind, route: string, othersLive: boolean) => `${enKind[kind]}${kind === 'train' ? ' · ' : ' '}${route}${othersLive ? ' · not reporting' : ''}`,
@@ -29,7 +29,7 @@ export const liveMapStrings = {
     loading: 'Buscando vehículos en vivo…', none: 'Ahora mismo no hay vehículos en vivo.',
     counts: ({ bus, lightrail, train }: Record<FleetKind, number>, source: string, time: string) =>
       `${listed([[bus, 'autobús', 'autobuses'], [lightrail, 'vagón de tren ligero', 'vagones de tren ligero'], [train, 'tren', 'trenes']], 'es-US', 'y')} en vivo · ${source} · más reciente\u00a0${time}`,
-    estimate: 'Los puntos se siguen moviendo entre reportes; ese movimiento es una estimación.',
+    estimate: 'El movimiento entre reportes es una estimación.',
     picked: (kind: FleetKind, route: string, seconds: number, source: string) =>
       `${esKind[kind]}${kind === 'train' ? ' · ' : ' '}${route} · actualización de ${source} hace ${seconds < 120 ? `${seconds} ${seconds === 1 ? 'segundo' : 'segundos'}` : `${Math.floor(seconds / 60)} minutos`}`,
     gone: (kind: FleetKind, route: string, othersLive: boolean) => `${esKind[kind]}${kind === 'train' ? ' · ' : ' '}${route}${othersLive ? ' · sin reportar' : ''}`,

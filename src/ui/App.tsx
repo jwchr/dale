@@ -728,7 +728,7 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
 
   // With no saved trip, Find a stop is the way to start, so it keeps its words there.
   const toolbar = <div className={`home-toolbar${!stormApi ? '' : favorites.length ? ' four-tabs' : ' four-tabs-words'}`}><TravelModeSelector
-    mode={screen.name === 'penn' ? 'train' : screen.name === 'car' || screen.name === 'charge' ? screen.name : screen.name === 'live-map' ? 'map' : 'bus'} t={t} live={!!stormApi} onChange={(mode) => {
+    mode={screen.name === 'penn' ? 'train' : screen.name === 'car' || screen.name === 'charge' ? screen.name : 'bus'} t={t} live={!!stormApi} onChange={(mode) => {
       if (mode === 'train') { journey.selectMode('train'); setScreen({ name: 'penn', railOnly: true }); }
       else if (mode === 'car' || mode === 'charge') setScreen({ name: mode });
       else if (mode === 'map') setScreen({ name: 'live-map' });
@@ -743,14 +743,15 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
       <GateAlertBanner alert={gateAlert.banner} dep={watchedBus?.dep} posted={postedGate} dismiss={gateAlert.dismiss}
         t={t} tz={tz} lang={settings.lang} />
       <AppHeader rail={screen.name === 'penn'}>
-        {screen.name !== 'home' && screen.name !== 'penn' && <button className="icon-btn" data-back onClick={back} aria-label={t.back}>‹</button>}
+        {screen.name !== 'home' && screen.name !== 'penn' && screen.name !== 'live-map' && <button className="icon-btn" data-back onClick={back} aria-label={t.back}>‹</button>}
         {/* #113: the Dale wordmark stays visible on every screen, beside Back where there is one. */}
         <span className="wordmark" role="img" aria-label="Dale!">DALE<span className="bang" aria-hidden="true">!</span></span>
         {/* Owner request 2026-11-11: the slogan fills the space beside the wordmark; the build stamp stays up top, small. */}
         <span className="top-version" title={versionLine(t, settings.lang, tz)}><span className="top-slogan">{openingSloganIndex === 0 ? t.appTagline : t.slogans.candidates[openingSloganIndex - 1] ?? t.appTagline}</span><span className="top-stamp"><span className="sr-only">{t.versionLabel} </span>{versionParts(tz).map((part, i) => <Fragment key={i}>{i > 0 && ' '}<span className="nowrap">{i ? `· ${part}` : part}</span></Fragment>)}</span></span>
         {/* Trailing controls wrap as one group, so settings never ends up alone on a row. */}
         <span className="top-actions">
-          {screen.name === 'penn' ? (
+          {/* The live map fills the screen, with the wordmark alone in its top left corner (D140). */}
+          {screen.name === 'penn' || screen.name === 'live-map' ? (
             <button className="icon-btn" data-back onClick={back} aria-label={t.back}>‹</button>
           ) : null}
           {/* The Household version pill, on every screen (Jeff, Dec 5 and Dec 17, 2026: version plus YYMMDD HHMM build time top right of every app); the other styles show the build stamp. */}
@@ -762,7 +763,7 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
       <FeedStatus ctx={ctx} />
       {ds.meta.transcribed && isNjtHoliday(localYmd(now, tz)) && <p className="status-line" data-level="warn" role="note">{t.holidayToday}</p>}
       <main className={screen.name === 'live-map' ? 'live-map-main' : undefined}><OpenLiveMap value={LIVE_API ? () => setScreen({ name: 'live-map' }) : undefined}>
-        {(screen.name === 'home' || screen.name === 'car' || screen.name === 'charge' || screen.name === 'live-map' || (screen.name === 'penn' && screen.railOnly)) && toolbar}
+        {(screen.name === 'home' || screen.name === 'car' || screen.name === 'charge' || (screen.name === 'penn' && screen.railOnly)) && toolbar}
         {resumable && !activeLock && <aside className="lock-return" role="note">
           <p>{t.busLock.resumePrompt(formatTime12(resumable.dep.departs, tz, settings.lang), routeLabel(resumable.dep.route.shortName, t.gateTurnpikeExpress), stopName(resumable.dep.pattern.stopIds[resumable.dep.stopIndex]!))}</p>
           <div className="row-between">

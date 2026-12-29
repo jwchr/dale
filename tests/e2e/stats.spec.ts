@@ -116,7 +116,7 @@ test('opens and goes back from the keyboard, including the off state', async ({ 
   const { link, stats, reads } = await openHome(page, 'en', { statsVersion: 1, state: 'off' });
   await link.focus();
   await page.keyboard.press('Enter');
-  await expect(stats.getByRole('status')).toHaveText('Stats are not turned on yet. They start after Dale’s server update is installed.');
+  await expect(stats.getByRole('status')).toHaveText('Stats are not turned on yet. They start after Dale!’s server update is installed.');
   await page.getByRole('button', { name: strings.en.back, exact: true }).focus();
   await page.keyboard.press('Enter');
   await expect(stats).toHaveCount(0);
@@ -127,7 +127,7 @@ test('opens and goes back from the keyboard, including the off state', async ({ 
 test('shows Spanish off copy', async ({ page }) => {
   const { link, stats } = await openHome(page, 'es', { statsVersion: 1, state: 'off' });
   await link.click();
-  await expect(stats.getByRole('status')).toHaveText('Las estadísticas aún no están activadas. Empiezan cuando se instale la actualización del servidor de Dale.');
+  await expect(stats.getByRole('status')).toHaveText('Las estadísticas aún no están activadas. Empiezan cuando se instale la actualización del servidor de Dale!');
 });
 
 test('rejects an invalid response rather than showing a bad number', async ({ page }) => {

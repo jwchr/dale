@@ -1,7 +1,7 @@
 export const myBusStrings = {
   en: {
     title: 'Check NJ Transit directly',
-    note: 'Official MyBus lookup. NJ Transit labels its results as live or scheduled; this may use the same agency systems as Dale.',
+    note: 'Official MyBus lookup. NJ Transit labels its results as live or scheduled; this may use the same agency systems as Dale!',
     web: 'Open official MyBus website',
     boarding: 'Boarding stop', direction: 'Toward', code: 'Stop code', copy: 'Copy stop code',
     confirm: 'Check the stop number and direction on the real sign before using this code.',
@@ -16,7 +16,7 @@ export const myBusStrings = {
   },
   es: {
     title: 'Consultar NJ Transit directamente',
-    note: 'Consulta oficial MyBus. NJ Transit indica si los resultados son en vivo o programados; puede usar los mismos sistemas de la agencia que Dale.',
+    note: 'Consulta oficial MyBus. NJ Transit indica si los resultados son en vivo o programados; puede usar los mismos sistemas de la agencia que Dale!',
     web: 'Abrir el sitio oficial MyBus',
     boarding: 'Parada de salida', direction: 'Hacia', code: 'Código de parada', copy: 'Copiar código de parada',
     confirm: 'Comprueba el número y la dirección en el letrero real antes de usar este código.',

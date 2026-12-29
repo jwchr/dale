@@ -155,7 +155,7 @@ test('ride mode counts down 3, 2, 1 stops from fresh demo GPS and says when it c
   const ride = page.locator('.ride-mode');
   await expect(page.getByRole('dialog', { name: 'Riding to Port Authority Bus Terminal' })).toBeVisible(); // full screen on boarding
   await expect(ride.getByRole('heading', { level: 3 })).toHaveText('Riding to Port Authority Bus Terminal');
-  await expect(ride.locator('.ride-message')).toHaveText(/No GPS from this bus yet, so Dale can’t count stops/);
+  await expect(ride.locator('.ride-message')).toHaveText(/No GPS from this bus yet, so Dale! can’t count stops/);
   await expect(ride.locator('.ride-message')).not.toContainText('stops to');
 
   await ride.getByRole('button', { name: 'Move the demo bus to the next stop' }).click();
@@ -172,7 +172,7 @@ test('ride mode counts down 3, 2, 1 stops from fresh demo GPS and says when it c
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.getByText('Try Bus Lock · invented demo only', { exact: true }).click();
   await page.getByRole('button', { name: 'Advance 3 minutes' }).click();
-  await expect(ride.locator('.ride-message')).toHaveText(/GPS is old, so Dale can’t tell which stop it is at/);
+  await expect(ride.locator('.ride-message')).toHaveText(/GPS is old, so Dale! can’t tell which stop it is at/);
   await ride.getByRole('button', { name: 'Smaller text' }).click();
   await expect(ride).not.toHaveAttribute('data-large', 'true');
   await expect(ride).toContainText('Your ticket stays in the NJ Transit app');
@@ -218,7 +218,7 @@ test('capacity: one local answer from a rider who saw the bus, with honest limit
   await panel.getByRole('button', { name: 'Standing room only' }).click();
   await expect(panel.getByRole('button', { name: 'Standing room only' })).toHaveAttribute('aria-pressed', 'true');
   await expect(panel.getByRole('status').filter({ hasText: 'You reported: Standing room only' })).toBeVisible();
-  await expect(panel).toContainText('Dale has no history of how full this bus usually is');
+  await expect(panel).toContainText('Dale! has no history of how full this bus usually is');
   await expect(panel.locator('.lock-history li').filter({ hasText: 'How full it was' })).toHaveCount(1);
   await expect(panel.locator('.lock-history li').filter({ hasText: 'How full it was' })).toContainText('Standing room only');
   const { violations } = await new AxeBuilder({ page }).include('.lock-capacity').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
@@ -332,7 +332,7 @@ test('trip update: the rider shares or copies a plain message; Dale sends nothin
   await lock.getByRole('button', { name: 'Share a trip update' }).click();
   await expect(lock.getByTestId('share-text')).toHaveText(/^\[DEMO, invented data\] Waiting at Maple Ave & Main St for the \d{1,2}:\d\d AM 165(?: · Turnpike Express)?\.$/);
   await expect(lock.getByTestId('share-text')).toBeFocused();
-  await expect(lock.locator('.share-update')).toContainText('Dale sends nothing');
+  await expect(lock.locator('.share-update')).toContainText('Dale! sends nothing');
   await expect(lock.locator('.share-update')).toContainText('No GPS location is included; the message names your stop.');
   expect((await new AxeBuilder({ page }).include('.share-update').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([]);
   await lock.getByRole('button', { name: 'Copy' }).click();
@@ -424,7 +424,7 @@ test('missed stop / wrong bus: the rider says where they are and gets scheduled 
   await expect(dialog.getByRole('heading', { name: 'Where are you now?' })).toBeFocused();
   await expect(dialog).toContainText('These are the stops of route 165');
   await dialog.getByRole('button', { name: "My stop isn't listed" }).click();
-  await expect(dialog).toContainText('Dale only knows the stops of route 165 here');
+  await expect(dialog).toContainText('Dale! only knows the stops of route 165 here');
   // Leaving full screen keeps the rider's place in the steps.
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);

@@ -101,9 +101,9 @@ test('the bus drives on along its road between two reports, and never backs up f
   bus.at += 30_000;
   const answer = page.waitForResponse('**/v1/live?**');
   await page.clock.fastForward(30_000); await answer;
-  await expect(screen.locator('.follow-map')).toContainText('Dale’s estimate between reports');
+  await expect(screen.locator('.follow-map')).toContainText('Dale!’s estimate between reports');
   await page.clock.fastForward(2_000);
-  await expect(screen.locator('.follow-map')).toContainText('Dale’s estimate between reports');
+  await expect(screen.locator('.follow-map')).toContainText('Dale!’s estimate between reports');
 });
 
 test('asks again after 10 seconds until a second report gives the bus a speed, then every 30', async ({ page }) => {

@@ -163,7 +163,7 @@ test('a pass worked out from GPS is not credited to the earlier report of the bu
   [gps, down] = ['past', false];
   await page.clock.fastForward(31_000);
   await expect(dialog.locator('.chase-drive-problem')).toContainText('The bus has passed this stop.');
-  await expect(dialog).toContainText(/Dale’s estimate from NJ Transit GPS · \d+ sec ago/);
+  await expect(dialog).toContainText(/Dale!’s estimate from NJ Transit GPS · \d+ sec ago/);
 });
 
 test('a skipped stop keeps its source and age after the live answers stop', async ({ page }) => {
@@ -220,10 +220,10 @@ test('names a lost location, and says aloud that the bus has passed even with no
   const dialog = page.getByRole('dialog', { name: /Oak St/ });
   await expect(dialog.locator('.chase-drive-minutes')).toBeVisible();
   await page.evaluate(() => Reflect.get(window, 'chaseTest').fail(1));
-  await expect(dialog.locator('.chase-drive-problem')).toContainText('Location is off for Dale in your phone settings.');
+  await expect(dialog.locator('.chase-drive-problem')).toContainText('Location is off for Dale! in your phone settings.');
   await expect(dialog).not.toContainText('Waiting for your location');
   const said = async () => (await speechState(page)).lines.map(line => line.text);
-  await expect.poll(said).toEqual([expect.stringMatching(/to spare/), expect.stringMatching(/^Tracking lost\. Location is off for Dale/)]);
+  await expect.poll(said).toEqual([expect.stringMatching(/to spare/), expect.stringMatching(/^Tracking lost\. Location is off for Dale!/)]);
   stopIndex = 3;
   await page.clock.fastForward(31_000);
   await expect(dialog.locator('.chase-drive-problem')).toContainText('The bus has passed this stop.');
@@ -242,7 +242,7 @@ test('says aloud that the bus stopped reporting while the phone has no location 
   const dialog = page.getByRole('dialog', { name: /Oak St/ });
   await expect(dialog.locator('.chase-drive-minutes')).toBeVisible();
   await page.evaluate(() => Reflect.get(window, 'chaseTest').fail(1));
-  await expect(dialog.locator('.chase-drive-problem')).toContainText('Location is off for Dale in your phone settings.');
+  await expect(dialog.locator('.chase-drive-problem')).toContainText('Location is off for Dale! in your phone settings.');
   down = true;
   await page.clock.fastForward(180_000);
   await expect(dialog.locator('.chase-drive-problem')).toHaveText('Bus not reporting');

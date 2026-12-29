@@ -98,7 +98,7 @@ for (const denied of [true, false]) {
     const screen = await follow(page, 'en', { accuracy: 101, denied });
     await screen.getByRole('button', { name: 'Intercept', exact: true }).click();
     await expect(screen.locator('.chase-card')).toContainText(denied
-      ? 'Location is off for Dale in your phone settings.' : "Your location isn't exact enough yet.");
+      ? 'Location is off for Dale! in your phone settings.' : "Your location isn't exact enough yet.");
     await expect(screen.locator('.chase-stop-toggle')).toHaveCount(0);
     if (denied) {
       await screen.locator('.chase-card').getByRole('button', { name: 'Try again' }).click();

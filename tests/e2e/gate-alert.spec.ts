@@ -187,7 +187,7 @@ test('losing a gate clears the banner and a reappearing gate stays quiet', async
   await state.poll([gate212]);
   await expect(banner(page)).toBeVisible();
   await state.poll([]);
-  await expect(followedGate(page).locator('p')).toHaveText(['Last seen: gate 212, door 1', "Dale can't confirm it now, so check the terminal screens."]);
+  await expect(followedGate(page).locator('p')).toHaveText(['Last seen: gate 212, door 1', "Dale! can't confirm it now, so check the terminal screens."]);
   await expect(banner(page)).toHaveCount(0);
   await state.poll([gate212]);
   await expect(followedGate(page).locator('.gate-big')).toHaveText('Gate 212, door 1');
@@ -269,7 +269,7 @@ for (const failure of ['failure', 'unavailable'] as const) {
     await follow(page);
     await expect(followedGate(page)).toHaveText('Checking for a gate…');
     await page.clock.runFor(10_000);
-    await expect(followedGate(page)).toHaveText("Gate information isn't loading right now. Dale keeps trying.");
+    await expect(followedGate(page)).toHaveText("Gate information isn't loading right now. Dale! keeps trying.");
     await expect(banner(page)).toHaveCount(0);
     await state.poll([gate212]);
     await expect(followedGate(page).locator('.gate-big')).toHaveText('Gate 212, door 1');

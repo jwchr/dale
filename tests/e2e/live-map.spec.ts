@@ -13,8 +13,8 @@ const fleet: FleetPacket = {
   ],
 };
 const copy = {
-  en: { open: 'Map', title: 'Live map', nj: 'All NJ', count: /2 buses and 1 light rail car live · NJ Transit · newest\s6:58 PM\. Dots keep moving between reports; that part is an estimate\./ },
-  es: { open: 'Mapa', title: 'Mapa en vivo', nj: 'Todo NJ', count: /2 autobuses y 1 vagón de tren ligero en vivo · NJ Transit · más reciente\s6:58\s*p\.\s*m\. Los puntos se siguen moviendo entre reportes; ese movimiento es una estimación\./ },
+  en: { open: 'Map', title: 'Live map', nj: 'All NJ', count: /2 buses and 1 light rail car live · NJ Transit · newest\s6:58 PM\. Movement between reports is an estimate\./ },
+  es: { open: 'Mapa', title: 'Mapa en vivo', nj: 'Todo NJ', count: /2 autobuses y 1 vagón de tren ligero en vivo · NJ Transit · más reciente\s6:58\s*p\.\s*m\. El movimiento entre reportes es una estimación\./ },
 };
 
 test.use({ serviceWorkers: 'block' });
@@ -222,4 +222,39 @@ test('buses keep driving on a phone set to less motion', async ({ page }) => {
     const next = await page.screenshot({ clip: mid });
     expect(next.equals(last), `picture ${i + 1} is the same as the one before`).toBe(false); last = next;
   }
+});
+
+// The badge used to come back onto the front of the followed bus once the last map tile had arrived.
+test('the round badge stays off the followed bus when the map finishes loading after the tap', async ({ page }) => {
+  let open!: () => void; const held = new Promise<void>(resolve => { open = resolve; });
+  await page.route(url => url.pathname.endsWith('.pmtiles'), async route => { await held; await route.fallback(); });
+  await followMiddleBus(page);
+  const canvas = page.getByRole('region', { name: 'Live map' });
+  await expect(canvas).toHaveAttribute('data-badge-aside', 'mock-mid');
+  open();
+  await page.waitForLoadState('networkidle'); await page.waitForTimeout(1500);
+  await expect(canvas).toHaveAttribute('data-badge-aside', 'mock-mid');
+});
+
+test('the live map fills the screen with the wordmark in its top left corner, and Back leaves it (D140)', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openMap(page, 'en', 200);
+  const box = (await page.getByRole('region', { name: 'Live map' }).boundingBox())!;
+  expect([box.x, box.y, box.width, box.height]).toEqual([0, 0, 390, 844]);
+  const mark = page.getByRole('img', { name: 'Dale!', exact: true }), back = page.getByRole('button', { name: strings.en.back, exact: true });
+  const at = (await mark.boundingBox())!;
+  expect(at.x).toBeLessThan(30); expect(at.y).toBeLessThan(30);
+  await expect(page.getByRole('navigation')).toHaveCount(0);
+  await expect(page.locator('.beta-pill')).toBeInViewport({ ratio: 1 });
+  // Enlarged text: nothing leaves the screen and nothing covers the buttons.
+  for (const size of ['100%', '200%']) {
+    await page.addStyleTag({ content: `html { font-size: ${size} !important; }` });
+    for (const button of [back, page.getByRole('button', { name: 'All NJ' }), page.getByRole('button', { name: 'Zoom in' }), page.getByRole('button', { name: 'Zoom out' })]) {
+      await expect(button).toBeInViewport({ ratio: 1 }); await button.click({ trial: true });
+    }
+    expect(await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight])).toEqual([390, 844]);
+  }
+  await back.click();
+  await expect(page.getByRole('button', { name: 'Map', exact: true })).toBeVisible();
+  await expect(page.getByRole('navigation')).toBeVisible();
 });
