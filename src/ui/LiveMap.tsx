@@ -285,6 +285,7 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
         const [{ openEarth }, { createEarthScene }] = await Promise.all([import('../earth/opening'), import('../earth/earthScene')]);
         // Someone who left meanwhile must not spend one of the month's openings.
         const opening = over || !earthAsked ? undefined : await openEarth(api, me.key);
+        if (!opening) earthAsked = false; // a weak signal or a full day: the next bus tapped asks again
         if (!opening || over || !earthAsked || earth || !m.getLayer('fleet-shadows')) return;
         const scene = createEarthScene({ map: m, api, opening, onCredits: setCredits, onFailed: () => setTimeout(closeEarth),
           onShown: () => { m.getContainer().dataset.earth = 'shown'; setTimeout(() => { if (earth) flatMap(false); }); } });

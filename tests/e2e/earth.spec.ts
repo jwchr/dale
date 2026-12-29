@@ -135,3 +135,16 @@ test('a bus that starts on another route gets its new sign in Google\'s scene', 
   await expect(picked).toHaveText(/^Bus 190 /, { timeout: 40_000 });
   await expect.poll(inRouteColor, { timeout: 10_000 }).toBeGreaterThan(300);
 });
+
+test('after a failed opening, the next tap on a bus asks again', async ({ page }) => {
+  const answer: { root?: number } = { root: 503 }, { asked, map, canvas, follow } = await openMap(page, { answer });
+  await follow();
+  await expect.poll(() => asked.roots).toBe(1);
+  delete answer.root;
+  await expect(async () => {
+    const { width, height } = (await canvas.boundingBox())!;
+    await canvas.click({ position: { x: width / 2 - 20, y: height / 2 + 10 } });
+    await expect.poll(() => asked.roots, { timeout: 1500 }).toBe(2);
+  }).toPass({ timeout: 20_000 });
+  await expect(map).toHaveAttribute('data-earth', 'shown', { timeout: 40_000 });
+});
