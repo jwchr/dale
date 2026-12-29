@@ -502,6 +502,31 @@ test('nothing typed or tapped while an answer is on its way is lost or undoes so
   expect(changes.slice(1).map(change => 'off' in change && change.off)).toEqual([true, false]);
 });
 
+test('a tap on Remove these hours during a save that fails never moves the keyboard later', async ({ page }) => {
+  const { reply } = await openCharge(page);
+  let answer = () => {};
+  const held = new Promise<void>(go => { answer = go; });
+  await page.route(api + '/v1/chargers/change', async route => { await held; await route.fallback(); });
+  reply.change = 503;
+  const card = cards(page).filter({ hasText: 'Placeholder' }), box = card.getByRole('textbox').first();
+  await card.locator('summary').click();
+  await card.getByRole('button', { name: s.editPrice }).click();
+  await box.fill('0.33');
+  await card.getByLabel(`${s.electricity} ${s.from}`, { exact: true }).fill('08:00');
+  await card.getByLabel(`${s.electricity} ${s.to}`, { exact: true }).fill('12:00');
+  await card.getByRole('button', { name: s.addHours }).first().click();
+  await card.getByLabel(s.price(`${s.electricity} 2`), { exact: true }).fill('0.44');
+  await card.getByLabel(`${s.electricity} 2 ${s.to}`, { exact: true }).fill('20:00');
+  await card.getByRole('button', { name: s.save, exact: true }).click();
+  await card.getByRole('button', { name: s.less(`${s.electricity} 2`) }).click();
+  answer();
+  await expect(card.getByText(s.failedSave)).toBeVisible();
+  await expect(box).toHaveValue('0.33');
+  await box.fill('0.34');
+  await expect(box).toHaveValue('0.34');
+  await expect(box).toBeFocused();
+});
+
 test('leaving Charge while signing in still ends signed in', async ({ page }) => {
   let answer = () => {};
   const held = new Promise<void>(go => { answer = go; }), { signs } = await openCharge(page, { as: 'ask' });

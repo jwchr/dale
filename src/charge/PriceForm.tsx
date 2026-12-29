@@ -25,7 +25,7 @@ export function PriceForm({ station, yours, save, beside }: { station: Charger; 
   useEffect(() => { if (open !== was.current) { if (open) focus('power-0-rate'); else opener.current?.focus(); } was.current = open; }, [open]);
   useEffect(() => { if (next.current) focus(next.current); next.current = undefined; }, [text]);
   // What is on its way stays as it is: the form closes on it. Boxes keep the keyboard, which turning them off would lose.
-  const setText = (next: Text) => { if (!saving) setAll(next); };
+  const setText = (to: Text) => { if (saving) next.current = undefined; else setAll(to); };
   const start = () => { setAll(textOf(yours)); setSaid(''); setOpen(true); };
   const close = (why: string) => { setSaid(why); setWrong(undefined); setOpen(false); };
   const done = async (price: Typed | undefined) => {
