@@ -27,10 +27,17 @@
 .charge-cost strong { font-size: 1.25rem; font-weight: 850; letter-spacing: -.02em; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .charge-cost strong[data-none='true'] { font-size: .95rem; font-weight: 500; color: var(--muted); }
 .charge-list summary b { font-size: .95rem; font-weight: 700; color: var(--text); }
-.charge-note { grid-column: 1 / -1; }
-.charge-old { grid-column: 1 / -1; justify-self: start; padding: 1px 8px; border-radius: 6px; background: #b34700; color: #fff; font-size: .8rem; font-weight: 750; }
+.charge-note { grid-column: 1 / -1; font-size: .8125rem; letter-spacing: -.01em; }
+.charge-updated[data-old='true'] { color: var(--alert); }
 .charge-cost strong[data-old='true'] { color: var(--muted); }
-.charge-live { display: flex; align-items: center; min-block-size: 44px; font-size: .92rem; font-weight: 700; color: var(--brand-text); }
+.charge-lines { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0 0 12px; font-size: .92rem; }
+.charge-lines dt { color: var(--muted); }
+.charge-lines dd { margin: 0; font-weight: 650; overflow-wrap: anywhere; }
+/* What a rider can do with a place, under Details. Small to look at; the clear edge around each keeps it easy to tap. */
+.charge-acts { display: flex; flex-wrap: wrap; gap: 16px 8px; margin-block: 8px 16px; }
+.charge-tab .charge-pill { position: relative; display: inline-flex; align-items: center; flex: none; max-inline-size: 100%; min-block-size: 28px; margin: 0; padding: 3px 11px; border: 0; border-radius: 14px; box-shadow: none; background: #0057a8; color: #fff; font-size: .8125rem; font-weight: 650; line-height: 1.2; text-align: start; text-decoration: none; }
+.charge-tab .charge-pill::after { content: ''; position: absolute; inset: -8px 0; }
+.charge-tab .charge-pill[aria-disabled='true'] { opacity: .5; }
 /* Places marked as not available: the line left where a card was, and the list of them under the gear. */
 .charge-list .charge-gone, .charge-offs li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; font-size: .92rem; overflow-wrap: anywhere; }
 .charge-gone p { flex: 1 1 10rem; }
@@ -38,17 +45,35 @@
 .charge-settings .charge-offs h2 { margin: 6px 0 0; font-size: 1rem; font-weight: 650; }
 .charge-offs ul { list-style: none; margin: 0; padding: 0; }
 .charge-offs li { padding-block: 4px; }
-/* Typing in a price you saw: a quiet line until it is tapped. */
-.charge-enter { min-block-size: 44px; padding: 0; border: 0; background: none; box-shadow: none; font-size: .92rem; font-weight: 700; color: var(--brand-text); text-align: start; }
-.charge-mine { padding-block: 8px 12px; font-size: .92rem; }
+/* Typing in a price you saw. */
+.charge-mine { padding-block: 4px 12px; font-size: .92rem; }
 .charge-mine fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
-.charge-mine legend { padding: 0; font-weight: 650; }
+.charge-mine fieldset + fieldset { margin-block-start: 14px; padding-block-start: 12px; border-block-start: 1px solid var(--line); }
+.charge-mine legend { padding: 0; font-weight: 750; }
+.charge-mine fieldset + fieldset legend { float: inline-start; inline-size: 100%; }
+.charge-mine fieldset + fieldset legend + * { clear: both; }
 .charge-mine label { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-block-start: 6px; }
 .charge-mine input { inline-size: 6rem; min-block-size: 44px; padding: 4px 10px; border: 1.5px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; font-size: max(16px, 1rem); }
-.charge-mine input[aria-invalid='true'] { border-color: #b34700; }
-.charge-mine div { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 10px; }
-.charge-mine button { flex: 1 1 5rem; min-block-size: 44px; padding: 6px 8px; font-size: .95rem; font-weight: 700; border-radius: 10px; box-shadow: none; }
-.charge-mine .charge-save { background: var(--brand); color: var(--brand-ink); border-color: var(--brand); }
+.charge-mine input[aria-invalid='true'] { border-color: var(--alert); }
+.charge-mine small { display: block; margin-block-start: 6px; font-size: .8rem; color: var(--muted); }
+.charge-mine .charge-pill { margin-block: 14px 8px; }
+.charge-row .charge-pill { margin-block: 8px; }
+.charge-row + .charge-row { margin-block-start: 10px; padding-block-start: 8px; border-block-start: 1px dashed var(--line); }
+.charge-amount { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; }
+.charge-amount > label { margin: 0; }
+.charge-units { display: grid; grid-template-columns: repeat(2, max-content); gap: 0 16px; }
+.charge-units label { flex-wrap: nowrap; gap: 6px; min-block-size: 38px; margin: 0; }
+.charge-mine input[type='radio'] { flex: none; inline-size: 20px; block-size: 20px; min-block-size: 0; margin: 0; padding: 0; accent-color: var(--brand); }
+.charge-hours { display: flex; gap: 8px; margin-block: 6px 8px; }
+.charge-hours label { flex: 1 1 0; min-inline-size: 0; flex-wrap: nowrap; gap: 5px; margin: 0; }
+.charge-hours input { flex: 1 1 0; inline-size: 0; min-inline-size: 0; padding-inline: 6px; }
+.charge-hours input::-webkit-calendar-picker-indicator { margin-inline-start: 0; }
+.charge-ends { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 14px; }
+.charge-ends button { flex: 1 1 5rem; min-block-size: 44px; padding: 6px 8px; font-size: .95rem; font-weight: 700; border-radius: 10px; box-shadow: none; }
+.charge-ends .charge-save, .charge-who .charge-save { background: var(--brand); color: var(--brand-ink); border-color: var(--brand); }
+/* Signing in, or going on as a guest. */
+.charge-tab > .charge-who { display: grid; gap: 10px; margin-block-start: 10px; }
+.charge-who button { font-weight: 700; }
 .charge-list details .charge-told { color: var(--text); font-weight: 650; }
 .charge-list details .charge-told:empty { margin: 0; }
 .charge-open { flex: none; font-weight: 700; color: var(--brand-text); }
@@ -77,3 +102,19 @@
 .charge-credits a { color: var(--brand-text); }
 .charge-settings button, .charge-said button { font-weight: 700; }
 .charge-said button { inline-size: 100%; margin-block-start: 8px; }
+@container charge (inline-size < 22rem) {
+  .charge-hours input::-webkit-calendar-picker-indicator { display: none; }
+  .charge-amount, .charge-units { column-gap: 8px; }
+  .charge-hours { gap: 4px; }
+  .charge-hours label { gap: 3px; }
+  .charge-hours input { padding-inline: 2px; letter-spacing: -.02em; }
+  .charge-tab .charge-pill { padding-inline: 7px; font-size: .75rem; letter-spacing: -.015em; }
+  .charge-acts { column-gap: 6px; }
+}
+@container charge (inline-size < 16rem) {
+  .charge-lines { grid-template-columns: 1fr; gap: 0; }
+  .charge-lines dd { margin-block-end: 8px; }
+  .charge-hours { flex-wrap: wrap; }
+  .charge-hours label { flex: 1 1 100%; }
+  .charge-units { grid-template-columns: 1fr; }
+}

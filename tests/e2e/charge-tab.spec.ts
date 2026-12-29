@@ -1,10 +1,11 @@
 import AxeBuilder from '@axe-core/playwright';
 import { devices, expect, test, type Page } from '@playwright/test';
 import { chargeStrings as s } from '../../src/charge/chargeStrings';
-import type { Charger, ChargerQuery } from '../../src/domain/chargers';
+import type { Charger, ChargerChange, ChargerQuery, SeenPrice } from '../../src/domain/chargers';
 import { strings } from '../../src/ui/i18n';
 import { charger, LIST_AT } from '../helpers/chargers';
 
+const KEY = 'k'.repeat(43), NEW_KEY = 'n'.repeat(43), CODE = 'c'.repeat(43);
 const api = 'https://dale-live.test.workers.dev', cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
 const here = { latitude: 40.9012, longitude: -74.0523 };
 /** Made-up stations around a made-up spot, a fifth of a mile apart. */
@@ -16,16 +17,46 @@ const named: Charger[] = [
 ];
 test.use({ ...devices['Pixel 7'], viewport: { width: 390, height: 820 }, serviceWorkers: 'block' });
 
-async function openCharge(page: Page, { rows = named as Charger[], status = 200, phone = true, theme = 'light', tap = true, roads = 200 } = {}) {
-  const asked: ChargerQuery[] = [], routed: { origin: unknown }[] = [], reply = { status, roads };
+async function openCharge(page: Page, { rows = named as Charger[], status = 200, phone = true, theme = 'light', tap = true, roads = 200, as = 'member' as 'member' | 'guest' | 'ask', at = '/?printed=1&now=2026-12-28T07:00' } = {}) {
+  const asked: ChargerQuery[] = [], routed: { origin: unknown }[] = [], reply = { status, roads, change: 200, keys: [KEY], gone: [] as string[] };
+  // The one shared list, as Dale Drive keeps it.
+  const changes: ChargerChange[] = [], mine: Record<string, SeenPrice> = {}, off = new Set<string>();
   if (phone) { await page.context().grantPermissions(['geolocation']); await page.context().setGeolocation({ ...here, accuracy: 10 }); }
   await page.addInitScript(theme => localStorage.setItem('arriba.settings.v1', JSON.stringify({ skin: 'household', lang: 'en', theme })), theme);
+  await page.addInitScript(([as, key]) => { if (sessionStorage.getItem('who')) return; sessionStorage.setItem('who', '1'); if (as === 'member') localStorage.setItem('dale.charge.key.v1', key!); if (as === 'guest') localStorage.setItem('dale.charge.guest.v1', '1'); }, [as, KEY]);
   await page.route(api + '/**', route => route.fulfill({ status: 503, headers: cors, json: {} }));
   await page.route(api + '/v1/chargers', route => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ headers: cors });
-    asked.push(route.request().postDataJSON() as ChargerQuery);
-    return route.fulfill({ status: reply.status, headers: cors, json: { at: LIST_AT, rows } });
+    const { key, ...query } = route.request().postDataJSON() as ChargerQuery, signedIn = reply.keys.includes(key!);
+    asked.push(query);
+    return route.fulfill({ status: reply.status, headers: cors, json: { at: LIST_AT, signedIn, rows: rows.filter(({ id }) => !signedIn || !off.has(id)).map(row => signedIn && mine[row.id] ? { ...row, mine: mine[row.id] } : row), off: signedIn ? rows.filter(({ id }) => off.has(id)).map(row => ({ id: row.id, name: `${row.company}, ${row.street}, ${row.city}` })) : [] } });
   });
+  await page.route(api + '/v1/chargers/change', route => {
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ headers: cors });
+    const change = route.request().postDataJSON() as ChargerChange;
+    changes.push(change);
+    if (reply.change !== 200) return route.fulfill({ status: reply.change, headers: cors, json: {} });
+    if (!reply.keys.includes(change.key)) return route.fulfill({ headers: cors, json: { ok: false, why: 'key' } });
+    if (reply.gone.includes(change.id)) return route.fulfill({ headers: cors, json: { ok: false, why: 'gone' } });
+    if ('off' in change) { if (change.off) off.add(change.id); else off.delete(change.id); return route.fulfill({ headers: cors, json: { ok: true } }); }
+    if (change.price === null) { delete mine[change.id]; return route.fulfill({ headers: cors, json: { ok: true } }); }
+    const { id, price, at = Date.parse('2026-12-28T17:00:00Z') } = change;
+    mine[id] = { ...price, at };
+    return route.fulfill({ headers: cors, json: { ok: true, mine: mine[id] } });
+  });
+  const signs: unknown[] = [];
+  await page.route(api + '/v1/chargers/sign-*', route => {
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ headers: cors });
+    const body = route.request().postDataJSON() as { code?: string };
+    signs.push(body);
+    if (body.code === undefined) return route.fulfill({ headers: cors, json: { ok: true } });
+    if (body.code !== CODE) return route.fulfill({ headers: cors, json: { ok: false } });
+    reply.keys.push(NEW_KEY);
+    return route.fulfill({ headers: cors, json: { ok: true, key: NEW_KEY } });
+  });
+  // Google's sign-in, or rather Dale Drive's page behind it.
+  const proofs: string[] = [];
+  await page.route('https://drive.jeffchristman.com/dale?*', route => { proofs.push(new URL(route.request().url()).searchParams.get('proof')!); return route.fulfill({ contentType: 'text/html', body: '<h1>Pretend sign-in</h1>' }); });
   await page.route(api + '/v1/road-times', route => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ headers: cors });
     const { origin, stops } = route.request().postDataJSON() as { origin: unknown; stops: { id: string }[] };
@@ -35,10 +66,11 @@ async function openCharge(page: Page, { rows = named as Charger[], status = 200,
   });
   // The road map on the phone: missing, so every drive comes from the made-up road service above.
   await page.route('**/data/roads.dat*', route => route.fulfill({ status: 404 }));
-  await page.goto('/?printed=1&now=2026-12-28T07:00');
+  await page.goto(at);
   if (tap) await page.getByRole('navigation', { name: strings.en.journey.compare }).getByRole('button', { name: 'Charge', exact: true }).click();
-  return { asked, routed, reply };
+  return { asked, routed, reply, changes, mine, signs, proofs };
 }
+const openAgain = async (page: Page) => { await page.reload(); await page.getByRole('navigation', { name: strings.en.journey.compare }).getByRole('button', { name: 'Charge', exact: true }).click(); };
 const cards = (page: Page) => page.locator('.charge-list > li'), companies = (page: Page) => cards(page).locator('h2').allTextContents();
 
 test('starts from the phone, cheapest right now first, with the drive on every card', async ({ page }) => {
@@ -49,8 +81,8 @@ test('starts from the phone, cheapest right now first, with the drive on every c
   expect(routed).toEqual([{ origin: { lat: 40.901, lon: -74.052 } }]);
   expect(await companies(page)).toEqual(['Example Charge', 'Sample Power', 'Placeholder Electric Vehicle Network']);
   await expect(cards(page).first()).toContainText('$0.31/kWh now');
-  await expect(cards(page).first()).toContainText('$0.52 from 4 PM');
-  await expect(cards(page).nth(1)).toContainText('$0.45–$0.60/kWh');
+  await expect(cards(page).first().locator('.charge-note')).toHaveText('4 chargers / 150 kW max / Updated Dec 20');
+  await expect(cards(page).nth(1)).toContainText('~$0.47–$0.62/kWh');
   await expect(cards(page).nth(1).locator('summary')).toContainText(/\d\.\d mi/);
   // The price, the miles and Details share one line, even with a price range.
   for (const card of await cards(page).all()) {
@@ -84,19 +116,25 @@ test('an old price is marked on the card, and ChargePoint and Tesla cards link t
     charger(2, { company: 'Example Charge', lat: 40.93, lon: -74.05, price: 0.5 }),
     charger(3, { company: 'Tesla', lat: 40.870689, lon: -74.004883, price: 0.48 }),
   ] });
-  const live = s.live('ChargePoint');
+  const live = s.liveAt('ChargePoint');
   const old = cards(page).first(), recent = cards(page).filter({ hasText: 'Example Charge' });
-  await expect(old.locator('summary')).toContainText('Price is 7 months old');
-  await expect(recent).not.toContainText('old');
+  const date = old.getByText('Updated May 13, 2026');
+  await expect(date).toBeVisible();
+  // Red, with no box around it. A recent one is the color of the words beside it.
+  const look = (card: typeof old) => card.locator('.charge-updated').evaluate(el => { const own = getComputedStyle(el), line = getComputedStyle(el.parentElement!); return [own.color === line.color, own.backgroundColor]; });
+  expect([await look(old), await look(recent)]).toEqual([[false, 'rgba(0, 0, 0, 0)'], [true, 'rgba(0, 0, 0, 0)']]);
   await expect(old.getByRole('link', { name: live })).toBeHidden(); // under Details, so Send to Tesla stays the one button
   await old.locator('summary').click();
   await expect(old.getByRole('link', { name: live })).toHaveAttribute('href', 'https://driver.chargepoint.com/mapCenter/40.91/-74.05/18');
-  expect((await old.getByRole('link', { name: live }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  // Small, and side by side with Mark not available.
+  const [price, mark] = await Promise.all([old.getByRole('link', { name: live }), old.getByRole('button', { name: s.markOff })].map(async pill => (await pill.boundingBox())!));
+  expect(price!.y).toBeCloseTo(mark!.y, 0);
+  expect(price!.height).toBeLessThan(34);
   await recent.locator('summary').click();
   await expect(recent.getByRole('link')).toHaveCount(2);
   const tesla = cards(page).filter({ has: page.getByRole('heading', { name: 'Tesla', exact: true }) }); // every card says Send to Tesla
   await tesla.locator('summary').click();
-  await expect(tesla.getByRole('link', { name: s.live('Tesla') })).toHaveAttribute('href', 'https://www.tesla.com/findus?bounds=40.8737,-74.0009,40.8677,-74.0089');
+  await expect(tesla.getByRole('link', { name: s.liveAt('Tesla') })).toHaveAttribute('href', 'https://www.tesla.com/findus?bounds=40.8737,-74.0009,40.8677,-74.0089');
 });
 
 test('the gear keeps the distance and New York City, never the place', async ({ page }) => {
@@ -134,7 +172,7 @@ test('starts from Hackensack when the phone won’t say, and moves when it does'
   // The phone may repeat a place it read up to ten seconds ago; here every look is a new one.
   await page.addInitScript(() => { const watch = navigator.geolocation.watchPosition.bind(navigator.geolocation); navigator.geolocation.watchPosition = (ok, bad, options) => watch(ok, bad, { ...options, maximumAge: 0 }); });
   const { asked } = await openCharge(page, { phone: false });
-  await expect(page.getByText(`${s.off} ${s.from}`)).toBeVisible();
+  await expect(page.getByText(`${s.off} ${s.fromHackensack}`)).toBeVisible();
   await expect(cards(page).first()).toBeVisible();
   expect(asked[0]).toMatchObject({ lat: 40.887, lon: -74.041 });
   await page.context().grantPermissions(['geolocation']);
@@ -166,67 +204,96 @@ test('says when the list didn’t load, was asked too often or is empty, and tri
   await expect(page.getByText('No fast chargers within 25 miles.', { exact: true })).toBeVisible();
 });
 
-test('takes a price you saw, keeps it on this phone only, and lets you change or remove it', async ({ page }) => {
-  const sent: string[] = [];
-  page.on('request', request => sent.push(request.url() + (request.postData() ?? '')));
-  await openCharge(page);
-  const card = cards(page).filter({ hasText: 'Placeholder Electric Vehicle Network' }), field = card.getByLabel(s.perKwhLong), session = card.getByLabel(s.sessionLong), min = card.getByLabel(s.perMinuteLong), button = (name: string) => card.getByRole('button', { name, exact: true });
+test('takes a price you saw, with several by hour and its fees, into the shared list, and lets anyone signed in change or remove it', async ({ page }) => {
+  const { changes } = await openCharge(page);
+  const card = cards(page).filter({ hasText: 'Placeholder Electric Vehicle Network' }), box = (name: string) => card.getByLabel(name, { exact: true }), button = (name: string) => card.getByRole('button', { name, exact: true });
+  const field = box('Electricity price'), units = (of: string) => card.getByRole('radiogroup', { name: s.chargedPer(of), exact: true });
   await expect(card).toContainText('Price not listed');
   await card.locator('summary').click();
-  await card.getByRole('button', { name: 'Enter the price you saw' }).click();
+  await card.getByRole('button', { name: s.enterYours }).click();
   await expect(field).toBeFocused();
+  await button('Save').click();
+  await expect(card).toContainText(s.needsPower);
   await field.fill('45');
   await button('Save').click();
-  await expect(card).toContainText('Type it in dollars, like 0.45.');
-  expect((await new AxeBuilder({ page }).include('.charge-list').analyze()).violations).toEqual([]);
-  // A fee alone is no price, and the box that needs a look gets the keyboard.
-  await field.fill('');
-  await session.fill('0.99');
-  await button('Save').click();
-  await expect(card).toContainText('Type a price per kWh or per minute.');
+  await expect(card).toContainText(s.typeLike);
   await expect(field).toBeFocused();
-  await field.fill('0.23');
-  await min.fill('12');
-  await min.press('Enter');
-  await expect(min).toBeFocused();
-  await expect(min).toHaveAttribute('aria-invalid', 'true');
-  await min.fill('0.02');
-  await min.press('Enter');
-  await expect(card.locator('summary')).toContainText('~$0.27/kWh');
-  await expect(card.locator('summary')).toContainText('You saw this Dec 28 · With fees: $0.23/kWh + $0.99 session fee + $0.02/min');
-  await expect(card).toContainText('Saved on this phone.');
+  await expect(field).toHaveAttribute('aria-invalid', 'true');
+  await field.fill('0.20');
+  // A second price for the rest of the day starts where the first one ends.
+  await box('Electricity from').fill('06:00');
+  await box('Electricity to').fill('20:00');
+  await card.getByRole('button', { name: `${s.addHours}: Electricity` }).click();
+  await expect(box('Electricity 2 price')).toBeFocused();
+  await expect(box('Electricity 2 from')).toHaveValue('20:00');
+  await box('Electricity 2 price').fill('6');
+  await units('Electricity 2').getByRole('radio', { name: 'hour' }).check();
+  await expect(units('Electricity').getByRole('radio', { name: 'kWh' })).toBeChecked(); // each has its own
+  await button('Save').click();
+  await expect(card).toContainText(s.bothTimes);
+  await expect(box('Electricity 2 to')).toBeFocused();
+  await box('Electricity 2 to').fill('07:00');
+  await button('Save').click();
+  await expect(card).toContainText(s.overlaps);
+  await box('Electricity 2 to').fill('06:00');
+  await box(`${s.connection} ${s.flatFee}`).fill('0.99');
+  await box('Session fee price').fill('0.02');
+  expect((await new AxeBuilder({ page }).include('.charge-list').analyze()).violations).toEqual([]);
+  await button('Save').click();
+  await expect(card).toContainText(s.saved);
+  await expect(card.locator('summary')).toContainText('~$0.24/kWh');
+  await expect(card.locator('summary')).toContainText('Updated Dec 28 (manual)');
+  await expect(card.locator('.charge-lines')).toHaveText('Electricity$0.20/kWh, 6 AM to 8 PM; $6.00/hour, 8 PM to 6 AMConnection fee$0.99Session fee$0.02/min');
+  const saved = { power: [{ rate: 0.2, unit: 'kWh', hours: ['06:00', '20:00'] }, { rate: 6, unit: 'hour', hours: ['20:00', '06:00'] }], session: [{ rate: 0.02, unit: 'min' }], connect: 0.99 };
+  expect(changes).toEqual([{ key: KEY, id: 'made-up-3', price: saved }]);
   expect((await companies(page)).at(-1)).toBe('Placeholder Electric Vehicle Network'); // it stays put, still open
-  await expect(card.getByRole('button', { name: 'Change your price' })).toBeFocused();
-  // The next list puts it where it belongs, and it is still there after Dale opens again.
-  await page.reload();
-  await page.getByRole('navigation', { name: strings.en.journey.compare }).getByRole('button', { name: 'Charge', exact: true }).click();
+  await expect(card.getByRole('button', { name: s.changeYours })).toBeFocused();
+  // The next list puts it where it belongs, for everyone signed in.
+  await openAgain(page);
   await expect(cards(page).first()).toContainText('Placeholder Electric Vehicle Network');
   await card.locator('summary').click();
-  await card.getByRole('button', { name: 'Change your price' }).click();
-  await expect(field).toHaveValue('0.23');
-  await expect(session).toHaveValue('0.99');
-  await expect(min).toHaveValue('0.02');
+  await card.getByRole('button', { name: s.changeYours }).click();
+  await expect(field).toHaveValue('0.20');
+  await expect(box('Electricity 2 price')).toHaveValue('6.00');
+  await expect(units('Electricity 2').getByRole('radio', { name: 'hour' })).toBeChecked();
+  await card.getByRole('button', { name: s.less('Electricity'), exact: true }).click();
+  await expect(field).toHaveValue('6.00'); // the second moved up, whole
+  await expect(box('Electricity from')).toHaveValue('20:00');
+  await expect(card.getByRole('button', { name: `${s.addHours}: Electricity` })).toBeFocused();
   await button('Remove').click();
   await expect(card.locator('summary')).toContainText('Price not listed');
-  expect(sent.filter(what => /0\.23|made-up-3/.test(what))).toEqual([]);
+  await expect(card).toContainText(s.removed);
 });
 
-test('takes a place that isn’t available off the list, on this phone only, and puts it back', async ({ page }) => {
-  const sent: string[] = [];
-  page.on('request', request => sent.push(request.url() + (request.postData() ?? '')));
+test('a price that doesn’t save says so and keeps what was typed', async ({ page }) => {
+  const { reply } = await openCharge(page);
+  const card = cards(page).first(), field = card.getByLabel('Electricity price', { exact: true }), save = card.getByRole('button', { name: s.save, exact: true });
+  await card.locator('summary').click();
+  await card.getByRole('button', { name: s.enterYours }).click();
+  await field.fill('0.23');
+  for (const [status, words] of [[503, s.failedSave], [429, s.busySave]] as const) {
+    reply.change = status;
+    await save.click();
+    await expect(card).toContainText(words);
+    await expect(field).toHaveValue('0.23');
+  }
+  await expect(card.locator('summary')).toContainText('$0.31/kWh now');
+});
+
+test('takes a place that isn’t available off the list for everyone, and puts it back', async ({ page }) => {
   await openCharge(page);
   const name = 'Placeholder Electric Vehicle Network', card = cards(page).filter({ hasText: name });
   const mark = async () => { await card.locator('summary').click(); await card.getByRole('button', { name: s.markOff }).click(); };
   await mark();
   // A slip of the thumb is one tap to undo, right where the card was.
-  await expect(card).toContainText('is off your list.');
+  await expect(card).toContainText('is off the list for everyone.');
   await expect(card.getByRole('button', { name: s.putBack })).toBeFocused();
   expect((await new AxeBuilder({ page }).include('.charge-list').analyze()).violations).toEqual([]);
   await card.getByRole('button', { name: s.putBack }).click();
   await expect(card.locator('summary')).toContainText('Price not listed');
   await mark();
-  await page.reload();
-  await page.getByRole('navigation', { name: strings.en.journey.compare }).getByRole('button', { name: 'Charge', exact: true }).click();
+  await expect(card).toContainText('is off the list for everyone.');
+  await openAgain(page);
   await expect(cards(page)).toHaveCount(named.length - 1);
   await expect(card).toHaveCount(0);
   await page.locator('.charge-gear').click();
@@ -235,7 +302,131 @@ test('takes a place that isn’t available off the list, on this phone only, and
   await page.locator('.charge-offs').getByRole('button', { name: s.putBack }).click();
   await expect(card).toHaveCount(1);
   await expect(page.locator('.charge-offs')).toHaveCount(0);
-  expect(sent.filter(what => /made-up-3/.test(what))).toEqual([]);
+});
+
+/** What a phone kept to itself before there was one list, put there once. */
+const seed = (page: Page, prices: object, off: object) => page.addInitScript(([prices, off]) => { if (localStorage.getItem('seeded')) return; localStorage.setItem('seeded', '1'); localStorage.setItem('dale.charge.seen.v1', prices!); localStorage.setItem('dale.charge.off.v1', off!); }, [JSON.stringify(prices), JSON.stringify(off)]);
+
+test('offers what this phone kept to itself before to the shared list, and lets go only of what the list took', async ({ page }) => {
+  const at = Date.parse('2026-12-27T15:00:00Z');
+  await seed(page, { 'made-up-3': { price: 0.2, per: 'kWh', at }, 'made-up-9': { price: 0.3, per: 'kWh', at } }, { 'made-up-1': 'Sample Power' });
+  const { changes, reply } = await openCharge(page);
+  reply.gone.push('made-up-9'); // not in the list today
+  await expect(page.getByText(s.leftover(3))).toBeVisible();
+  await expect(cards(page)).toHaveCount(3); // one list: nothing of its own shows
+  await page.getByRole('button', { name: s.share }).click();
+  await expect(cards(page)).toHaveCount(2);
+  await expect(cards(page).first()).toContainText('$0.20/kWh');
+  await expect(page.getByText(`${s.leftover(1)} ${s.gone}`)).toBeVisible();
+  const kwh = (rate: number) => ({ price: { power: [{ rate, unit: 'kWh' }] }, at });
+  expect(changes).toEqual([{ key: KEY, id: 'made-up-3', ...kwh(0.2) }, { key: KEY, id: 'made-up-9', ...kwh(0.3) }, { key: KEY, id: 'made-up-1', off: true }]);
+  // Back in the list another day, it is taken too.
+  reply.gone = [];
+  await openAgain(page);
+  await expect(page.getByText(s.leftover(1))).toBeVisible();
+  await page.getByRole('button', { name: s.share }).click();
+  await expect(page.getByRole('button', { name: s.share })).toHaveCount(0);
+});
+
+test('sharing stops when it is too much at once, and keeps the rest for later', async ({ page }) => {
+  const at = Date.parse('2026-12-27T15:00:00Z');
+  await seed(page, Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`made-up-${i + 1}`, { price: 0.2, per: 'kWh', at }])), {});
+  const { changes, reply } = await openCharge(page, { rows: stations(12) });
+  await page.route(api + '/v1/chargers/change', route => { if (changes.length === 10) reply.change = 429; return route.fallback(); });
+  await page.getByRole('button', { name: s.share }).click();
+  await expect(page.getByText(`${s.leftover(2)} ${s.busySave}`)).toBeVisible();
+  expect(changes).toHaveLength(11); // the last one was refused, and nothing more was sent
+  reply.change = 200; changes.length = 0;
+  await openAgain(page);
+  await page.getByRole('button', { name: s.share }).click();
+  await expect(page.getByRole('button', { name: s.share })).toHaveCount(0);
+  expect(changes.map(({ id }) => id)).toEqual(['made-up-11', 'made-up-12']);
+});
+
+test('a ChargePoint account halves its fee on every card, on this phone', async ({ page }) => {
+  await openCharge(page, { rows: [charger(1, { company: 'ChargePoint', lat: 40.91, lon: -74.05, price: 0.3, tags: ['$0.99 session fee'] })] });
+  const card = cards(page).first();
+  await card.locator('summary').click();
+  await expect(card.locator('.charge-lines')).toContainText('Connection fee$0.99');
+  await page.locator('.charge-gear').click();
+  await page.getByLabel(s.account).check();
+  await expect(card.locator('.charge-lines')).toContainText('Connection fee$0.49');
+  await openAgain(page);
+  await card.locator('summary').click();
+  await expect(card.locator('.charge-lines')).toContainText('Connection fee$0.49');
+  await card.getByRole('button', { name: s.enterYours }).click();
+  await expect(card.getByLabel(`${s.connection} ${s.withAccount}`)).toHaveAttribute('placeholder', '0.49');
+});
+
+test('asks first: sign in with Google, or go on as a guest, who sees public prices only', async ({ page }) => {
+  const { asked, mine, reply } = await openCharge(page, { as: 'ask' });
+  mine['made-up-3'] = { power: [{ rate: 0.11, unit: 'kWh' }], at: LIST_AT };
+  await expect(page.getByText(s.signInWhy)).toBeVisible();
+  expect((await new AxeBuilder({ page }).include('.charge-tab').analyze()).violations).toEqual([]);
+  expect(asked).toEqual([]); // nothing is asked, nor the phone's place, until there is an answer
+  await page.getByRole('button', { name: s.guest }).click();
+  await expect(cards(page)).toHaveCount(3);
+  await expect(page.locator('.charge-list')).not.toContainText('$0.11');
+  await cards(page).first().locator('summary').click();
+  await expect(page.getByRole('button', { name: s.enterYours })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: s.markOff })).toHaveCount(0);
+  // Remembered, and changed under the gear.
+  await openAgain(page);
+  await expect(cards(page)).toHaveCount(3);
+  await page.locator('.charge-gear').click();
+  await page.getByRole('button', { name: s.signIn }).click();
+  await expect(page.getByText(s.signInWhy)).toBeVisible();
+  expect(reply.keys).toEqual([KEY]);
+});
+
+test('signs in through Google and back, shows the shared prices, and signs out', async ({ page }) => {
+  const { mine, proofs, signs } = await openCharge(page, { as: 'ask' });
+  mine['made-up-3'] = { power: [{ rate: 0.11, unit: 'kWh' }], at: LIST_AT };
+  await page.getByRole('button', { name: s.signIn }).click();
+  await expect(page.getByText('Pretend sign-in')).toBeVisible();
+  expect(proofs).toHaveLength(1);
+  // The way back is Dale's front page, with the code after the #.
+  await page.goto(`/?printed=1&now=2026-12-28T07:00#charge-code=${CODE}`);
+  await expect(cards(page).first()).toContainText('$0.11/kWh');
+  expect(page.url()).not.toContain('charge-code');
+  const { secret } = signs[0] as { secret: string };
+  expect(signs).toEqual([{ code: CODE, secret }]);
+  expect(await page.evaluate(async secret => btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret))))).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, ''), secret)).toBe(proofs[0]);
+  // Back leads home, and coming to Charge again asks nothing.
+  await page.goBack();
+  await expect(page.locator('.charge-tab')).toHaveCount(0);
+  expect(page.url()).not.toContain('charge-code');
+  await openAgain(page);
+  await expect(cards(page).first()).toContainText('$0.11/kWh');
+  await page.locator('.charge-gear').click();
+  await page.getByRole('button', { name: s.signOut }).click();
+  await expect(page.getByText(s.signInWhy)).toBeVisible();
+  await expect.poll(() => signs.at(-1)).toEqual({ key: NEW_KEY });
+  await openAgain(page);
+  await expect(page.getByText(s.signInWhy)).toBeVisible();
+});
+
+test('says so when a sign-in didn’t go through, or has ended', async ({ page }) => {
+  await openCharge(page, { as: 'ask', tap: false, at: `/?printed=1&now=2026-12-28T07:00#charge-code=${'x'.repeat(43)}` });
+  await expect(page.getByText(s.signInFailed)).toBeVisible(); // this phone never asked for that code
+  await expect(page.getByRole('button', { name: s.signIn })).toBeEnabled();
+});
+
+test('a key that no longer works is let go of, with a way to sign in again', async ({ page }) => {
+  const { reply } = await openCharge(page);
+  await expect(cards(page)).toHaveCount(3);
+  reply.keys = []; // signed out everywhere
+  await cards(page).first().locator('summary').click();
+  await cards(page).first().getByRole('button', { name: s.markOff }).click();
+  await expect(page.getByText(s.signInEnded)).toBeVisible();
+  expect(await page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toContain(KEY);
+});
+
+test('a list asked for with an old key goes back to the question', async ({ page }) => {
+  const { reply } = await openCharge(page, { tap: false });
+  reply.keys = [];
+  await openAgain(page);
+  await expect(page.getByText(s.signInEnded)).toBeVisible();
 });
 
 test('shows twenty at a time', async ({ page }) => {
@@ -261,6 +452,11 @@ for (const theme of ['light', 'dark']) test(`fits a narrow phone and enlarged te
   await openCharge(page, { theme, rows: [...named, charger(4, { company: 'ChargePoint', lat: 40.92, lon: -74.05, price: 0.3, seen: '2026-05-13T12:00:00Z' })] });
   await expect(cards(page)).toHaveCount(4);
   await cards(page).first().locator('summary').click(); // an old price, with its link open
+  const point = cards(page).filter({ hasText: 'ChargePoint' }).first(); // the longest form there is
+  if (!await point.locator('details').evaluate(d => (d as HTMLDetailsElement).open)) await point.locator('summary').click();
+  await point.getByRole('button', { name: s.enterYours }).click();
+  await point.getByRole('button', { name: `${s.addHours}: Electricity` }).click();
+  for (const box of await point.locator('input[type=time]').all()) await box.fill('20:00');
   await page.locator('.charge-gear').click();
   const { violations } = await new AxeBuilder({ page }).include('.charge-tab').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
   expect(violations.map(v => `${v.id}: ${v.nodes.map(n => n.target.join(' ')).join(' | ')}`)).toEqual([]);
@@ -268,6 +464,8 @@ for (const theme of ['light', 'dark']) test(`fits a narrow phone and enlarged te
     await page.setViewportSize({ width, height: 820 });
     await page.evaluate(size => { document.documentElement.style.fontSize = size; }, size);
     expect(await page.locator('.charge-tab').evaluate(tab => [...tab.querySelectorAll('*')].filter(el => !el.closest('.sr-only') && el.getBoundingClientRect().right > innerWidth + 1).map(el => el.className || el.tagName)), `${width} ${size}`).toEqual([]);
-    for (const button of await page.locator('.charge-tab').locator('button:visible, a.charge-send:visible, a.charge-address:visible, a.charge-live:visible, summary:visible').all()) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+    for (const button of await page.locator('.charge-tab').locator('button:not(.charge-pill):visible, a.charge-send:visible, a.charge-address:visible, summary:visible').all()) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+    // The pills are small to look at. The room around them that takes a tap too makes up the rest.
+    for (const pill of await page.locator('.charge-pill:visible').all()) expect(await pill.evaluate(el => el.getBoundingClientRect().height - 2 * parseFloat(getComputedStyle(el, '::after').top))).toBeGreaterThanOrEqual(43.5);
   }
 });

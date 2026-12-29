@@ -12,6 +12,7 @@ import type { ReportedRouteDistance } from '../domain/routeDistance';
 import { AppHeader } from './AppHeader';
 import { cityBoardingStops, cityStopGroups, matchesOtherWay, stopBounds, type Bound } from '../domain/cityStops';
 import { FavoriteCommutePicker, type CommutePickEnd } from './CommutePicker';
+import { backFromSignIn } from '../charge/backFromSignIn';
 import { SignText } from './SignText';
 import { useFitWords } from './useFitWords';
 import { DepartureTimes } from './DepartureTimes';
@@ -108,6 +109,8 @@ const LiveMap = lazy(() => import('./LiveMap'));
 const DataUsage = lazy(() => import('./DataUsage').then(({ DataUsage }) => ({ default: DataUsage })));
 const Stats = lazy(() => import('./Stats').then(({ Stats }) => ({ default: Stats })));
 const SavedData = lazy(() => import('./SavedData').then(({ SavedData }) => ({ default: SavedData })));
+/** Back from Google's sign-in, which the Charge tab started. */
+const signingIn = backFromSignIn();
 // Its own module, managed apart from the rest of Dale: this is the only way in (docs/CHARGERS.md, D132).
 const ChargeTab = lazy(() => import('../charge/ChargeTab').then(({ ChargeTab }) => ({ default: ChargeTab })));
 const CarTab = lazy(() => import('./CarTab').then(({ CarTab }) => ({ default: CarTab })));
@@ -453,7 +456,7 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
   const [moveDone, setMoveDone] = useState(() => { try { return rawStore?.getItem(MOVE_DONE_KEY) === '1'; } catch { return false; } });
   const finishMove = () => { setMoveDone(true); try { rawStore?.setItem(MOVE_DONE_KEY, '1'); } catch { /* still hidden for this visit */ } };
   // A short history: Back returns to the screen the rider came from; going home starts over.
-  const [stack, setStack] = useState<Screen[]>([{ name: 'home' }]);
+  const [stack, setStack] = useState<Screen[]>(signingIn && stormApi ? [{ name: 'home' }, { name: 'charge' }] : [{ name: 'home' }]);
   const screen = stack[stack.length - 1]!;
   // A newly opened screen starts at its top, and Back returns to where the rider was on the earlier screen.
   // Until Dec 13, 2026 a new screen kept the old screen's scroll position, so it could open halfway down.

@@ -50,8 +50,7 @@ import { STEP_MS } from './transit-trouble-archive';
 import { METHOD_VERSION, TROUBLE_PATH } from './transit-trouble-summary';
 import { parseConfidenceQuery } from '../src/domain/arrivalConfidence';
 import { checkedWeather } from '../src/domain/comparableDays';
-import { CHARGERS_PATH } from '../src/domain/chargers';
-import { chargers, type ChargersEnv } from './chargers';
+import { chargerRoutes, type ChargersEnv } from './chargers';
 import { createRoadTimesHandler, ROAD_PATH, roadTimesHealth, type RoutingEnv } from './road-times';
 import { STATS_PATH, STATS_TRAINS_ACCEPT, STATS_ZONE } from '../src/domain/stats';
 import { localHour } from '../src/domain/time';
@@ -1430,8 +1429,8 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
         headers.set('content-type', 'application/json');
         return new Response(response.body, { status: response.status, headers });
       }
-      if (url.pathname === CHARGERS_PATH) {
-        const response = await chargers(request, env);
+      if (Object.hasOwn(chargerRoutes, url.pathname)) {
+        const response = await chargerRoutes[url.pathname]!(request, env);
         headers.set('content-type', 'application/json');
         return new Response(response.body, { status: response.status, headers });
       }
