@@ -23,6 +23,8 @@ let net: Net;
 let handlers: Record<string, (e: FakeEvent) => void>;
 let claimed: boolean;
 let skipped: number;
+/** Like a browser: by the time the store is open, the page may have read the whole answer. */
+let slowStore = false;
 
 const urlOf = (k: Key) => (typeof k === 'string' ? k : k.url);
 beforeEach(() => {
@@ -32,6 +34,7 @@ beforeEach(() => {
   cacheStorage.set(source.includes(`const CACHE = 'arriba-v1';`) ? 'arriba-v1' : CACHE_PREFIX + 'test-build', saved);
   cacheStorage.set(MAP_CACHE, mapCache);
   calls = [];
+  slowStore = false;
   net = () => Promise.reject(new TypeError('offline'));
   registerWorker('test-build');
 });
@@ -51,6 +54,7 @@ function registerWorker(build: string, scope = '/dale/', files: { all?: string[]
   };
   const caches = {
     open: async (name: string) => {
+      if (slowStore) await new Promise(done => setTimeout(done));
       let cache = cacheStorage.get(name);
       if (!cache) cacheStorage.set(name, cache = new Map());
       const entries = cache;
@@ -535,6 +539,27 @@ describe('service worker', () => {
     expect(await again.text()).toBe('abcd');
     // A range never seen is not invented.
     await expect(answer(ranged('bytes=4-7'))).rejects.toThrow();
+  });
+
+  it('saves a piece of the map even when the page reads the answer at once, as a browser does', async () => {
+    slowStore = true;
+    const MAP = '/dale/map/nj-nyc-20261104.pmtiles', ranged = { ...get(MAP), headers: new Headers({ range: 'bytes=0-3' }) };
+    net = async () => new Response('abcd', { status: 206, headers: { 'content-range': 'bytes 0-3/100' } });
+    const first = handle(ranged);
+    expect(await first.res!.then(res => res.text())).toBe('abcd');
+    await Promise.all(first.kept);
+    net = () => Promise.reject(new TypeError('offline'));
+    expect(await (await answer(ranged)).text()).toBe('abcd');
+  });
+
+  it('asks once more, past the browser\'s own store, when a piece of the map fails', async () => {
+    const ranged = { ...get('/dale/map/nj-nyc-20261104.pmtiles'), headers: new Headers({ range: 'bytes=0-3' }) };
+    net = async (_, init) => { if (init?.cache !== 'reload') throw new TypeError('Failed to fetch'); return new Response('abcd', { status: 206, headers: { 'content-range': 'bytes 0-3/100' } }); };
+    expect(await (await answer(ranged)).text()).toBe('abcd');
+    net = () => Promise.reject(new TypeError('offline'));
+    calls = [];
+    await expect(answer({ ...ranged, headers: new Headers({ range: 'bytes=4-7' }) })).rejects.toThrow();
+    expect(calls).toHaveLength(2);
   });
 
   it('does not keep a whole map file, and drops pieces of an older map file once a new one is in use', async () => {
