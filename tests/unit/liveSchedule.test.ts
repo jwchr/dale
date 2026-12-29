@@ -481,6 +481,17 @@ it('opens from the small schedule alone, saves it beside the copy an older build
   expect(await loadLiveSchedule(api, signal)).toEqual({ ds: dataset, savedAt: now, fromCache: true });
 });
 
+it.each([
+  ['the newer one, saved since by an older build', now - 1000, updatedBody, updated],
+  ['the small one, when it is newer', now - 2 * 86_400_000, updatedBody, dataset],
+  ['the one that still reads', now - 1000, 'cut sho', dataset],
+])('with two saved copies and no signal, opens %s', async (_, at, older, opens) => {
+  seed(older, { [versionHeader]: updatedVersion, 'x-arriba-saved-at': String(at) });
+  entries.set(smallUrl, new Response(small, { headers: { [versionHeader]: version, 'x-arriba-saved-at': String(now - 86_400_000) } }));
+  fetchMock.mockRejectedValue(new TypeError('offline'));
+  expect(await loadLiveSchedule(api, new AbortController().signal)).toMatchObject({ ds: opens, fromCache: true });
+});
+
 it.each([['cut short', small.slice(0, -40)], ['of another kind', '{"v":2}'], ['with a trip on a run that is not there', small.replace(/"run":\[0/, '"run":[9')]])('takes the full schedule when the small one is %s', async (_what, text) => {
   smallMock.mockResolvedValue(new Response(text));
   fetchMock.mockResolvedValueOnce(new Response(body));
