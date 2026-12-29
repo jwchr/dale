@@ -267,11 +267,14 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
     const closeEarth = () => {
       earthAsked = false;
       if (!earth) return;
-      const { id } = earth.layer;
+      const { id } = earth.layer, element = m.getContainer();
       earth = undefined;
       if (m.getLayer(id)) m.removeLayer(id);
+      delete element.dataset.earth; element.dataset.earthClosed = ''; // for tests
+      // The flat vehicles stood still behind the scene: they start from the ones live now, also when none is.
+      m.getSource<GeoJSONSource>('boxes')?.setData(boxData([], new Map(), 0));
       flatMap(true); setCredits(undefined);
-      delete m.getContainer().dataset.earth;
+      redraw();
     };
     /** Google's scene, for someone signed in. Anything that goes wrong leaves the photos as they are. */
     const openScene = async () => {
@@ -280,7 +283,8 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
       earthAsked = true;
       try {
         const [{ openEarth }, { createEarthScene }] = await Promise.all([import('../earth/opening'), import('../earth/earthScene')]);
-        const opening = await openEarth(api, me.key);
+        // Someone who left meanwhile must not spend one of the month's openings.
+        const opening = over || !earthAsked ? undefined : await openEarth(api, me.key);
         if (!opening || over || !earthAsked || earth || !m.getLayer('fleet-shadows')) return;
         const scene = createEarthScene({ map: m, api, opening, onCredits: setCredits, onFailed: () => setTimeout(closeEarth),
           onShown: () => { m.getContainer().dataset.earth = 'shown'; setTimeout(() => { if (earth) flatMap(false); }); } });
@@ -407,7 +411,7 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
       // The next map stands in this same element: nothing of Google's scene may stay on it.
       const element = m.getContainer();
       element.classList.remove('live-map-earth');
-      delete element.dataset.earth; delete element.dataset.beside;
+      delete element.dataset.earth; delete element.dataset.earthClosed; delete element.dataset.beside;
       refreshDraw.current = undefined;
       map.current = undefined;
       drawn.current = [];

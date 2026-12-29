@@ -5,20 +5,19 @@ import { standInEarth } from './earthStandIn';
 
 // Google's 3D scene (D138) on a made-up piece of ground. Nothing here asks Google.
 test.use({ serviceWorkers: 'block' });
-const LAT = 40.89, LON = -74.05;
+const LAT = 40.89, LON = -74.05, NOW = '2026-12-22T18:59';
 
-async function openMap(page: Page, { address = '/?printed=1&earth=1', member = true, answer = {} as { root?: number; tile?: number }, driving = false } = {}) {
+async function openMap(page: Page, { trial = true, member = true, answer = {} as { root?: number; tile?: number }, driving = false } = {}) {
   test.setTimeout(90_000); // GitHub's computers draw without a graphics chip
   await page.route('**/*', route => new URL(route.request().url()).hostname === 'localhost' ? route.fallback() : route.abort());
-  const at = Date.now() - 4000;
-  await page.route(url => /^\/v\d\/fleet/.test(url.pathname), route => route.fulfill({ json: { v: 2, receivedAt: at, sources: { bus: { source: 'NJ Transit BUSDV2', sourceAt: at } },
-    vehicles: [{ key: 'mock-mid', kind: 'bus', route: '165', lat: LAT, lon: LON, at, ...(driving && { was: [[LAT - 0.004, LON, at - 60_000], [LAT - 0.002, LON, at - 30_000]] }) }] } }));
-  const asked = await standInEarth(page, LAT, LON, -10, answer);
-  await page.addInitScript(member => {
-    localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang: 'en', skin: 'household', tourSeen: true }));
-    if (!member) localStorage.removeItem('dale.charge.key.v1');
-  }, member);
-  await page.goto(address);
+  // Only a driving bus needs the running clock: a pinned ?now= holds every estimate still.
+  const at = (driving ? Date.now() : Date.parse(`${NOW}:00-05:00`)) - 4000;
+  const bus = { route: '165', at };
+  await page.route(url => /^\/v\d\/fleet/.test(url.pathname), route => route.fulfill({ json: { v: 2, receivedAt: bus.at, sources: { bus: { source: 'NJ Transit BUSDV2', sourceAt: bus.at } },
+    vehicles: [{ key: 'mock-mid', kind: 'bus', route: bus.route, lat: LAT, lon: LON, at: bus.at, ...(driving && { was: [[LAT - 0.004, LON, at - 60_000], [LAT - 0.002, LON, at - 30_000]] }) }] } }));
+  const asked = await standInEarth(page, LAT, LON, -10, answer, member);
+  await page.addInitScript(() => localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang: 'en', skin: 'household', tourSeen: true })));
+  await page.goto(`/?printed=1${trial ? '&earth=1' : ''}${driving ? '' : `&now=${NOW}`}`);
   await page.getByRole('button', { name: 'Map', exact: true }).click();
   await expect(page.locator('.live-map-count')).toContainText('1 bus live');
   const map = page.getByRole('region', { name: 'Live map' }), canvas = map.locator('canvas'), picked = page.locator('.live-map-picked');
@@ -27,7 +26,7 @@ async function openMap(page: Page, { address = '/?printed=1&earth=1', member = t
     await canvas.click({ position: { x: width / 2 + 6, y: height / 2 + 6 } });
     await expect(picked).toHaveText(/^Bus 165 /, { timeout: 1000 });
   }).toPass({ timeout: 20_000 });
-  return { asked, map, canvas, picked, follow };
+  return { asked, map, canvas, picked, follow, bus };
 }
 
 test('following a bus signed in opens Google\'s 3D scene once, with its credits in full, and never asks Google itself', async ({ page }) => {
@@ -53,7 +52,7 @@ test('following a bus signed in opens Google\'s 3D scene once, with its credits 
   for (const tile of asked.tiles) expect(tile).toMatch(/\/v1\/earth\/tile\/v1\/3dtiles\/datasets\/Stand\/files\/In\.glb\?session=made-up&pass=made-up-pass$/);
 });
 
-for (const [who, set] of [['a guest', { member: false }], ['anyone while it is on trial', { address: '/?printed=1' }]] as const)
+for (const [who, set] of [['a guest', { member: false }], ['anyone while it is on trial', { trial: false }]] as const)
   test(`following a bus never opens Google's scene for ${who}`, async ({ page }) => {
     const { asked, map, follow } = await openMap(page, set);
     await follow();
@@ -67,7 +66,8 @@ for (const [why, answer] of [['the day\'s openings are used up', { root: 429 }],
     const { asked, map, picked, follow } = await openMap(page, { answer });
     await follow();
     await expect.poll(() => asked.roots).toBe(1);
-    await page.waitForTimeout(3000);
+    // A scene whose ground never comes gives up after 25 seconds.
+    if (answer.tile) await expect(map).toHaveAttribute('data-earth-closed', '', { timeout: 45_000 }); else await page.waitForTimeout(3000);
     await expect(map).not.toHaveAttribute('data-earth');
     await expect(page.locator('.live-map-google')).toHaveCount(0);
     await expect(picked).toHaveText(/^Bus 165 /);
@@ -112,3 +112,15 @@ for (const back of [true, false])
     await expect(page.locator('.live-map-google')).toHaveCount(0);
     await expect(map).not.toHaveClass(/live-map-earth/);
   });
+
+test('a bus that starts on another route gets its new sign in Google\'s scene', async ({ page }) => {
+  const { map, canvas, picked, follow, bus } = await openMap(page);
+  await follow();
+  await expect(map).toHaveAttribute('data-earth', 'shown', { timeout: 40_000 });
+  const { x, y, width, height } = (await canvas.boundingBox())!, clip = { x: x + width / 2 - 60, y: y + height / 2 - 200, width: 120, height: 200 };
+  let before = await page.screenshot({ clip });
+  await expect(async () => { const next = await page.screenshot({ clip }), still = next.equals(before); before = next; expect(still).toBe(true); }).toPass({ timeout: 20_000, intervals: [700] });
+  bus.route = '190'; bus.at += 2000;
+  await expect(picked).toHaveText(/^Bus 190 /, { timeout: 40_000 });
+  await expect.poll(async () => (await page.screenshot({ clip })).equals(before), { timeout: 10_000 }).toBe(false);
+});

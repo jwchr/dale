@@ -38,9 +38,9 @@ export function standIn(lat: number, lon: number, height: number) {
 }
 
 /** Someone signed in, with Dale's server handing out the stand-in. Returns what the phone asked for. */
-export async function standInEarth(page: Page, lat: number, lon: number, height: number, answer: { root?: number; tile?: number } = {}) {
+export async function standInEarth(page: Page, lat: number, lon: number, height: number, answer: { root?: number; tile?: number } = {}, member = true) {
   const { root, glb } = standIn(lat, lon, height), asked = { roots: 0, tiles: [] as string[], google: 0 }, cors = { 'access-control-allow-origin': '*' };
-  await page.addInitScript(() => localStorage.setItem('dale.charge.key.v1', 'made-up-sign-in-key-000000'));
+  if (member) await page.addInitScript(() => localStorage.setItem('dale.charge.key.v1', 'made-up-sign-in-key-000000'));
   await page.route('https://tile.googleapis.com/**', route => { asked.google++; return route.abort(); });
   await page.route('**/v1/earth/root', route => { asked.roots++; return answer.root ? route.fulfill({ status: answer.root, json: { error: 'earth_day' }, headers: cors })
     : route.fulfill({ json: { until: Date.now() + 3 * 3_600_000, pass: 'made-up-pass', root }, headers: cors }); });

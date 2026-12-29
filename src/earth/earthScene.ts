@@ -47,7 +47,7 @@ export function createEarthScene({ map, api, opening, onShown, onCredits, onFail
   const opened = performance.now();
   let renderer: WebGLRenderer | undefined, spot: { lat: number; lon: number } | undefined, ground = FIRST_GROUND, groundKnown = false, failures = 0, shown = false, credits = '', lastSample = 0, looks = 0, gone = false;
   const draco = new DRACOLoader();
-  tiles.registerPlugin(new GLTFExtensionsPlugin({ dracoLoader: draco }));
+  tiles.registerPlugin(new GLTFExtensionsPlugin({ dracoLoader: draco, autoDispose: false }));
   tiles.registerPlugin({ name: 'DALE_EARTH', fetchData: async (url: string, { signal }: RequestInit) => {
     if (url === ROOT) return JSON.parse(opening.root);
     const answer = await fetch(tileAddress(api, url, opening), { signal, credentials: 'omit', redirect: 'error' });
@@ -208,8 +208,9 @@ export function createEarthScene({ map, api, opening, onShown, onCredits, onFail
   return {
     layer, spent,
     show(vehicles) {
-      const keys = new Set(vehicles.map(vehicle => vehicle.key));
-      for (const [key, { body, sign }] of standing) if (!keys.has(key)) { scene.remove(body, sign); standing.delete(key); }
+      // A bus can start on another route under the same key: it is built again, in its new color with its new sign.
+      const builtAs = ({ key, kind, color, route }: EarthVehicle) => [key, kind, color, route].join('|'), wanted = new Set(vehicles.map(builtAs));
+      for (const [key, { vehicle, body, sign }] of standing) if (!wanted.has(builtAs(vehicle))) { scene.remove(body, sign); standing.delete(key); }
       for (const vehicle of vehicles) {
         const had = standing.get(vehicle.key);
         if (had) { had.vehicle = vehicle; continue; }
