@@ -1,10 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import { addToCell, summarize, type ConfidenceCell, type ConfidenceKey } from '../../src/domain/arrivalConfidence';
-import { onTimeState, usualRange } from '../../src/domain/onTime';
+import { lateArrival, onTimeState, usualRange } from '../../src/domain/onTime';
 import { formatTime12Range } from '../../src/domain/time';
 
 const zone = 'America/New_York';
 const scheduled = Date.parse('2026-11-04T17:01:00-05:00');
+
+describe('when a late bus gets there', () => {
+  const planned = { at: scheduled + 75 * 60_000, estimated: false };
+  it('moves the timetable arrival by how late the bus is, as an estimate', () => {
+    expect(lateArrival(planned, scheduled, scheduled + 61 * 60_000)).toEqual({ at: planned.at + 61 * 60_000, estimated: true });
+  });
+  it('keeps the timetable for an on-time or early bus, or with no live time', () => {
+    for (const live of [undefined, scheduled + 90_000, scheduled - 7 * 60_000]) expect(lateArrival(planned, scheduled, live)).toBe(planned);
+    expect(lateArrival(undefined, scheduled, scheduled + 61 * 60_000)).toBeUndefined();
+  });
+});
 
 describe('on-time tags', () => {
   it.each([

@@ -2,7 +2,7 @@ import { SignText } from './SignText';
 import { LiveIndicator } from './LiveIndicator';
 import type { ReactNode } from 'react';
 import type { DepartureEvidence } from '../domain/liveDepartures';
-import { onTimeState } from '../domain/onTime';
+import { lateArrival, onTimeState } from '../domain/onTime';
 import type { Strings } from './i18n';
 /** A bus that is cancelled, gone or skipping the rider's stop says nothing about room on it. */
 const NOT_COMING = new Set<DepartureEvidence['kind']>(['cancelled', 'passed', 'boarding-skipped', 'destination-skipped']);
@@ -20,6 +20,7 @@ export function DepartureTimes({ evidence, boarding, boardingEstimated, arrival,
   gpsShownAt?: number;
 }) {
   const r = t.live.rows, liveBoard = evidence.boarding, liveArrival = evidence.arrival;
+  const due = lateArrival(arrival, boarding, liveBoard?.at);
   const status = liveBoard && onTimeState(boarding, liveBoard.at);
   const badgeText = status && (status.state === 'on-time' ? t.onTime.label
     : status.state === 'early' ? t.onTime.early(status.minutes) : t.onTime.late(status.minutes));
@@ -40,7 +41,7 @@ export function DepartureTimes({ evidence, boarding, boardingEstimated, arrival,
     <span className="dep-clock destination-clock">
       <span className="dep-place">{destination}</span>
       <span className="dep-clock-line">{(liveArrival || arrival) && signal(!!liveArrival)}{liveArrival ? <span className="dep-arrival-time">{time(liveArrival.at, false)}</span>
-        : arrival ? <span className="dep-arrival-scheduled">{time(arrival.at, arrival.estimated)}</span> : null}</span>
+        : due ? <span className="dep-arrival-scheduled">{time(due.at, due.estimated)}</span> : null}</span>
       {liveArrival && <strong className="badge-destination-live"><SignText text={r.live} /></strong>}
       {liveArrival && arrival && <span className="dep-destination-original">{r.scheduleShort} {time(arrival.at, arrival.estimated)}</span>}
     </span>

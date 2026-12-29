@@ -36,6 +36,7 @@ for (const lang of ['en', 'es'] as const) test(`one small line names the next ex
 test('a live express carries its source and age: in the Dashboard pill, and on the line itself in the other cards', async ({ page }) => {
   const API = 'https://dale-live.test.workers.dev', now = Date.parse('2026-11-04T07:00:00-05:00'), cors = { 'access-control-allow-origin': '*' };
   const ds = expressDataset();
+  ds.trips = ds.trips.map(trip => ({ ...trip, arrivals: trip.times }));
   ds.meta = { ...ds.meta, demo: false, feedVersion: 'fixture-live', realtime: { provider: 'njt-bus-g2' } } as typeof ds.meta;
   await page.clock.install({ time: now });
   await page.addInitScript(() => {
@@ -49,7 +50,9 @@ test('a live express carries its source and age: in the Dashboard pill, and on t
     const queries = JSON.parse(new URL(r.request().url()).searchParams.get('q')!) as DepartureRequest[], observedAt = now - 40_000;
     return r.fulfill({ headers: cors, json: { v: 1, source: LIVE_SOURCE, feedVersion: 'fixture-live', receivedAt: now, vehicles: { state: 'ok', timestamp: now - 10_000 }, updates: { state: 'ok', timestamp: observedAt },
       // NJ Transit has a time for the express only, three minutes late.
-      items: queries.map(query => query.tripId !== 'express' ? { query } : { query, updatedAt: observedAt,
+      // And a time at the stop, but none for the city, for a local 20 minutes late.
+      items: queries.map(query => query.tripId === 'local-1' ? { query, updatedAt: observedAt, departure: { stopIndex: query.stopIndex, at: Date.parse('2026-11-04T07:30:00-05:00'), observedAt, kind: 'departure' } }
+        : query.tripId !== 'express' ? { query } : { query, updatedAt: observedAt,
         departure: { stopIndex: query.stopIndex, at: Date.parse('2026-11-04T07:43:00-05:00'), observedAt, kind: 'departure' }, arrival: { stopIndex: query.toStopIndex, at: Date.parse('2026-11-04T08:25:00-05:00'), observedAt, kind: 'arrival' } }) } });
   });
   await page.goto('/?live=1');
@@ -58,6 +61,11 @@ test('a live express carries its source and age: in the Dashboard pill, and on t
   await expect(lines.first()).toContainText(/7:43 AM, in the city .*8:25 AM/);
   await expect(page.locator('.fav-dashboard .dash-section-head').first()).toContainText(/updated 4\ds ago/);
   await expect(lines.first().locator('.muted')).toHaveCount(0);
+  // The late local gets there about as late as it is at the stop; the ones with no live time keep the timetable's.
+  const lands = (trip: string) => page.locator(`.fav-dashboard [data-trip-instance^="${trip}@"] .dep-arrival-scheduled`).first();
+  await expect(lands('local-1')).toHaveText(/8:25 AM/);
+  await expect(lands('local-1')).toContainText('~');
+  await expect(lands('local-0')).toHaveText('8:00 AM');
   await expect(lines.nth(1).locator('.muted')).toBeVisible();
   await expect(lines.nth(1).locator('.muted')).toContainText(/NJ Transit.*4\d/);
 });
