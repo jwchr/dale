@@ -76,6 +76,7 @@ export const signLayer: SymbolLayerSpecification = { id: 'fleet-signs', type: 's
     'icon-size': ['interpolate', ['linear'], ['zoom'], CLOSE_ZOOM, 0.7, 17, 1] },
   paint: { 'icon-translate-anchor': 'viewport', 'icon-translate': ['interpolate', ['exponential', 2], ['zoom'], ...[CLOSE_ZOOM, 16.7, 19.5].flatMap(zoom => [zoom, ['literal', [0, roofPixels(zoom)]]])] as unknown as ExpressionSpecification } };
 
+export const signName = ({ color, ink, route }: { color: string; ink: string; route: string }) => [SIGN, color, ink, route].join('|');
 /** The picture for a sign's name, or nothing when the name is not a sign's. */
 export function drawSign(id: string, ratio: number): ImageData | undefined {
   const [kind, color, ink, ...rest] = id.split('|'), route = rest.join('|');

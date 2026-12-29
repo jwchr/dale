@@ -2049,6 +2049,8 @@ function AboutSources({ ds, t, lang, tz, now, historyCount, onClearHistory }: {
       <h2>{t.dataSource}</h2>
       {NY_NOW && <p className="small">{t.nyNow.privacy}</p>}
       {LIVE_API && !ds?.meta.demo && <p className="small">{t.chargePrivacy}</p>}
+      {LIVE_API && !ds?.meta.demo && <p className="small">{t.mapGoogle.up}{' '}<a className="link" href="https://maps.google.com/help/terms_maps/" rel="noreferrer">{t.mapGoogle.terms}</a>{' '}{t.mapGoogle.and}{' '}
+        <a className="link" href="https://policies.google.com/privacy" rel="noreferrer">{t.mapGoogle.privacy}</a>. {t.mapGoogle.photos}</p>}
       {CONTACT_EMAIL && <p className="small">{t.nyNow.contact}{' '}<a className="link" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a></p>}
       {ds?.meta.realtime && <p className="small">{t.live.source}</p>}
       {ds && <p className="small">{ds.meta.source} · {ds.meta.feedVersion}</p>}

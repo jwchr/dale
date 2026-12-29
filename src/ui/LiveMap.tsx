@@ -1,16 +1,18 @@
 import { layers, namedFlavor } from '@protomaps/basemaps';
 import type { Feature, FeatureCollection, Point, Polygon } from 'geojson';
-import { addProtocol, LngLat, Map as MapLibreMap, NavigationControl, type ExpressionSpecification, type GeoJSONSource, type LngLatBoundsLike } from 'maplibre-gl';
+import { addProtocol, LngLat, Map as MapLibreMap, NavigationControl, type ExpressionSpecification, type GeoJSONSource, type LayerSpecification, type LngLatBoundsLike } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { liveNow } from '../data/appClock';
 import { holdUpdates } from '../data/appUpdate';
+import { who } from '../charge/yourPrices';
 import type { FleetVehicle2 } from '../domain/fleet';
 import { fleetBearing, fleetMotion, isFreshFleetFix, startFleetMotion, type FleetMotion } from '../domain/fleetMotion';
 import { easeToRoad, type Pull, type RoadPiece } from '../domain/nearRoad';
 import { inkOn, railLineByCode } from '../domain/railLines';
 import { formatTime12 } from '../domain/time';
 import type { Dataset } from '../domain/types';
+import type { EarthScene } from '../earth/earthScene';
 import type { Lang } from './i18n';
 import { liveMapStrings } from './liveMapStrings';
 import { BUILDINGS, BUILDINGS_UNDER_PHOTO, CLOSE_ZOOM, drawSign, enlarged, loadPhoto, photoAt, photoSource, REAL_SIZE, signLayer, withPhoto } from './liveMapUpClose';
@@ -20,6 +22,7 @@ import { ensureMapProtocol, resetMapProtocol } from './mapProtocol';
 import { bundledLabelLayers, bundledMapLabel, MAP_FILE } from './mapStyle';
 import { mapStrings } from './mapStrings';
 import { useFleet } from './useFleet';
+import { RAIL_COLOR, vehicleParts } from './vehicleShape';
 import { useMapRoads } from './useRouteGeometry';
 import './liveMap.css';
 
@@ -29,8 +32,6 @@ const PITCH = 58;
 const BERGEN = { center: [-74.05, 40.89] as [number, number], zoom: 10.6, pitch: PITCH };
 const NORTH_NJ: LngLatBoundsLike = [[-75.22, 40.48], [-73.89, 41.38]];
 const ALL_NJ: LngLatBoundsLike = [[-75.57, 38.92], [-73.89, 41.37]];
-/** The shape a vehicle is drawn in, before it is fitted to its real size (D138). */
-const BUS = { half: 13, halfWide: 3, lower: 3, band: 5.4, top: 7.4, roof: 8 };
 const FOLLOW_ZOOM = 19;
 const FOLLOW_PITCH = 60;
 const MAX_ZOOM = 19.5;
@@ -41,10 +42,15 @@ const STREETS_EVERY_MS = 1000;
 const SLOWEST = 2 / 2236.94;
 /** The height of the logo's row, in pixels. */
 const TOP_BAR = 60;
+/** Google's 3D scene opens when a vehicle is followed, and closes when the map is this far out again (D138). */
+const EARTH_ZOOM = 16;
+/** The trial: only with ?earth=1 in the address. */
+const EARTH_TRIAL = new URLSearchParams(location.search).has('earth');
+/** Draws nothing. The map drops the tiles no shown layer uses, and vehicles are eased onto the streets in them: this keeps them under Google's scene too. */
+const STREETS_LAYER = { id: 'streets-kept', type: 'line', source: 'protomaps', 'source-layer': 'roads', filter: ['==', ['get', 'kind'], 'none'] } as const satisfies LayerSpecification;
 const NO_PADDING = { top: 0, bottom: 0, left: 0, right: 0 };
 /** One steady color per route, so the same route is the same color all day. */
 const ROUTE_COLORS = ['#b933ad', '#0039a6', '#ee352e', '#ff6319', '#00933c', '#996633', '#6cbe45', '#a7a9ac', '#00a1de', '#c60c30'];
-const RAIL_COLOR = '#f2a900';
 function routeColor(route: string) {
   let hash = 0;
   for (const c of route) hash = (hash * 31 + c.charCodeAt(0)) >>> 0;
@@ -74,8 +80,7 @@ function boxData(vehicles: readonly FleetVehicle2[], bearings: ReadonlyMap<strin
     // A bus that has not moved since the screen opened has no measured direction yet; it stands facing north until it does.
     const bearing = bearings.get(key) ?? 0;
     const rad = bearing * Math.PI / 180, perLat = 1 / 111_320, perLon = 1 / (111_320 * Math.cos(lat * Math.PI / 180));
-    const real = REAL_SIZE[kind], times = enlarged(kind, lat, zoom), roof = kind === 'bus' ? BUS.roof : BUS.top;
-    const long = real.long * times / (2 * BUS.half), wide = real.wide * times / (2 * BUS.halfWide), tall = real.tall * times / roof;
+    const real = REAL_SIZE[kind], times = enlarged(kind, lat, zoom), long = real.long * times, wide = real.wide * times, tall = real.tall * times;
     const corner = (a: number, b: number): [number, number] => { const along = a * long, across = b * wide; return [
       lon + (along * Math.sin(rad) + across * Math.cos(rad)) * perLon,
       lat + (along * Math.cos(rad) - across * Math.sin(rad)) * perLat,
@@ -84,29 +89,11 @@ function boxData(vehicles: readonly FleetVehicle2[], bearings: ReadonlyMap<strin
       const first = corner(to, halfWide);
       return [first, corner(to, -halfWide), corner(from, -halfWide), corner(from, halfWide), first];
     };
-    const ring = rect(-BUS.half, BUS.half, BUS.halfWide);
     // The sun stood in the south when the state took its photos: shadows fall a little north.
     features.push({ type: 'Feature', properties: { shadow: true }, geometry: { type: 'Polygon', coordinates: [
-      rect(-BUS.half - 0.6, BUS.half + 0.6, BUS.halfWide * 1.3).map(([x, y]) => [x! + 0.5 * times * perLon, y! + 0.9 * times * perLat])] } });
-    // Light rail keeps one color; a bus wears the NJ Transit paint (D116): white body, black windows, blue, purple and orange stripes.
-    const slabs: (readonly [number, number, string, number[][]])[] = kind === 'train'
-      ? [[0.5, BUS.lower, vehicleColor(kind, route), ring], [BUS.lower, BUS.top, '#c9ced6', ring]]
-      : kind === 'lightrail'
-        ? [[0.5, BUS.lower, RAIL_COLOR, ring], [BUS.lower, BUS.band, '#2b3340', ring], [BUS.band, BUS.top, '#f4f6f8', ring]]
-        : [
-        [0.3, 0.8, '#1b1f26', ring], [0.8, 2.4, '#ffffff', ring],
-        [2.4, 2.8, '#f47b20', ring], [2.8, 3.2, '#b5338a', ring], [3.2, 3.6, '#0a3d91', ring],
-        [3.6, 5.6, '#12161c', ring], [5.6, BUS.top, '#ffffff', ring],
-        [BUS.top, BUS.roof, '#59616d', rect(-BUS.half * 0.45, BUS.half * 0.45, BUS.halfWide * 0.6)],
-        // The windshield wraps the front; white posts split the side glass into windows.
-        [2.4, 5.6, '#12161c', rect(BUS.half - 0.6, BUS.half + 0.12, BUS.halfWide + 0.06)],
-        [1, 2, '#fff3c4', rect(BUS.half - 0.2, BUS.half + 0.16, BUS.halfWide * 0.85)],
-      ];
-    if (kind === 'bus') for (let post = -BUS.half + 2.2; post < BUS.half - 3; post += 3.4) {
-      slabs.push([3.6, 5.6, '#ffffff', rect(post, post + 0.45, BUS.halfWide + 0.06)]);
-    }
-    for (const [base, height, paint, shape] of slabs) {
-      features.push({ type: 'Feature', properties: { key, base: base * tall, height: height * tall, color: paint }, geometry: { type: 'Polygon', coordinates: [shape] } });
+      rect(-0.52, 0.52, 0.65).map(([x, y]) => [x! + 0.5 * times * perLon, y! + 0.9 * times * perLat])] } });
+    for (const { from, to, halfWide, base, height, color } of vehicleParts(kind, vehicleColor(kind, route))) {
+      features.push({ type: 'Feature', properties: { key, base: base * tall, height: height * tall, color }, geometry: { type: 'Polygon', coordinates: [rect(from, to, halfWide)] } });
     }
   }
   return { type: 'FeatureCollection', features };
@@ -132,6 +119,8 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
   const picked = fresh.find(vehicle => vehicle.key === pick?.key);
   const pickedSource = picked && packet?.sources[picked.kind];
   const [, setMeasured] = useState(0);
+  // The names Google's tiles ask to be credited, while they are on the screen.
+  const [credits, setCredits] = useState<string>();
   // A waiting app update must not reload the page out from under a followed bus.
   useEffect(() => (pick ? holdUpdates() : undefined), [pick]);
   const mapElement = useRef<HTMLDivElement>(null);
@@ -195,7 +184,7 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
             boxes: { type: 'geojson', data: boxData([], new Map(), 0) },
             photo: photoSource,
           },
-          layers: [...overview, ...statewide, ...withPhoto(detail), {
+          layers: [...overview, ...statewide, ...withPhoto(detail), STREETS_LAYER, {
             // Standing buildings in the map's own stone color (heights from the map file; none on record = one low storey).
             id: 'buildings-3d', type: 'fill-extrusion', source: 'protomaps', 'source-layer': 'buildings', minzoom: 12,
             paint: {
@@ -246,6 +235,7 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
     m.on('moveend', event => { if (event.originalEvent) redraw(); });
     // A fingertip is wider than a dot: take the nearest vehicle within 14 px of the tap, by its badge or its 3D body.
     m.on('click', ({ point }) => {
+      const inScene = m.getContainer().dataset.earth && earth?.at(point);
       const near = m.queryRenderedFeatures([[point.x - 14, point.y - 14], [point.x + 14, point.y + 14]], { layers: ['fleet-dots', 'fleet-signs', 'fleet-boxes'] });
       // A badge or sign right under the tap wins over a nearer neighbor's body: the sign floats above its own bus.
       const exact = m.queryRenderedFeatures(point, { layers: ['fleet-dots', 'fleet-signs'] });
@@ -257,12 +247,58 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
         const d = (spot.x - point.x) ** 2 + (spot.y - point.y) ** 2;
         if (d < bestD) { bestD = d; at = vehicle; }
       }
+      if (m.getContainer().dataset.earth) at = placed.find(v => v.key === inScene);
+      if (at) void openScene();
       setPick(at && { key: at.key, kind: at.kind, route: at.route });
       follow.current = at?.key;
       // The camera drops in behind the bus and looks the way it is heading.
       if (at) m.easeTo({ center: [at.lon, at.lat], zoom: Math.max(m.getZoom(), FOLLOW_ZOOM), pitch: FOLLOW_PITCH, bearing: bearings.get(at.key) ?? m.getBearing(), duration: preference.matches ? 0 : 1400 });
       followFrom = performance.now() + (preference.matches ? 0 : 1450);
     });
+    let earth: EarthScene | undefined, earthAsked = false, over = false;
+    /** The flat map, its vehicles and its credits step aside while Google's scene stands in their place. */
+    const flatMap = (show: boolean) => {
+      const own = m.getStyle().layers.filter(({ id }) => id !== earth?.layer.id && id !== STREETS_LAYER.id);
+      for (const { id } of own) m.setLayoutProperty(id, 'visibility', show ? 'visible' : 'none');
+      m.getContainer().classList.toggle('live-map-earth', !show);
+      // For tests: Google's terms allow no other map on screen beside its own.
+      m.getContainer().dataset.beside = String(own.filter(({ id }) => m.getLayoutProperty(id, 'visibility') !== 'none').length);
+    };
+    const closeEarth = () => {
+      earthAsked = false;
+      if (!earth) return;
+      const { id } = earth.layer, element = m.getContainer();
+      earth = undefined;
+      if (m.getLayer(id)) m.removeLayer(id);
+      delete element.dataset.earth; element.dataset.earthClosed = ''; // for tests
+      // The flat vehicles stood still behind the scene: they start from the ones live now, also when none is.
+      m.getSource<GeoJSONSource>('boxes')?.setData(boxData([], new Map(), 0));
+      flatMap(true); setCredits(undefined);
+      redraw();
+    };
+    /** Google's scene, for someone signed in. Anything that goes wrong leaves the photos as they are. */
+    const openScene = async () => {
+      const me = EARTH_TRIAL && !earthAsked ? who() : undefined;
+      if (me?.as !== 'member') return;
+      earthAsked = true;
+      try {
+        const [{ openEarth }, { createEarthScene }] = await Promise.all([import('../earth/opening'), import('../earth/earthScene')]);
+        // Someone who left meanwhile must not spend one of the month's openings.
+        const opening = over || !earthAsked ? undefined : await openEarth(api, me.key);
+        // A weak signal, a full day or a map still being rebuilt: the next bus tapped asks again.
+        if (!opening || !m.getLayer('fleet-shadows')) earthAsked = false;
+        if (!opening || over || !earthAsked || earth) return;
+        const scene = createEarthScene({ map: m, api, opening, onCredits: setCredits, onFailed: () => setTimeout(closeEarth),
+          onShown: () => { m.getContainer().dataset.earth = 'shown'; setTimeout(() => { if (earth) flatMap(false); }); } });
+        earth = scene;
+        m.addLayer(scene.layer, 'fleet-shadows');
+        redraw();
+      } catch { closeEarth(); }
+    };
+    // Zooming by hand or button lets a followed bus go first ('movestart' above), so this sees every way out.
+    m.on('zoomend', () => { if (m.getZoom() < EARTH_ZOOM && !follow.current) closeEarth(); });
+    // A phone that took its graphics back returns the map without Google's scene, and with the rest still hidden.
+    m.on('style.load', () => { if (earth && !m.getLayer(earth.layer.id)) closeEarth(); });
     const preference = window.matchMedia(MOTION_QUERY);
     /** The vehicles in view up close, where they are drawn. */
     let placed: FleetVehicle2[] = [];
@@ -285,6 +321,7 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
             if (Math.max(lon1, lon2) > west && Math.min(lon1, lon2) < east && Math.max(lat1, lat2) > south && Math.min(lat1, lat2) < north) into.push({ lon1, lat1, lon2, lat2, oneway });
           }
       }
+      m.getContainer().dataset.streets = String(streets.road.length); // for tests
     };
     const draw = () => {
       if (!styleLoaded || document.hidden || contextLost) return;
@@ -329,7 +366,9 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
           m.jumpTo({ center: [followed.lon, followed.lat], bearing: preference.matches ? was : was + turn * 0.12,
             padding: { top: top + (TOP_BAR - top) * part, bottom: under + (panel - under) * part, left: 0, right: 0 } });
         }
-        m.getSource<GeoJSONSource>('boxes')?.setData(boxData(placed, facing, zoom));
+        if (m.getContainer().dataset.earth) m.triggerRepaint(); else m.getSource<GeoJSONSource>('boxes')?.setData(boxData(placed, facing, zoom));
+        earth?.show(placed.map(({ key, kind, route, lat, lon }) => { const color = vehicleColor(kind, route);
+          return { key, kind, lat, lon, heading: facing.get(key) ?? 0, color, ink: inkOn(color), route: bundledMapLabel(route), mine: key === follow.current }; }));
         lastDraw = now;
       }
       drawn.current = vehicles;
@@ -370,6 +409,11 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
     m.on('webglcontextlost', () => { contextLost = true; visibility(); });
     m.on('webglcontextrestored', () => { contextLost = false; visibility(); });
     return () => {
+      over = true; earth = undefined; setCredits(undefined);
+      // The next map stands in this same element: nothing of Google's scene may stay on it.
+      const element = m.getContainer();
+      element.classList.remove('live-map-earth');
+      delete element.dataset.earth; delete element.dataset.earthClosed; delete element.dataset.beside;
       refreshDraw.current = undefined;
       map.current = undefined;
       drawn.current = [];
@@ -378,7 +422,7 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
       document.removeEventListener('visibilitychange', visibility);
       glyphs.dispose(); m.remove();
     };
-  }, [failed, lang, s.locale]);
+  }, [failed, lang, s.locale, api]);
 
   useEffect(() => {
     const m = map.current;
@@ -446,6 +490,7 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
       {!failed && !pick && <div className="choice-list" role="group" aria-label={s.zoom}>
         {AREAS.map(key => <button key={key} type="button" className="chip" aria-pressed={area === key} onClick={() => zoomTo(key)}>{s[key]}</button>)}
       </div>}
+      {credits !== undefined && <p className="live-map-google"><span className="live-map-google-name">Google Maps</span> {credits}</p>}
       <p className="small live-map-count" role="status">{state === 'loading' ? s.loading : fresh.length && packet
         ? s.counts(counts, [...new Set(Object.values(packet.sources).map(({ source }) => sourceName(source)))].join(', '),
           formatTime12(Math.max(...fresh.map(vehicle => vehicle.at)), 'America/New_York', lang))

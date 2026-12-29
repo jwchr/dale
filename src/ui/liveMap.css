@@ -42,3 +42,8 @@
 .live-map-badge { flex: none; display: grid; place-items: center; min-width: 2.3rem; height: 2.3rem; padding-inline: .3rem; border-radius: 999px; background: #0a3d91; color: #fff; font-weight: 700; }
 .live-map-speed, .live-map-load { color: #4a5568; }
 .live-map-picked { font-weight: 600; font-size: .85rem; text-wrap: balance; }
+
+/* Google's credits: its name and every source it names, always in full and never under a panel. */
+.live-map-google { inline-size: fit-content; max-inline-size: 100%; margin: 0 0 6px; padding: 5px 10px; border-radius: 12px; font-size: .7rem; line-height: 1.35; background: rgb(255 255 255 / .98); color: #1f2937; }
+.live-map-google-name { font-weight: 700; margin-inline-end: 4px; }
+.live-map-earth .maplibregl-ctrl-attrib { display: none; }
