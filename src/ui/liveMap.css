@@ -46,3 +46,4 @@
 /* Google's credits: its name and every source it names, always in full and never under a panel. */
 .live-map-google { inline-size: fit-content; max-inline-size: 100%; margin: 0 0 6px; padding: 5px 10px; border-radius: 12px; font-size: .7rem; line-height: 1.35; background: rgb(255 255 255 / .98); color: #1f2937; }
 .live-map-google-name { font-weight: 700; margin-inline-end: 4px; }
+.live-map-earth .maplibregl-ctrl-attrib { display: none; }

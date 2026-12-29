@@ -239,6 +239,8 @@ const en = {
   version: (v: string, commit: string, when: string) => `Dale! ${v} (${commit}) · app updated ${when}`,
   about: 'About this version',
   versionLabel: 'Version and when this app was updated:',
+  mapGoogle: { up: 'Up close, the live map for people signed in includes Google Maps features and content. Using it is subject to the', terms: 'Google Maps Additional Terms of Service', and: 'and the', privacy: 'Google Privacy Policy',
+    photos: 'Without it, the air photos come straight from the New Jersey Office of GIS, whose server sees which area you look at.' },
   licenses: 'Open-source software and map data licenses · Walking distances © OpenStreetMap contributors (ODbL 1.0)',
   // NJ Transit developer data terms: say the data was obtained from NJ Transit and is redistributed
   // from Dale's own server, and that it may not be real time. Shown with every dataset that is not the demo.
@@ -1082,6 +1084,8 @@ const es: Strings = {
   version: (v: string, commit: string, when: string) => `Dale! ${v} (${commit}) · app actualizada el ${when}`,
   about: 'Sobre esta versión',
   versionLabel: 'Versión y cuándo se actualizó esta app:',
+  mapGoogle: { up: 'De cerca, el mapa en vivo de quienes iniciaron sesión incluye funciones y contenido de Google Maps. Su uso está sujeto a las', terms: 'Condiciones adicionales del servicio de Google Maps', and: 'y a la', privacy: 'Política de privacidad de Google',
+    photos: 'Sin él, las fotos aéreas vienen directamente de la Oficina de GIS de Nueva Jersey, cuyo servidor ve qué zona miras.' },
   licenses: 'Licencias del software libre y de los datos del mapa · Distancias a pie © colaboradores de OpenStreetMap (ODbL 1.0)',
   dataObtained: 'Datos de horarios obtenidos de NJ Transit y redistribuidos desde el servidor propio de Dale!, no desde un servidor de NJ Transit.',
   notRealTime: 'Es posible que esta información no sea en tiempo real.',

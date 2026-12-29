@@ -32,6 +32,9 @@ const FIRST_GROUND = -20;
 const FAILURES = 12;
 /** No ground by then: a weak signal, or Google is down. The photos stay, and nothing keeps drawing for a scene that will not come. */
 const GROUND_WITHIN_MS = 25_000;
+/** The share of the tiles in view that must be there before the scene takes the map's place. */
+const MOSTLY = 0.9;
+const SKY = [0.74, 0.83, 0.92] as const;
 const rad = (degrees: number) => degrees * Math.PI / 180;
 
 /** Google's 3D scene as one layer of the live map, so the map's camera, fingers and buttons work on it as before.
@@ -180,14 +183,17 @@ export function createEarthScene({ map, api, opening, onShown, onCredits, onFail
         sign.scale.set(width / 2 * tall, height / 2 * tall, 1);
         sign.renderOrder = vehicle.mine ? 2 : 1;
       }
-      renderer.resetState();
-      // Nothing of the flat map may hide the scene.
-      gl.clear(gl.DEPTH_BUFFER_BIT);
-      renderer.render(scene, camera);
-      renderer.resetState();
-      if (!shown && tiles.visibleTiles.size > 0 && groundKnown) { shown = true; onShown(); }
+      // Google allows its scene on no screen with another map: it stays out of sight until it covers the view, and from then on it is alone.
+      if (!shown && groundKnown && (tiles.loadProgress > MOSTLY || performance.now() - opened > GROUND_WITHIN_MS)) { shown = true; onShown(); }
+      if (shown) {
+        renderer.resetState();
+        gl.clearColor(...SKY, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        renderer.render(scene, camera);
+        renderer.resetState();
+      }
       const line = [...names].sort((a, b) => b[1] - a[1]).map(([name]) => name).join('; ');
-      if (line !== credits) { credits = line; onCredits(line); }
+      if (shown && line !== credits) { credits = line; onCredits(line); }
       if (tiles.loadProgress < 1) again();
       spent.frames++; spent.slowest = Math.max(spent.slowest, performance.now() - started);
     },

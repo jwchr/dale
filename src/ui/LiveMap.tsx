@@ -252,9 +252,10 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
       followFrom = performance.now() + (preference.matches ? 0 : 1450);
     });
     let earth: EarthScene | undefined, earthAsked = false, over = false;
-    /** The flat map and its vehicles step aside while Google's scene stands in their place. */
+    /** The flat map, its vehicles and its credits step aside while Google's scene stands in their place. */
     const flatMap = (show: boolean) => {
-      for (const { id } of m.getStyle().layers) if (/^(detail-|photo|buildings-3d|fleet-(boxes|signs|shadows))/.test(id)) m.setLayoutProperty(id, 'visibility', show ? 'visible' : 'none');
+      for (const { id } of m.getStyle().layers) if (id !== earth?.layer.id) m.setLayoutProperty(id, 'visibility', show ? 'visible' : 'none');
+      m.getContainer().classList.toggle('live-map-earth', !show);
     };
     const closeEarth = () => {
       earthAsked = false;
