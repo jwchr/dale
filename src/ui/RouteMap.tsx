@@ -250,15 +250,7 @@ export default function RouteMap({ stops, bus, others, you, dark, label, failedT
   }, [stops, bus, path]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The other buses drive on between their reports too, a few pictures a second: they are small.
-  const othersKey = JSON.stringify(others) ?? '', [moving, setMoving] = useState(motionOn);
-  // The phone's reduce-motion setting takes effect at once, not at the next report.
-  useEffect(() => {
-    if (typeof matchMedia !== 'function') return;
-    const setting = matchMedia('(prefers-reduced-motion: reduce)');
-    const changed = () => { setMoving(motionOn()); if (map.current && loaded.current === map.current) moveBus(map.current, latest.current.bus); };
-    setting.addEventListener('change', changed);
-    return () => setting.removeEventListener('change', changed);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const othersKey = JSON.stringify(others) ?? '';
   useEffect(() => {
     if (el.current) el.current.dataset.others = String(others?.length ?? 0);
     const at = appNow(), { packet, still } = othersPacket(others, at), motion = motionOn();
@@ -274,7 +266,7 @@ export default function RouteMap({ stops, bus, others, you, dark, label, failedT
     const step = (t: number) => { if (t - last >= OTHERS_FRAME_MS) { last = t; draw(); } frame = requestAnimationFrame(step); };
     frame = requestAnimationFrame(step);
     return () => cancelAnimationFrame(frame);
-  }, [othersKey, moving, failed]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [othersKey, failed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Keeps the camera on the bus. A zoom or turn the rider is still making is left alone until it ends. */
   function follow(m: MapLibreMap, at: { lat: number; lon: number }) {
@@ -436,10 +428,9 @@ function othersPacket(others: OtherBus[] | undefined, now: number): { packet: Fl
 function stopData(stops: MapStop[]): FeatureCollection {
   return { type: 'FeatureCollection', features: stops.map((s) => ({ type: 'Feature', properties: { name: bundledStopLabel(s.name, s.city), state: s.state, current: !!s.current }, geometry: { type: 'Point', coordinates: [s.lon, s.lat] } })) };
 }
-/** The rider's own motion choices: the Settings switch and the phone's reduce-motion setting. */
+/** The Settings switch. The phone's reduce-motion setting doesn't still the buses: where a bus is now is what these maps are for (D139). */
 function motionOn(): boolean {
-  if (typeof requestAnimationFrame !== 'function' || typeof matchMedia !== 'function') return false;
-  return document.documentElement?.dataset?.liveMotion !== 'off' && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  return typeof requestAnimationFrame === 'function' && document.documentElement?.dataset?.liveMotion !== 'off';
 }
 function othersData(others?: readonly { lat: number; lon: number; route: string }[]): FeatureCollection {
   return { type: 'FeatureCollection', features: (others ?? []).map(b => ({ type: 'Feature', properties: { route: b.route }, geometry: { type: 'Point', coordinates: [b.lon, b.lat] } })) };

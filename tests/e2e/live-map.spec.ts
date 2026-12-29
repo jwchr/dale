@@ -192,3 +192,34 @@ test('a bus is already driving when the map opens, and only opening or waking as
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await expect.poll(() => asked.filter(path => path === FLEET_START_PATH).length).toBe(2);
 });
+
+// Jeff, Dec 29, 2026: "The buses still don't move when I look". A phone set to less motion used to get a still map (D139).
+test('buses keep driving on a phone set to less motion', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.addInitScript(() => localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang: 'en', skin: 'household', tourSeen: true })));
+  await page.route('**/*', route => new URL(route.request().url()).hostname === 'localhost' ? route.fallback() : route.abort());
+  // The one check here on the running clock: a pinned ?now= holds every estimate still.
+  const at = Date.now() - 5_000;
+  const start: FleetPacket2 = { v: 2, receivedAt: at, sources: { bus: { source: 'NJ Transit BUSDV2', sourceAt: at } },
+    vehicles: [{ key: 'mock-mid', kind: 'bus', route: '165', lat: 40.89, lon: -74.05, at, was: [[40.882, -74.05, at - 60_000], [40.886, -74.05, at - 30_000]] }] };
+  await page.route(url => /^\/v\d\/fleet/.test(url.pathname), route => route.fulfill({ json: start }));
+  await page.goto('/?printed=1');
+  await page.getByRole('button', { name: 'Map', exact: true }).click();
+  const canvas = page.getByRole('region', { name: 'Live map' }).locator('canvas');
+  await expect(page.locator('.live-map-count')).toContainText('1 bus live');
+  await page.getByRole('button', { name: 'Zoom in' }).click({ clickCount: 3, delay: 50 });
+  // The map itself has settled once two pictures without the bus's own patch agree; then only the bus can change the picture.
+  const box = (await canvas.boundingBox())!, mid = { x: box.x + box.width / 2 - 90, y: box.y + box.height / 2 - 110, width: 180, height: 130 };
+  const corner = { x: box.x + 10, y: box.y + box.height - 170, width: 120, height: 60 };
+  await expect(async () => {
+    const one = await page.screenshot({ clip: corner }); await page.waitForTimeout(700);
+    expect(one.equals(await page.screenshot({ clip: corner }))).toBe(true);
+  }).toPass({ timeout: 20_000 });
+  // A late tile could change one picture. Only a driving bus changes every one of them.
+  let last = await page.screenshot({ clip: mid });
+  for (let i = 0; i < 4; i++) {
+    await page.waitForTimeout(900);
+    const next = await page.screenshot({ clip: mid });
+    expect(next.equals(last), `picture ${i + 1} is the same as the one before`).toBe(false); last = next;
+  }
+});

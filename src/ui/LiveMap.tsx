@@ -45,6 +45,7 @@ function vehicleColor(kind: FleetVehicle2['kind'], route: string) {
 }
 const AREAS = ['bergen', 'north', 'nj'] as const;
 type Area = typeof AREAS[number];
+/** The phone's reduce-motion setting stills the camera's swings. The vehicles drive on: where a bus is now is what this map is for (D139). */
 const MOTION_QUERY = '(prefers-reduced-motion: reduce)';
 const DRAW_INTERVAL_MS = 50;
 const ATTRIBUTION = '<a href="https://protomaps.com">Protomaps</a> © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
@@ -253,7 +254,7 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
       if (!styleLoaded || document.hidden || contextLost) return;
       const source = m.getSource<GeoJSONSource>('fleet');
       if (!source) return;
-      const vehicles = fleetMotion(tracks.current, liveNow(clock.current), preference.matches);
+      const vehicles = fleetMotion(tracks.current, liveNow(clock.current));
       const unchanged = drawn.current.length === vehicles.length && vehicles.every(({ key, kind, route, lat, lon }, i) => {
         const old = drawn.current[i];
         return old?.key === key && old.kind === kind && old.route === route && old.lat === lat && old.lon === lon;
@@ -262,16 +263,17 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
         source.setData(vehicleData(vehicles));
         // A stopped bus keeps the direction it was last measured traveling.
         for (const { key } of vehicles) {
-          const heading = fleetBearing(tracks.current.get(key), liveNow(clock.current), preference.matches);
+          const heading = fleetBearing(tracks.current.get(key), liveNow(clock.current));
           if (heading !== undefined) bearings.set(key, heading);
         }
         if (bearings.size > vehicles.length + 500) { const live = new Set(vehicles.map(v => v.key)); for (const key of bearings.keys()) if (!live.has(key)) bearings.delete(key); }
         const followed = follow.current && vehicles.find(v => v.key === follow.current);
         if (followed && performance.now() > followFrom) {
           // Turn with the bus a little each frame, the short way round, so corners swing instead of snapping.
+          // On a phone set to less motion the map keeps the heading it had when the bus was tapped (D139).
           const heading = bearings.get(followed.key), now = m.getBearing();
           const turn = heading === undefined ? 0 : ((heading - now + 540) % 360) - 180;
-          m.jumpTo({ center: [followed.lon, followed.lat], bearing: now + (preference.matches ? turn : turn * 0.12) });
+          m.jumpTo({ center: [followed.lon, followed.lat], bearing: preference.matches ? now : now + turn * 0.12 });
         }
         const view = m.getBounds(), padLat = (view.getNorth() - view.getSouth()) * 0.15, padLon = (view.getEast() - view.getWest()) * 0.15;
         const inView = m.getZoom() >= BOX_ZOOM - 0.5 ? vehicles.filter(({ lat, lon }) =>
@@ -283,13 +285,13 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
     };
     const animate = (time: number) => {
       frame = 0;
-      if (document.hidden || preference.matches || contextLost) return;
+      if (document.hidden || contextLost) return;
       if (time - lastDraw >= DRAW_INTERVAL_MS) draw();
       if (drawn.current.length) frame = requestAnimationFrame(animate);
     };
     const refresh = () => {
       cancelFrame(); draw();
-      if (!document.hidden && !contextLost && !preference.matches && drawn.current.length) frame = requestAnimationFrame(animate);
+      if (!document.hidden && !contextLost && drawn.current.length) frame = requestAnimationFrame(animate);
     };
     refreshDraw.current = refresh;
     const visibility = () => {
@@ -297,7 +299,7 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
       if (contextLost && !document.hidden) lostTimer = setTimeout(() => setFailed(true), 5000);
       refresh();
     };
-    const motion = () => { setReduced(preference.matches); refresh(); };
+    const motion = () => setReduced(preference.matches);
     preference.addEventListener('change', motion);
     document.addEventListener('visibilitychange', visibility);
     m.on('style.load', () => { styleLoaded = true; refresh(); });
@@ -358,7 +360,7 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
     <p className="small live-map-count" role="status">{state === 'loading' ? s.loading : fresh.length && packet
       ? s.counts(counts, [...new Set(Object.values(packet.sources).map(({ source }) => sourceName(source)))].join(', '),
         formatTime12(Math.max(...fresh.map(vehicle => vehicle.at)), 'America/New_York', lang))
-        + (reduced ? '' : ` ${s.estimate}`)
+        + ` ${s.estimate}`
       : s.none}</p>
     {failed ? <div className="map-failed"><p className="warn small" role="note">{s.failed}</p>
       <button type="button" className="ghost" onClick={() => { resetMapProtocol(); setFailed(false); }}>{mapStrings[lang].retry}</button></div>
