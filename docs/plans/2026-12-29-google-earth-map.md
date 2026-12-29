@@ -14,8 +14,8 @@ Jeff picked this look on Dec 29, 2026 (D138) from pictures of three: today's dra
 ## Cost and the limit
 Google's pricing pages, read Dec 29, 2026: only the first ("root") request of a session is billed, one covers about three hours, 1,000 a month are
 free, then $6 per 1,000. Dale never makes request 1,001:
-1. The Worker counts each root request in its Durable Object **before** sending it, by Google's billing month (Pacific time), and refuses the next
-   one at 1,000. A count that cannot be read or saved is a refusal. A failed request stays counted.
+1. The Worker counts each root request in its Durable Object **before** sending it, over the last 31 days, so it holds wherever Google's
+   month begins, and refuses the next one at 1,000. A count that cannot be read or saved is a refusal. A failed request stays counted.
 2. At most 60 a day, so one bad day cannot use up the month, and one open root request per signed-in person at a time.
 3. A session is used again for as long as Google allows, so reopening the map within it costs nothing.
 4. In Google's console: the key works for the Map Tiles API only, and the daily quota is lowered if the console accepts it (its
@@ -29,7 +29,7 @@ tile through and adds the key itself; Google's own pages name a proxy server as 
   only paths of the 3D tiles, only GET. Anything else is refused before Google is asked. No redirect is followed.
 - Dale Drive's Worker says whether a sign-in key is good; that answer is kept in memory for at most five minutes, so signing out ends access within that time.
 - Google's `Cache-Control` is passed on unchanged. The Worker stores no tile and fetches none ahead: Google's terms forbid both.
-- Each person has a limit on tiles per minute. The number comes from step 1's measurement.
+- Each person has a limit on tiles per minute, under Google's 12,000 a minute for the whole project. The number comes from step 1's measurement.
 
 ## Drawing it
 - [3DTilesRendererJS](https://github.com/NASA-AMMOS/3DTilesRendererJS) (Apache 2.0) on three.js (MIT). Its `fetchData` hook lets every tile go through the Worker.
@@ -45,7 +45,7 @@ tile through and adds the key itself; Google's own pages name a proxy server as 
 4. Live, then check the counter against Google's own usage page the next day.
 
 ## Tests that must fail on a planted mistake
-- Request 1,000 goes out and 1,001 never does, also with two at the same moment and after a restart; a new Pacific month starts again.
+- Request 1,000 goes out and 1,001 never does, also with two at the same moment and after a restart; one from 31 days ago no longer counts.
 - No key, a wrong key, or a signed-out key: no request to Google. Another host, a path outside 3D tiles or an encoded `..` is refused.
 - The key is in no answer, redirect, header or error, including when Google itself fails with the key in its message.
 - Tiles are not stored. Google's cache rules arrive unchanged.
