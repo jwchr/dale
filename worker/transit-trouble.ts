@@ -1345,7 +1345,7 @@ export class TransitTrouble {
     const takeSecond = createSecondFeed(ds);
     const standIns = Object.fromEntries(Object.entries(trips).filter(([, trip]) => ['neither', 'boardNoGps'].includes(ghostBucket(trip)))
       .map(([id, trip]) => [id, { ...trip, gps: trip.secondGps }]));
-    const record = ghostFixRecorder(standIns);
+    const record = ghostFixRecorder(standIns, [], false);
     let listing: Awaited<ReturnType<typeof page.list>> | undefined, mainIndex = 0, mainProgress = false, listed = false;
     let issue = pending.issue;
     const note = (reason: GhostIssue) => { second.partial = true; issue = reason; };

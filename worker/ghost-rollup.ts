@@ -156,8 +156,10 @@ export function matchGhostBoards(trips: GhostTrips, sightings: BoardSighting[]) 
   return !ambiguous;
 }
 
-export function ghostBucket(trip: Pick<GhostTrip, 'gps' | 'boardGps' | 'onBoard' | 'origin'>): GhostBucket {
-  const reporting = [trip.gps, trip.boardGps].flatMap(gps => Object.values(gps?.vehicles ?? {})).filter(vehicle => vehicle.inWindow && !vehicle.stray);
+export function ghostBucket(trip: Pick<GhostTrip, 'gps' | 'boardGps' | 'boardBuses' | 'onBoard' | 'origin'>): GhostBucket {
+  // The departure board names a trip's bus itself, so a bus it named is the trip's own wherever it reports from.
+  const reporting = [trip.gps, trip.boardGps].flatMap(gps => Object.entries(gps?.vehicles ?? {}))
+    .flatMap(([bus, vehicle]) => vehicle.inWindow && (!vehicle.stray || trip.boardBuses.includes(bus.slice(1))) ? vehicle : []);
   if (reporting.length) {
     if (!trip.origin) return 'gpsUnknown';
     return reporting.some(vehicle => (vehicle.maxKm ?? 0) + Number.EPSILON >= MOVED_KM) ? 'moved' : 'gpsNotMoved';
@@ -214,15 +216,17 @@ export function reconcileGhostBoardGps(trips: GhostTrips, adjacent: GhostBoardWi
   }
 }
 
-/** One accumulator per scheduled trip. The index is rebuilt from private, checkpointed trip state. */
-export function ghostFixRecorder(trips: GhostTrips, adjacent: GhostBoardWindow[] = []) {
+/** One accumulator per scheduled trip. The index is rebuilt from private, checkpointed trip state. A stray bus is
+ *  looked for only where reports are read for at least 30 minutes past the trip's window, so a late bus can show it was the
+ *  trip's own: not for the night's last trips, and not in the second feed (`checkStray` false), read only to the window's end. */
+export function ghostFixRecorder(trips: GhostTrips, adjacent: GhostBoardWindow[] = [], checkStray = true) {
+  const lastTrip = Object.values(trips).reduce((last, trip) => Math.max(last, trip.scheduledAt), 0);
   const boardedBuses = indexBoardWindows(trips, adjacent);
   const record = (trip: GhostTrip, bus: string, at: number, fix: Position, evidence: 'gps' | 'boardGps') => {
     const km = trip.origin ? distanceM(trip.origin, fix) / 1000 : undefined;
     const gps = trip[evidence] ??= { vehicles: {}, firstFixAt: at, maxKm: km };
-    // The departure board names a trip's bus itself, so only a trip number in the bus feed is checked.
     const vehicle = gps.vehicles[':' + bus] ??= { inWindow: false,
-      ...(evidence === 'boardGps' ? { boardFixes: [] } : km !== undefined && { stray: [km, km] }) };
+      ...(evidence === 'boardGps' ? { boardFixes: [] } : checkStray && km !== undefined && trip.scheduledAt <= lastTrip - GHOST_AFTER_MS && { stray: [km, km] }) };
     // Movement counts only inside the -10/+30 minute window, as the plan defines it (CodeRabbit, #428).
     if (inWindow(trip, at)) {
       vehicle.inWindow = true;
@@ -268,11 +272,8 @@ export function makeGhostRollup(date: string, schedule: GhostTrips, gpsCoverage:
     const [route, direction] = trip.key;
     const group = groups[TROUBLE_ROUTES.indexOf(route) * 2 + direction]!;
     let bucket = ghostBucket(trip);
-    const second = version === 2 && trip.secondGps && (bucket === 'boardNoGps' || bucket === 'neither')
-      ? ghostBucket({ ...trip, gps: trip.secondGps, boardGps: undefined }) : bucket;
-    // A stray bus in the second feed is no stand-in either.
-    const standIn = second !== bucket;
-    if (standIn) { bucket = second; secondFeedRuns++; }
+    const standIn = version === 2 && !!trip.secondGps && (bucket === 'boardNoGps' || bucket === 'neither');
+    if (standIn) { bucket = ghostBucket({ ...trip, gps: trip.secondGps, boardGps: undefined }); secondFeedRuns++; }
     group[bucket]++;
     group.scheduled++;
     return { key: trip.key, scheduledAt: trip.scheduledAt, bucket, ...(version === 2 && { stopNames: trip.stopNames }),
