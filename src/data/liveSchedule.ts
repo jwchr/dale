@@ -86,7 +86,8 @@ export async function loadLiveSchedule(api: string | undefined, signal: AbortSig
   };
   let cache: Cache | undefined;
   const readSaved = async () => {
-    const copy = await cache!.match(fullUrl);
+    // The full address holds what a build from before the small schedule saved, and that build may still open: it is left alone.
+    const copy = await cache!.match(smallUrl) ?? await cache!.match(fullUrl);
     if (!copy) return undefined;
     const body: unknown = await copy.json(), ds = validate(isPacked(body) ? unpackSchedule(body).raw : body), at = Number(copy.headers.get('x-arriba-saved-at'));
     return { saved: { ds, ...(Number.isFinite(at) && at > 0 ? { savedAt: at } : {}) }, version: copy.headers.get(VERSION_HEADER) };
@@ -127,8 +128,8 @@ export async function loadLiveSchedule(api: string | undefined, signal: AbortSig
   const save = async ({ text, version }: Pick<Awaited<ReturnType<typeof download>>, 'text' | 'version'>): Promise<boolean> => {
     if (!cache) return false;
     try {
-      // One saved copy, small or full, under one address: two tabs saving at once can never leave none (CodeRabbit, #704).
-      await cache.put(fullUrl, new Response(text, { headers: {
+      // Either kind goes under this one address: two tabs saving at once can never leave none (CodeRabbit, #704).
+      await cache.put(smallUrl, new Response(text, { headers: {
         'content-type': 'application/json', 'x-arriba-saved-at': String(Date.now()), ...(version ? { [VERSION_HEADER]: version } : {}),
       } }));
       return true;
