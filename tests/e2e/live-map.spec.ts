@@ -195,6 +195,8 @@ test('a bus is already driving when the map opens, and only opening or waking as
 
 // Jeff, Dec 29, 2026: "The buses still don't move when I look". A phone set to less motion used to get a still map (D139).
 test('buses keep driving on a phone set to less motion', async ({ page }) => {
+  // GitHub's computers draw the full-screen map without a graphics chip: one picture can take several seconds there.
+  test.setTimeout(90_000);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.addInitScript(() => localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang: 'en', skin: 'household', tourSeen: true })));
   await page.route('**/*', route => new URL(route.request().url()).hostname === 'localhost' ? route.fallback() : route.abort());
