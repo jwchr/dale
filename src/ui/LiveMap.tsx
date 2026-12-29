@@ -447,7 +447,7 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
     if (m.getLayer('fleet-dots')) { paint(); return; }
     void m.once('style.load', paint);
     return () => { m.off('style.load', paint); };
-  }, [picked?.key, failed]);
+  }, [picked?.key, failed, lang, s.locale, api]); // and whenever the map above is made anew
 
   function zoomTo(next: Area) {
     const m = map.current;
