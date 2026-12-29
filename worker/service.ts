@@ -1,6 +1,7 @@
 import { sha256Hex } from '../src/data/sha256';
 import { parseRouteGeometry, MAX_GEOMETRY_BYTES } from '../src/domain/routeDistance';
 import { parseRescueSchedule, RESCUE_SCHEDULE_MAX_BYTES } from '../src/domain/rescueSchedule';
+import { packSchedule } from '../src/domain/packedSchedule';
 import type { Dataset } from '../src/domain/types';
 import { isServiceActive } from '../src/domain/schedule';
 import { validServiceDate, validVehicleId, LIVE_MAX_AGE_MS, LIVE_SOURCE, type LiveBusSnapshot } from '../src/domain/liveBus';
@@ -1376,6 +1377,8 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
   const roadTimes = createRoadTimesHandler(), earthTile = createEarthTiles();
   const schedule = JSON.stringify(ds), { trips } = departureIndex(ds);
   let scheduleVersion: Promise<string> | undefined;
+  /** The same schedule in about a ninth of the bytes, worked out once for each start of the Worker. */
+  let smallSchedule: string | undefined;
   return {
     /** The Cron Trigger in wrangler.jsonc: a backup for the feed object's own alarm (docs/HISTORY_COLLECTION.md). */
     async scheduled(_controller: unknown, env: Pick<Env, 'FEED'>): Promise<void> {
@@ -1483,8 +1486,8 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
         headers.set('cache-control', 'public, max-age=300');
         return reply(rescue);
       }
-      if (url.pathname === '/v1/schedule' || url.pathname === '/v1/schedule-version') {
-        if (url.pathname === '/v1/schedule-version' && url.search) return reply('Invalid schedule version query', 400);
+      if (url.pathname === '/v1/schedule' || url.pathname === '/v2/schedule' || url.pathname === '/v1/schedule-version') {
+        if (url.pathname !== '/v1/schedule' && url.search) return reply('Invalid schedule query', 400);
         // A failed hash must not stay cached for the life of the isolate; the next request retries.
         scheduleVersion ??= sha256Hex(schedule).catch(error => { scheduleVersion = undefined; throw error; });
         // A failed hash answers 503 with the usual headers instead of an uncaught error the phone would read as offline.
@@ -1500,6 +1503,10 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
           return reply(schedule);
         }
         headers.set('content-type', 'application/json');
+        if (url.pathname === '/v2/schedule') {
+          headers.set('cache-control', 'public, no-cache');
+          return reply(smallSchedule ??= JSON.stringify(packSchedule(ds, version)));
+        }
         return reply(JSON.stringify({ v: 1, version }));
       }
       if (url.pathname === '/v1/geometry') {

@@ -44,6 +44,7 @@ async function setup(page: Page, lang: 'en' | 'es' = 'en', mismatch = false) {
   return state;
 }
 for (const lang of ['en', 'es'] as const) test(`route distance is compact, source-timed and shared across home/waiting/onboard (${lang})`, async ({ page }) => {
+  test.setTimeout(90_000); // four accessibility scans: about 25 seconds on GitHub's computers
   await page.setViewportSize({ width: 320, height: 900 });
   const state = await setup(page, lang), row = page.locator('.deps li[data-trip-instance="T1@20261104"]');
   const label = row.locator('.route-distance');
@@ -67,7 +68,7 @@ for (const lang of ['en', 'es'] as const) test(`route distance is compact, sourc
   await page.getByRole('dialog').screenshot({ path: `test-results/distance-onboard-${lang}.png` });
   const before = await ride.locator('span').first().textContent();
   state.now += 31000; state.observedAt = state.now - 15000; state.lat = (b.lat! + c.lat!) / 2; state.lon = (b.lon! + c.lon!) / 2;
-  await page.clock.fastForward(31000); await expect(ride).not.toContainText(before!);
+  await page.clock.fastForward(31000); await expect(ride).not.toContainText(before!, { timeout: 15_000 });
   state.failed = true; await page.clock.fastForward(31000);
   const frozen = await ride.locator('span').first().textContent();
   // Lost connection to Dale: the last GPS fix is still fresh, so the distance is not stale yet.
