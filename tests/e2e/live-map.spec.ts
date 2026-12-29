@@ -194,6 +194,17 @@ test('a bus is already driving when the map opens, and only opening or waking as
   await expect.poll(() => asked.filter(path => path === FLEET_START_PATH).length).toBe(2);
 });
 
+test('asks for every route\'s streets once, when the map opens, and works without them', async ({ page }) => {
+  const asked: string[] = [];
+  page.on('request', request => { if (request.url().includes('/data/bus-lines.json')) asked.push(request.url()); });
+  await page.goto('/?printed=1&now=2026-12-22T18:59');
+  await expect(page.getByRole('button', { name: 'Map', exact: true })).toBeVisible();
+  expect(asked).toEqual([]);
+  await openMap(page, 'en', 200);
+  await expect.poll(() => asked.length).toBe(1);
+  await expect(page.locator('.live-map').getByRole('status')).toHaveText(copy.en.count);
+});
+
 // Jeff, Dec 29, 2026: "The buses still don't move when I look". A phone set to less motion used to get a still map (D139).
 test('buses keep driving on a phone set to less motion', async ({ page }) => {
   // GitHub's computers draw the full-screen map without a graphics chip: one picture can take several seconds there.

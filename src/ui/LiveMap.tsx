@@ -23,7 +23,7 @@ import { bundledLabelLayers, bundledMapLabel, MAP_FILE } from './mapStyle';
 import { mapStrings } from './mapStrings';
 import { useFleet } from './useFleet';
 import { RAIL_COLOR, vehicleParts } from './vehicleShape';
-import { useMapRoads } from './useRouteGeometry';
+import { useAllRoads } from './useRouteGeometry';
 import './liveMap.css';
 
 addProtocol('njphoto', (request, controller) => loadPhoto(request.url, controller.signal));
@@ -108,7 +108,7 @@ const trainBadge: ExpressionSpecification = ['==', ['get', 'kind'], 'train'];
 const vehicleCode = (key: string) => key.slice(0, 5).toUpperCase();
 
 export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: string; lang: Lang; now: number }) {
-  const roads = useMapRoads(ds, api);
+  const roads = useAllRoads(ds, api);
   const { packet, previous, state } = useFleet(api, now);
   const s = liveMapStrings[lang];
   const time = liveNow(now);

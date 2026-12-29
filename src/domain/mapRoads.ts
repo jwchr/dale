@@ -1,22 +1,22 @@
 /** Dale's own route shapes for the live map: a bus on one of them drives along its road between reports, not across lots
  *  (Jeff, Dec 28, 2026: "on its current speed and destination"). NJ Transit's list of every bus names a route, not a trip,
  *  so the shape is the one both of the bus's last two places lie on. Pure and deterministic. */
+import { routeNumber } from './busLines.ts';
 import { DRIVE_ENDS_MS, drivenMs, spotAt, type Line, type Spot } from './deadReckon';
 import { distanceM } from './direction';
 import { roadProgress, type RouteGeometry } from './routeDistance';
 import type { Dataset } from './types';
 
-/** Shapes by route number. Letters are left out ("165T" is under "165"), since the list of every bus may leave them out too. */
-export type MapRoads = ReadonlyMap<string, readonly Line[]>;
-const number = (route: string) => /^\d+/.exec(route)?.[0] ?? route;
+/** Shapes by route number (`routeNumber`). */
+export type MapRoads = Pick<ReadonlyMap<string, readonly Line[]>, 'get'>;
 
-export function mapRoads(ds: Dataset, geometry: RouteGeometry): MapRoads {
+export function mapRoads(ds: Dataset, geometry: RouteGeometry): ReadonlyMap<string, readonly Line[]> {
   const names = new Map(ds.routes.map(r => [r.id, r.shortName])), patterns = new Map(ds.patterns.map(p => [p.id, names.get(p.routeId)]));
   const ids = new Map<string, Set<string>>();
   for (const { id, patternId } of ds.trips) {
     const name = patterns.get(patternId), shape = Object.hasOwn(geometry.trips, id) ? geometry.trips[id]!.shapeId : undefined;
     if (!name || !shape) continue;
-    const key = number(name), set = ids.get(key);
+    const key = routeNumber(name), set = ids.get(key);
     if (set) set.add(shape); else ids.set(key, new Set([shape]));
   }
   return new Map([...ids].map(([route, shapes]) => [route, [...shapes].flatMap(id => {
@@ -42,7 +42,7 @@ function fit(line: Line, start: number | undefined, to: Spot, straight: number, 
 /** The route's shapes a bus may have driven between its last two places. */
 export function roadsBetween(roads: MapRoads | undefined, route: string, from: Spot, to: Spot, ms: number): OnRoad[] {
   const straight = distanceM(from, to);
-  return (roads?.get(number(route)) ?? []).flatMap(line => fit(line, roadProgress(line, from), to, straight, ms));
+  return (roads?.get(routeNumber(route)) ?? []).flatMap(line => fit(line, roadProgress(line, from), to, straight, ms));
 }
 /** Of the shapes it may have been on, those its next place still fits. */
 export const keptRoads = (roads: readonly OnRoad[], to: Spot, straight: number, ms: number) => roads.flatMap(({ line, meters }) => fit(line, meters, to, straight, ms));
