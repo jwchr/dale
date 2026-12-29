@@ -1,4 +1,5 @@
 import { AVERAGE_MS, closing, drivenMs, JUMP_M, lineBearing, openShare, spotAt, type Closing, type Line, type Spot } from './deadReckon';
+import { routeNumber } from './busLines.ts';
 import { distanceM } from './direction';
 import { bearingBetween } from './mapTilt';
 import { forkAhead, keptRoads, roadsBetween, type MapRoads, type OnRoad } from './mapRoads';
@@ -25,6 +26,8 @@ const ASIDE_M_PER_MS = 0.02, ASIDE_MOST_MS = 15_000;
 interface Place extends Spot { at: number; /** How far it had driven by then. */ meters: number }
 /** The way one bus drove, from its reported places, and the way it goes on from the last: along its route's shape, or straight. */
 export interface Way {
+  /** The route its last believed report named. */
+  route: string;
   places: readonly Place[];
   /** Its last report, when that had it further back than the one before and is not believed yet. */
   doubt?: Spot;
@@ -39,23 +42,24 @@ export interface Way {
   aside?: Spot & { from: number; length: number };
 }
 
-const start = (spot: Spot, at: number): Way => ({ places: [{ lat: spot.lat, lon: spot.lon, at, meters: 0 }], roads: [], meters: 0, until: Infinity, metersPerMs: 0, at });
+const start = (spot: Spot, at: number, route: string): Way => ({ route, places: [{ lat: spot.lat, lon: spot.lon, at, meters: 0 }], roads: [], meters: 0, until: Infinity, metersPerMs: 0, at });
 const turned = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180);
 
 /** The way after one more report. */
 export function wayOn(way: Way | undefined, spot: Spot, at: number, route: string, shapes?: MapRoads): Way {
-  if (!way) return start(spot, at);
+  if (!way) return start(spot, at, route);
   const last = way.places[way.places.length - 1]!, gap = at - last.at, straight = distanceM(last, spot);
   if (straight < WANDER_M) return { ...way, doubt: undefined, at, metersPerMs: average(way.places, at) };
-  if (!(gap > 0) || gap > MAX_FIX_GAP_MS || straight / gap > MAX_M_PER_MS) return start(spot, at);
+  if (!(gap > 0) || gap > MAX_FIX_GAP_MS || straight / gap > MAX_M_PER_MS) return start(spot, at, route);
   const back = !!way.line && turned(lineBearing(way.line, way.meters), bearingBetween(last, spot)) > BACK_DEG;
   if (back && straight < FAR_BACK_M && !(way.doubt && straight >= BACK_M && distanceM(last, way.doubt) >= WANDER_M))
     return { ...way, doubt: { lat: spot.lat, lon: spot.lon }, at, metersPerMs: average(way.places, at) };
-  const kept = back ? [] : keptRoads(way.roads, spot, straight, gap), roads = (kept.length ? kept : roadsBetween(shapes, route, last, spot, gap)).filter(r => r.metersPerMs <= MAX_M_PER_MS);
+  // A bus may take up another route on a street both share.
+  const kept = back || routeNumber(way.route) !== routeNumber(route) ? [] : keptRoads(way.roads, spot, straight, gap), roads = (kept.length ? kept : roadsBetween(shapes, route, last, spot, gap)).filter(r => r.metersPerMs <= MAX_M_PER_MS);
   // One that turned around is on its way back: the way there is no longer what it drives along.
   const all = [...(back ? [last] : way.places), { lat: spot.lat, lon: spot.lon, at, meters: last.meters + (roads[0] ? roads[0].metersPerMs * gap : straight) }];
   const places = all.filter((p, i) => at - p.at <= AVERAGE_MS || i >= all.length - 2);
-  const next = { places, roads, metersPerMs: average(places, at), at };
+  const next = { route, places, roads, metersPerMs: average(places, at), at };
   if (roads[0]) return { ...next, line: roads[0].line, meters: roads[0].meters, until: forkAhead(roads) };
   const line = trail(places);
   return { ...next, line, meters: line[line.length - 2]![2], until: Infinity };

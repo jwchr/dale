@@ -86,6 +86,15 @@ it('waits at a fork instead of driving on where neither road goes', () => {
   expect(fleetMotion(next, third.at + 20_000)[0]!.lat).toBeCloseTo(CORNER, 6);
 });
 
+it('takes the new route\'s road when a bus changes routes on a street both share', () => {
+  const roads = new Map([['165', [EAST]], ['167', [NORTH]]]);
+  const first = report(at(300), START), second = report(at(600), START + 30_000), third = { ...report(at(900), START + 60_000), route: '167' };
+  const motion = startFleetMotion(packet(first), packet(second), second.at, undefined, [], roads);
+  const [bus] = fleetMotion(startFleetMotion(packet(second), packet(third), third.at, motion, fleetMotion(motion, third.at), roads), third.at + 40_000);
+  expect((bus!.lat - CORNER) * LAT).toBeGreaterThan(200);
+  expect(bus!.lon).toBeCloseTo(-74, 6);
+});
+
 it('goes straight when the road would take more than a bus\'s top speed', () => {
   // 900 m apart as the crow flies, 1,700 m by this road, in 30 seconds: 127 mph.
   const side = Math.sqrt(850 ** 2 - 450 ** 2), winding: Line = [[40.8, -74, 0], [40.8 + 450 / LAT, -74 - side / LON, 850], [40.8 + 900 / LAT, -74, 1700], [40.8 + 3000 / LAT, -74, 3800]];
