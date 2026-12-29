@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
+import { unpackSchedule } from '../../src/domain/packedSchedule';
 import { createRouter } from '../../worker/service';
 import { nyDataset, nyTrip } from '../helpers/nyNow';
 
@@ -13,8 +14,8 @@ function setup() {
     NJT_API_USERNAME: '', NJT_API_PASSWORD: '',
     get FEED(): never { throw new Error('Static schedule routes must not access the transit feed'); },
   };
-  const get = (path: string, from = origin, method = 'GET') => router.fetch(
-    new Request('https://worker.example.test/v1/' + path, { method, headers: { origin: from } }), env,
+  const get = (path: string, from = origin, method = 'GET', v = 'v1') => router.fetch(
+    new Request(`https://worker.example.test/${v}/${path}`, { method, headers: { origin: from } }), env,
   );
   return { dataset, get };
 }
@@ -71,4 +72,15 @@ it('retries the hash after a failed one instead of keeping the failure for the l
   const retried = await get('schedule-version');
   expect(retried.status).toBe(200);
   expect(await retried.json()).toEqual({ v: 1, version: createHash('sha256').update(JSON.stringify(dataset), 'utf8').digest('hex') });
+});
+
+it('serves the same schedule small, naming the version the check answers, to Dale only', async () => {
+  const { dataset, get } = setup();
+  const small = await get('schedule', origin, 'GET', 'v2');
+  expect([small.status, small.headers.get('content-type'), small.headers.get('cache-control')]).toEqual([200, 'application/json', 'public, no-cache']);
+  const { version } = await (await get('schedule-version')).json() as { version: string };
+  expect(unpackSchedule(await small.json())).toEqual({ raw: JSON.parse(JSON.stringify(dataset)), version });
+  expect((await get('schedule', 'https://elsewhere.example', 'GET', 'v2')).status).toBe(403);
+  expect((await get('schedule?extra=rescue', origin, 'GET', 'v2')).status).toBe(400);
+  expect((await get('schedule', origin, 'POST', 'v2')).status).toBe(405);
 });

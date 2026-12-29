@@ -398,7 +398,7 @@ function LoadScreen({ status, onRetry, guide, onGuide, onBack, journey, about, o
   }, [guide]);
   return (
     <BilingualButtons enabled={settings.bilingualButtons} lang={settings.lang}><div className={`app${settings.bilingualButtons ? ' bilingual-buttons' : ''}`}>
-      <SkinBackdrop skin={settings.skin} />
+      <SkinBackdrop skin={settings.skin} later={status === 'loading'} />
       <AppHeader rail={!about && guide === 'penn'}>
         {(about || guide === 'guide') && <button className="icon-btn" aria-label={t.back} onClick={about ? () => onAbout(false) : onBack}>‹</button>}
         <span className="wordmark" role="img" aria-label="Dale!">DALE<span className="bang" aria-hidden="true">!</span></span>

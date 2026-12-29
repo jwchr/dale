@@ -2,6 +2,7 @@
 // you can't keep making all these mistakes"). Reads Dale's public endpoints and site, and NJ Transit's public train timetable file,
 // and asks NJ Transit's live feeds for nothing.
 // Saves nothing, and prints only counts, lines and dates; never the server's address, a trip, a vehicle or a position.
+import { unpackSchedule } from '../../src/domain/packedSchedule';
 import { readFileSync } from 'node:fs';
 import { beforeAll, expect, it } from 'vitest';
 // @ts-expect-error plain ESM script without type declarations
@@ -37,6 +38,12 @@ const wait = (seconds: number) => new Promise((resolve) => setTimeout(resolve, s
 let ds: Dataset;
 const today = localYmd(Date.now(), 'America/New_York');
 beforeAll(async () => { ds = withHolidayCorrections(parseDataset(await get('/v1/schedule'))); });
+
+it('sends phones the small schedule with every trip in it', async () => {
+  const full = await get('/v1/schedule'), { raw } = unpackSchedule(await get('/v2/schedule'));
+  // One comparison of the text: a failure must not print the whole timetable.
+  expect(JSON.stringify(raw) === JSON.stringify(full)).toBe(true);
+});
 
 it('has a schedule that reaches the next week', () => {
   expect([today, addDays(today, 7)].filter((d) => !covers(ds, d))).toEqual([]);

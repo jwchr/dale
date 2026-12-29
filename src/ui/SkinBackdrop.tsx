@@ -7,7 +7,8 @@ export const DEFAULT_SKIN: Skin = 'household';
 /** Street maps follow the page, and the one remaining style is light. */
 export function mapIsDark(): boolean { return false; }
 
-export function SkinBackdrop({ skin }: { skin: Skin }) {
+/** `later`: the first screen is still on its way, so Dale's own photo waits and leaves it the whole connection. */
+export function SkinBackdrop({ skin, later = false }: { skin: Skin; later?: boolean }) {
   const personal = useHomePhoto()?.url;
   // The photo and its crop live in one CSS block (household.css, --household-photo), so swapping the
   // picture changes one file; it is read back here only to wait for it to load.
@@ -22,15 +23,16 @@ export function SkinBackdrop({ skin }: { skin: Skin }) {
   const url = personal ?? cssPhoto;
   const [readyUrl, setReadyUrl] = useState<string>();
   // Readiness belongs to this URL: a late earlier load must never paint the wrong photo.
-  const ready = readyUrl === url;
+  // Before the first look at the CSS there is no URL yet: showing the photo then would start its download.
+  const ready = !!url && readyUrl === url;
   useEffect(() => {
-    if (!url || matchMedia('(prefers-reduced-transparency: reduce), (forced-colors: active)').matches) return;
+    if (!url || (later && !personal) || matchMedia('(prefers-reduced-transparency: reduce), (forced-colors: active)').matches) return;
     let active = true;
     const image = new Image(); image.decoding = 'async'; image.fetchPriority = 'low';
     image.onload = () => { if (active) setReadyUrl(url); };
     image.onerror = () => { if (active) setReadyUrl(undefined); }; image.src = url;
     return () => { active = false; image.onload = null; image.onerror = null; };
-  }, [url]);
+  }, [url, later, personal]);
   return (
     <div className="skin-backdrop" aria-hidden="true" data-skin={skin} ref={box}>
       {ready && <div className="photo-backdrop" data-photo={photo} style={personal ? { backgroundImage: `url("${url}")` } : undefined} />}
