@@ -86,11 +86,14 @@ export async function loadLiveSchedule(api: string | undefined, signal: AbortSig
   };
   let cache: Cache | undefined;
   const readSaved = async () => {
-    // The full address holds what a build from before the small schedule saved, and that build may still open: it is left alone.
-    const copy = await cache!.match(smallUrl) ?? await cache!.match(fullUrl);
-    if (!copy) return undefined;
-    const body: unknown = await copy.json(), ds = validate(isPacked(body) ? unpackSchedule(body).raw : body), at = Number(copy.headers.get('x-arriba-saved-at'));
-    return { saved: { ds, ...(Number.isFinite(at) && at > 0 ? { savedAt: at } : {}) }, version: copy.headers.get(VERSION_HEADER) };
+    // The full address holds what a build from before the small schedule saved, and that build may still open and save there: it is
+    // left alone, and the newest copy that reads well is used.
+    const copies = (await Promise.all([smallUrl, fullUrl].map(url => cache!.match(url)))).flatMap(copy => copy ? [{ copy, at: Number(copy.headers.get('x-arriba-saved-at')) || 0 }] : []);
+    for (const { copy, at } of copies.sort((a, b) => b.at - a.at)) try {
+      const body: unknown = await copy.json(), ds = validate(isPacked(body) ? unpackSchedule(body).raw : body);
+      return { saved: { ds, ...(at > 0 && Number.isFinite(at) ? { savedAt: at } : {}) }, version: copy.headers.get(VERSION_HEADER) };
+    } catch { /* The other copy may still read. */ }
+    return undefined;
   };
   let saved: { ds: Dataset; savedAt?: number } | undefined;
   let savedVersion: string | null = null;
