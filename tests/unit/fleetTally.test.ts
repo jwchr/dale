@@ -311,6 +311,37 @@ it('takes no older or unreadable main feed place, and drops a bus that stopped r
   expect(tally.fleet(noon + 120_000)!.vehicles.map(v => v.kind)).toEqual(['lightrail']);
 });
 
+it('follows a bus the main feed dropped by its moves on the list, as after midnight, until it only repeats (Codex on #706)', () => {
+  const tally = createStatsTally({ now: noon }), at = (now: number) => tally.fleet(now)!.vehicles.find(v => v.kind === 'bus');
+  tally.addOwnPlaces([own(0.1, noon - 5_000)], noon - 1_000);
+  tally.addVehicleRows(rows(0.1), noon);
+  // The feed goes on answering, without this bus. The list first repeats it, then has it driving on, then repeats again.
+  const step = (i: number, lon: number) => { tally.addOwnPlaces([own(0.5, noon + i * 30_000 - 5_000, '61999')], noon + i * 30_000 - 1_000); tally.addVehicleRows([bus(busId, lon, 0.234567, ' 165 ')], noon + i * 30_000); };
+  const bused = (now: number) => tally.fleet(now)!.vehicles.filter(v => v.kind === 'bus' && v.lon !== 0.5);
+  step(1, 0.1); expect(bused(noon + 30_000)).toMatchObject([{ lon: 0.1, at: noon - 5_000 }]);
+  step(2, 0.102); step(3, 0.104); step(4, 0.106);
+  expect(bused(noon + 120_000)).toMatchObject([{ lon: 0.106, at: noon + 120_000, route: '165' }]);
+  for (const i of [5, 6, 7, 8]) step(i, 0.106);
+  expect(bused(noon + 240_000)).toEqual([]);
+  expect(at(noon + 240_000)).toMatchObject({ lon: 0.5 });
+});
+
+it('keeps every bus on the map from the halfway answers alone while the polls between them fail (CodeRabbit on #706)', () => {
+  const tally = createStatsTally({ now: noon });
+  tally.addVehicleRows(rows(0.1), noon);
+  for (let i = 1; i <= 6; i++) tally.addOwnPlaces([own(0.1 + i / 1000, noon + i * 30_000 - 5_000)], noon + i * 30_000);
+  expect(tally.fleet(noon + 181_000)!.vehicles).toMatchObject([{ kind: 'bus', lon: 0.106 }]);
+});
+
+it('takes a report stamped a little ahead of Dale\'s clock as one from now, and none from further ahead', () => {
+  const tally = createStatsTally({ now: noon }), at = (now: number) => tally.fleet(now)!.vehicles.find(v => v.kind === 'bus');
+  tally.addVehicleRows(rows(0.1), noon);
+  tally.addOwnPlaces([own(0.101, noon + 3_000)], noon + 1_000);
+  expect(at(noon + 1_000)).toMatchObject({ lon: 0.101, at: noon + 1_000 });
+  tally.addOwnPlaces([own(0.2, noon + 600_000)], noon + 15_000);
+  expect(at(noon + 15_000)).toMatchObject({ lon: 0.101 });
+});
+
 it('goes back to the places of the list when the main feed is silent', () => {
   const tally = createStatsTally({ now: noon });
   tally.addVehicleRows(rows(0.1), noon);

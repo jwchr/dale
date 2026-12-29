@@ -18,7 +18,7 @@ import { TrainStatsStore } from './train-stats';
 
 // Save after every answer (they come about 30 s apart): Cloudflare drops an idle Durable Object from memory after
 // about 10 seconds, so nearly every wake starts from the saved copy. A 5-minute save lost most of Dec 21 and 22, 2026.
-const KEY = 'stats-v1', CACHE_MS = 60_000, GHOST_CACHE_MS = 900_000, CHECKPOINT_MS = 10_000, KEEP_WRITES = 2500;
+const KEY = 'stats-v1', CACHE_MS = 60_000, GHOST_CACHE_MS = 900_000, CHECKPOINT_MS = 20_000, KEEP_WRITES = 2500;
 export const STATS_OFF = { statsVersion: 1, state: 'off' } as const;
 type Storage = HistoryStorage & { get<T>(key: string): Promise<T | undefined>; put(key: string, value: unknown): Promise<void> };
 type Checkpoint = { at: number; tally: string; trains?: unknown };
@@ -140,7 +140,7 @@ export class StatsStore {
     const saved = await this.storage.get<Checkpoint>(KEY);
     // Allow some clock skew: after a backward clock correction the saved tally is still the newest counted history.
     // A checkpoint that does not parse is left to be replaced; otherwise stats could never resume.
-    if (saved && restoreCheckpoint(this.tally, saved, now)) this.lastCheckpointAttempt = Math.min(now, saved.at);
+    if (saved && restoreCheckpoint(this.tally, saved, now)) this.lastCheckpointAttempt = Math.min(now, saved.at, this.tally.snapshot(now).sourceAt ?? now); // when it last counted: a save of places alone is no count
     // The train list is checked by itself, so it survives a tally that has no bus answer to restore yet.
     // An answer that arrived while the checkpoint was still being read is newer than the saved one.
     if (saved) this.trains ??= readSavedTrains(saved.trains);
@@ -191,7 +191,7 @@ export class StatsStore {
     if (!this.ready) { try { await this.restore(now); } catch { return; } }
     while (this.saving) await this.saving;
     if (!this.tally.addOwnPlaces(rows, at) || !save) return;
-    this.lastCheckpointAttempt = now;
+    // Its own save: it never counts as the one a poll's counts wait for (Codex and CodeRabbit on #706).
     this.saving = this.persist(now, []);
     try { await this.saving; } finally { this.saving = undefined; }
   }

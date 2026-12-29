@@ -8,6 +8,7 @@ import { STATS_GAP_MS, STATS_MAX_GAPS, STATS_REGIONS, STATS_ROUTES, isStatsDate,
 import { isRailLocation, isVehicleLocationRow, locationFix, locationRoute, locationVehicleId, vehicleLocationRows } from './busdv-archive';
 import { compileCountyShapes, type CountyShapes } from './county-shapes';
 import type { TrainFleet } from './train-fleet';
+import { CLOCK_SKEW_MS } from './normalize';
 import { placesBefore, servedPlaces } from './vehicle-trail';
 
 const NORTH = new Set(['bergen', 'essex', 'hudson', 'morris', 'passaic', 'sussex', 'union', 'warren']);
@@ -17,6 +18,11 @@ const MIN_FIX_GAP = 10_000, MAX_FIX_GAP = 180_000, MAX_MPH = 100;
 const LIST_LAG_MS = 30_000;
 /** With no answer of the main GPS feed for this long, the map shows the list's places again. */
 const OWN_LOST_MS = 75_000;
+/** With no report of a vehicle in the main GPS feed for this long, the list may show it driving on: after midnight that feed drops most
+ *  buses still on the road, and the list keeps them. */
+const OWN_QUIET_MS = 45_000;
+/** A place on the list this far from the one before, and from the main feed's last, is a move and not a repeat. */
+const LIST_MOVED_M = 50;
 /** A vehicle that stopped reporting is remembered this long, so the list, which goes on repeating its last place, cannot bring it back. */
 const OWN_KEPT_MS = 3600_000;
 /** The fleet's source while its places come from the main GPS feed: true of that feed and of the list. */
@@ -130,7 +136,7 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
     if (sourceAt > now) return null;
     const vehicles: FleetVehicle[] = [];
     const live = ownLive(now), answeredAt = live && ownAt! > sourceAt ? ownAt! : sourceAt;
-    if (fleetSeed && now - sourceAt <= FLEET_MAX_AGE_MS) {
+    if (fleetSeed && now - answeredAt <= FLEET_MAX_AGE_MS) {
       // Keys follow the saved answer's day, so one answer is never served under two days' keys.
       const keyDay = statsClock(answeredAt).day;
       const newest = new Map(fixes), oldest = Math.max(now - FLEET_MAX_AGE_MS, statsDayStart(keyDay));
@@ -184,8 +190,9 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
     if (!Number.isSafeInteger(at) || at <= (ownAt ?? 0)) return false;
     for (const row of rows) {
       if (!isVehicleLocationRow(row)) continue;
-      const id = locationVehicleId(row), fix = locationFix(row), reported = row.reportedAt;
-      if (!id || !fix || typeof reported !== 'number' || !Number.isSafeInteger(reported) || reported <= 0 || reported > at) continue;
+      const id = locationVehicleId(row), fix = locationFix(row), stated = row.reportedAt;
+      if (!id || !fix || typeof stated !== 'number' || !Number.isSafeInteger(stated) || stated <= 0 || stated > at + CLOCK_SKEW_MS) continue;
+      const reported = Math.min(stated, at); // a clock a little ahead of Dale's
       const held = owns.get(id);
       if (held && reported <= held.at) continue;
       // Between two trips this feed names no route: for those minutes the vehicle keeps the one the list gives it, if any.
@@ -195,6 +202,14 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
     for (const [id, place] of owns) if (at - place.at > OWN_KEPT_MS) owns.delete(id);
     ownAt = at;
     return true;
+  }
+
+  /** Follows a vehicle the main GPS feed dropped by its moves on the list. One that only stands there is left to age: the list repeats a silent one for hours. */
+  function followOnList(id: string, before: Fix | undefined, { lat, lon, route }: { lat: number; lon: number; route?: string }, at: number) {
+    const held = owns.get(id);
+    if (!held || !before || (held.at !== before.at && at - held.at < OWN_QUIET_MS)) return;
+    if (distanceM(before, { lat, lon }) < LIST_MOVED_M || distanceM(held, { lat, lon }) < LIST_MOVED_M) return;
+    owns.set(id, { lat: round5(lat), lon: round5(lon), at, route: route ?? held.route, was: placesBefore(held, at) });
   }
 
   function addVehicleRows(rows: unknown[] | undefined, at: number, ownTimes = false) {
@@ -249,6 +264,7 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
       const previous = fixes.get(id);
       // The main feed names no route for a bus between trips: for those minutes the bus keeps the route the list gave it.
       const place = { ...fix, at: seenAt, ...(ownTimes && { own: true }), route: isFleetRoute(route) ? route : ownTimes ? previous?.route : undefined };
+      if (!ownTimes) followOnList(id, isRailLocation(route, id) ? railFixes.get(id) : previous, place, at);
       if (isRailLocation(route, id)) {
         const held = railFixes.get(id);
         if (!held || seenAt > held.at) railFixes.set(id, { ...place, was: placesBefore(held, seenAt) });
