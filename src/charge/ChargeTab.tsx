@@ -175,13 +175,15 @@ function WhoIsIt({ said, guest }: { said: string; guest: () => void }) {
   </div>;
 }
 
+/** A sign-in on its way. Kept outside the tab, so leaving Charge and coming back meanwhile still ends signed in. */
+let signingIn: Promise<boolean> | undefined;
 /** Fast chargers of every company near the phone, with what each costs right now (D132). Signed in with Google, with the prices people here typed in (D137). */
 export function ChargeTab({ api, now }: { api: string; lang: Lang; now: number }) {
-  const [me, setMe] = useState(who), [said, setSaid] = useState(''), [arriving, setArriving] = useState(hasCode);
+  const [me, setMe] = useState(who), [said, setSaid] = useState(''), [arriving, setArriving] = useState(() => hasCode() || !!signingIn);
   useEffect(() => {
     const code = takeCode();
-    if (!code) return;
-    void finishSignIn(api, code).then(ok => { const now = who(); setMe(ok || now.as === 'member' ? now : { as: 'ask' }); setSaid(ok ? '' : s.signInFailed); setArriving(false); });
+    if (code) signingIn = finishSignIn(api, code).finally(() => { signingIn = undefined; });
+    void signingIn?.then(ok => { const now = who(); setMe(ok || now.as === 'member' ? now : { as: 'ask' }); setSaid(ok ? '' : s.signInFailed); setArriving(false); });
   }, [api]);
   const ask = (why: string) => { setSaid(why); setMe({ as: 'ask' }); };
   return <div className="charge-tab" lang="en">
@@ -222,11 +224,18 @@ function Chargers({ api, now, memberKey, leave, ended }: { api: string; now: num
     return why(await send({ id, price: price ?? null }, (at, { mine }) => setPrices(all => ({ ...all, [id]: { at, value: mine } }))));
   };
   const gear = useRef<HTMLButtonElement>(null);
+  // One at a time for each place, or a slow answer to a second tap could undo a newer mark here.
+  const marking = useRef(new Set<string>());
   const mark = async (id: string, name: string | undefined) => {
-    return why(await send({ id, off: name !== undefined }, at => setMarks(all => ({ ...all, [id]: { at, value: name } }))));
+    if (marking.current.has(id)) return undefined;
+    marking.current.add(id);
+    const changed = await send({ id, off: name !== undefined }, at => setMarks(all => ({ ...all, [id]: { at, value: name } })));
+    marking.current.delete(id);
+    return why(changed);
   };
   const [offSaid, setOffSaid] = useState(''), [waitingHere, setWaitingHere] = useState(() => memberKey ? leftovers() : []), [shareSaid, setShareSaid] = useState(''), [sharing, setSharing] = useState(false), [refused, setRefused] = useState<Change[]>([]);
   const putBack = async (id: string) => {
+    if (marking.current.has(id)) return;
     const said = await mark(id, undefined);
     setOffSaid(said ?? '');
     if (said) return;

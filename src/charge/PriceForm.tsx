@@ -18,13 +18,15 @@ function textOf(yours: SeenPrice | undefined): Text {
 
 /** Under Details: type the price you saw there, its fees, and the hours each counts. `save` says why it wasn't saved, or nothing. `beside` shares the line with the button that opens it. */
 export function PriceForm({ station, yours, save, beside }: { station: Charger; yours?: SeenPrice; save: (price: Typed | undefined) => Promise<string | undefined>; beside: ReactNode }) {
-  const [open, setOpen] = useState(false), [text, setText] = useState(() => textOf(undefined)), [said, setSaid] = useState(''), [wrong, setWrong] = useState<Box>(), [saving, setSaving] = useState(false);
+  const [open, setOpen] = useState(false), [text, setAll] = useState(() => textOf(undefined)), [said, setSaid] = useState(''), [wrong, setWrong] = useState<Box>(), [saving, setSaving] = useState(false);
   const form = useRef<HTMLFormElement>(null), opener = useRef<HTMLButtonElement>(null), was = useRef(false), next = useRef<string>(undefined), help = useId(), point = station.company === POINT;
   const focus = (what: string) => form.current?.querySelector<HTMLElement>(`[data-box="${what}"]`)?.focus();
   // The keyboard goes where the tap leads: into the first box, and back to the button that opened it.
   useEffect(() => { if (open !== was.current) { if (open) focus('power-0-rate'); else opener.current?.focus(); } was.current = open; }, [open]);
   useEffect(() => { if (next.current) focus(next.current); next.current = undefined; }, [text]);
-  const start = () => { setText(textOf(yours)); setSaid(''); setOpen(true); };
+  // What is on its way stays as it is: the form closes on it. Boxes keep the keyboard, which turning them off would lose.
+  const setText = (next: Text) => { if (!saving) setAll(next); };
+  const start = () => { setAll(textOf(yours)); setSaid(''); setOpen(true); };
   const close = (why: string) => { setSaid(why); setWrong(undefined); setOpen(false); };
   const done = async (price: Typed | undefined) => {
     setWrong(undefined); setSaid(s.saving); setSaving(true);
@@ -38,7 +40,7 @@ export function PriceForm({ station, yours, save, beside }: { station: Charger; 
     const read = readForm(text);
     if ('price' in read) void done(read.price); else { setSaid(read.why); setWrong(read.ask); focus(read.ask); }
   };
-  const change = (name: Field, i: number, patch: Partial<Row>) => setText(all => ({ ...all, [name]: all[name].map((x, n) => n === i ? { ...x, ...patch } : x) }));
+  const change = (name: Field, i: number, patch: Partial<Row>) => setText({ ...text, [name]: text[name].map((x, n) => n === i ? { ...x, ...patch } : x) });
   const box = (name: Box) => ({ 'data-box': name, 'aria-invalid': wrong === name, 'aria-describedby': help });
   const money = { type: 'text', inputMode: 'decimal', autoComplete: 'off', maxLength: 7 } as const;
   // Each part of the day has its own price and hours. The next one most likely starts where the last one ends, and is charged the same way.

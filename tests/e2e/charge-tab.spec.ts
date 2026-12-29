@@ -475,6 +475,53 @@ test('a slow save never covers a newer price from another phone', async ({ page 
   await expect(card).not.toContainText('$0.33');
 });
 
+test('nothing typed or tapped while an answer is on its way is lost or undoes something newer', async ({ page }) => {
+  const { changes } = await openCharge(page);
+  let answer = () => {}, held = new Promise<void>(go => { answer = go; });
+  await page.route(api + '/v1/chargers/change', async route => { await held; await route.fallback(); });
+  const card = cards(page).filter({ hasText: 'Placeholder' });
+  await card.locator('summary').click();
+  await card.getByRole('button', { name: s.editPrice }).click();
+  const box = card.getByRole('textbox').first();
+  await box.fill('0.33');
+  await card.getByRole('button', { name: s.save, exact: true }).click();
+  await expect(card.getByText(s.saving)).toBeVisible();
+  await box.pressSequentially('9');
+  await expect(box).toHaveValue('0.33'); // it closes on what was sent, so it says nothing else meanwhile
+  answer();
+  await expect(card).toContainText('$0.33/kWh');
+  // Two taps on Put back count once.
+  await card.getByRole('button', { name: s.markOff }).click();
+  const back = page.getByRole('button', { name: s.putBack }).first();
+  await expect(back).toBeFocused();
+  held = new Promise(go => { answer = go; });
+  await back.click();
+  await back.click();
+  answer();
+  await expect(card.locator('summary')).toBeVisible();
+  expect(changes.slice(1).map(change => 'off' in change && change.off)).toEqual([true, false]);
+});
+
+test('leaving Charge while signing in still ends signed in', async ({ page }) => {
+  let answer = () => {};
+  const held = new Promise<void>(go => { answer = go; }), { signs } = await openCharge(page, { as: 'ask' });
+  await page.getByRole('button', { name: s.signIn }).click();
+  await expect(page.getByText('Pretend sign-in')).toBeVisible();
+  await page.route(api + '/v1/chargers/sign-*', async route => { await held; await route.fallback(); });
+  await page.goto(`/?printed=1&now=2026-12-28T07:00#charge-code=${CODE}`);
+  await expect(page.getByText(s.signingIn)).toBeVisible();
+  const tabs = page.getByRole('navigation', { name: strings.en.journey.compare });
+  await tabs.getByRole('button', { name: 'Train', exact: true }).click();
+  await expect(page.locator('.charge-tab')).toHaveCount(0);
+  await tabs.getByRole('button', { name: 'Charge', exact: true }).click();
+  await expect(page.getByText(s.signingIn)).toBeVisible();
+  answer();
+  await expect(cards(page)).toHaveCount(3);
+  await page.locator('.charge-gear').click();
+  await expect(page.getByRole('button', { name: s.signOut })).toBeVisible();
+  expect(signs).toHaveLength(1);
+});
+
 test('a key that no longer works is let go of, with a way to sign in again', async ({ page }) => {
   const { reply } = await openCharge(page);
   await expect(cards(page)).toHaveCount(3);
