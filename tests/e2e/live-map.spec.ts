@@ -78,8 +78,8 @@ for (const lang of ['en', 'es'] as const) test(`counts and follows a commuter tr
   await expect(async () => {
     await canvas.click({ position: { x: (await canvas.boundingBox())!.width / 2 + 6, y: (await canvas.boundingBox())!.height / 2 + 6 } });
     await expect(picked).toHaveText(lang === 'en'
-      ? 'Train · Pascack Valley Line · NJ Transit update 100 seconds ago'
-      : 'Tren · Pascack Valley Line · actualización de NJ Transit hace 100 segundos', { timeout: 1000 });
+      ? 'Train · Pascack Valley Line ID MOCK- · NJ Transit update 100 seconds ago'
+      : 'Tren · Pascack Valley Line ID MOCK- · actualización de NJ Transit hace 100 segundos', { timeout: 1000 });
   }).toPass({ timeout: 15_000 });
   await expect(page.locator('.live-map-load')).toHaveText(lang === 'en' ? 'Few seats left' : 'Quedan pocos asientos');
   await page.screenshot({ path: `test-results/map-train-load-${lang}.png` });
@@ -147,7 +147,7 @@ async function followMiddleBus(page: Page, start?: FleetPacket2) {
   await expect(picked).toHaveCount(0);
   await expect(async () => {
     await canvas.click({ position: { x: (await canvas.boundingBox())!.width / 2 + 6, y: (await canvas.boundingBox())!.height / 2 + 6 } });
-    await expect(picked).toHaveText(/^Bus 165 · NJ Transit update \d+ seconds ago$/, { timeout: 1000 });
+    await expect(picked).toHaveText(/^Bus 165 ID MOCK- · NJ Transit update \d+ seconds ago$/, { timeout: 1000 });
   }).toPass({ timeout: 15_000 });
   return { canvas, picked };
 }
@@ -172,7 +172,8 @@ test('a followed bus that drops out of NJ Transit\'s list is named "not reportin
   const { picked } = await followMiddleBus(page);
   const other: FleetPacket = { ...fleet, vehicles: [{ key: 'mock-other', kind: 'bus', route: '163', lat: 40.88, lon: -74.14, at: AT }] };
   await page.route(url => url.pathname === FLEET_PATH, route => route.fulfill({ json: other }));
-  await expect(picked).toHaveText('Bus 165 · not reporting', { timeout: 60_000 });
+  await expect(picked).toHaveText('Bus 165 · not reporting ID MOCK-', { timeout: 60_000 });
+  // Its ID stays, so a rider can still say which bus it was (Jeff, Dec 29, 2026).
   await page.getByRole('button', { name: liveMapStrings.en.stop, exact: true }).click();
   await expect(picked).toHaveCount(0);
 });
@@ -191,6 +192,17 @@ test('a bus is already driving when the map opens, and only opening or waking as
   expect(asked[0]).toBe(FLEET_START_PATH);
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await expect.poll(() => asked.filter(path => path === FLEET_START_PATH).length).toBe(2);
+});
+
+test('asks for every route\'s streets once, when the map opens, and works without them', async ({ page }) => {
+  const asked: string[] = [];
+  page.on('request', request => { if (request.url().includes('/data/bus-lines.json')) asked.push(request.url()); });
+  await page.goto('/?printed=1&now=2026-12-22T18:59');
+  await expect(page.getByRole('button', { name: 'Map', exact: true })).toBeVisible();
+  expect(asked).toEqual([]);
+  await openMap(page, 'en', 200);
+  await expect.poll(() => asked.length).toBe(1);
+  await expect(page.locator('.live-map').getByRole('status')).toHaveText(copy.en.count);
 });
 
 // Jeff, Dec 29, 2026: "The buses still don't move when I look". A phone set to less motion used to get a still map (D139).

@@ -23,7 +23,7 @@ import { bundledLabelLayers, bundledMapLabel, MAP_FILE } from './mapStyle';
 import { mapStrings } from './mapStrings';
 import { useFleet } from './useFleet';
 import { RAIL_COLOR, vehicleParts } from './vehicleShape';
-import { useMapRoads } from './useRouteGeometry';
+import { useAllRoads } from './useRouteGeometry';
 import './liveMap.css';
 
 addProtocol('njphoto', (request, controller) => loadPhoto(request.url, controller.signal));
@@ -103,8 +103,12 @@ function boxData(vehicles: readonly FleetVehicle2[], bearings: ReadonlyMap<strin
 const sourceName = (source: string) => source.replace(/ (?:BUSDV2|rail GTFS-RT)$/, '');
 const trainBadge: ExpressionSpecification = ['==', ['get', 'kind'], 'train'];
 
+/** A short name for one vehicle that a rider can read out: the start of its public key, which changes at 3 AM. Never the number
+ *  painted on it (D115). */
+const vehicleCode = (key: string) => key.slice(0, 5).toUpperCase();
+
 export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: string; lang: Lang; now: number }) {
-  const roads = useMapRoads(ds, api);
+  const roads = useAllRoads(ds, api);
   const { packet, previous, state } = useFleet(api, now);
   const s = liveMapStrings[lang];
   const time = liveNow(now);
@@ -348,7 +352,8 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
         if (zoom >= STREET_ZOOM) readStreets(); else pulls.clear();
         const facing = new Map(bearings);
         placed = zoom < STREET_ZOOM ? inView : inView.map(vehicle => {
-          const track = tracks.current.get(vehicle.key), driving = !!track?.step && track.metersPerMs > SLOWEST;
+          const track = tracks.current.get(vehicle.key), // A bus on its route's shape is on its street already: pulled further, it would turn into one the route never takes.
+            driving = (track?.metersPerMs ?? 0) > SLOWEST && !track?.way?.roads.length;
           const pull = easeToRoad(pulls.get(vehicle.key), vehicle, bearings.get(vehicle.key), driving, streets[vehicle.kind === 'bus' ? 'road' : 'rail'], gone);
           pulls.set(vehicle.key, pull);
           if (pull.heading !== undefined) facing.set(vehicle.key, pull.heading);
@@ -459,7 +464,7 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
     map.current?.easeTo({ bearing: 0, pitch: PITCH, padding: NO_PADDING, zoom: Math.min(map.current.getZoom(), 15.5), duration: reduced ? 0 : 900 });
   }
   // Speed is its average over the last two minutes, the one it is drawn moving at.
-  const track = picked && tracks.current.get(picked.key), mph = track?.step && track.metersPerMs * 1000 * 2.23694;
+  const track = picked && tracks.current.get(picked.key), speed = track?.metersPerMs, mph = speed === undefined ? undefined : speed * 1000 * 2.23694;
 
   // "Bus 165 · NJ Transit update 9 seconds ago": the name in bold, the source and age on a line of their own.
   const pickedText = picked && pickedSource ? s.picked(picked.kind, (picked.kind === 'train' && railLineByCode(picked.route)?.name) || bundledMapLabel(picked.route),
@@ -474,14 +479,14 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
     <div ref={bottom} className="live-map-bottom">
       {!picked && pick && <div className="live-map-follow">
         {/* With no live vehicle at all the count line already says so; the bus is not singled out as "not reporting". */}
-        <div><p className="live-map-picked" role="status">{s.gone(pick.kind, (pick.kind === 'train' && railLineByCode(pick.route)?.name) || bundledMapLabel(pick.route), fresh.length > 0)}</p></div>
+        <div><p className="live-map-picked" role="status">{s.gone(pick.kind, (pick.kind === 'train' && railLineByCode(pick.route)?.name) || bundledMapLabel(pick.route), fresh.length > 0)} <span className="live-map-id">{s.id(vehicleCode(pick.key))}</span></p></div>
         <button type="button" className="ghost" onClick={stopFollowing}>{s.stop}</button>
       </div>}
       {picked && pickedSource && <div className="live-map-follow">
         <span className="live-map-badge" aria-hidden="true" style={{ background: vehicleColor(picked.kind, picked.route),
           color: inkOn(vehicleColor(picked.kind, picked.route)) }}>{bundledMapLabel(picked.route)}</span>
         <div>
-          <p className="live-map-picked" role="status">{pickedName}<span className="sr-only"> · </span><span className="live-map-source">{pickedAge}</span></p>
+          <p className="live-map-picked" role="status">{pickedName} <span className="live-map-id">{s.id(vehicleCode(picked.key))}</span><span className="sr-only"> · </span><span className="live-map-source">{pickedAge}</span></p>
           <p className="small live-map-speed">{mph === undefined ? s.unmeasured : mph < 2 ? s.stopped : s.moving(Math.round(mph))}</p>
           {picked.load && <p className="small live-map-load">{s.load[picked.load]}</p>}
         </div>
