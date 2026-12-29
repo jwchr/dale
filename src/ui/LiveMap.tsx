@@ -270,9 +270,10 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
         const followed = follow.current && vehicles.find(v => v.key === follow.current);
         if (followed && performance.now() > followFrom) {
           // Turn with the bus a little each frame, the short way round, so corners swing instead of snapping.
+          // On a phone set to less motion the map keeps the heading it had when the bus was tapped (D139).
           const heading = bearings.get(followed.key), now = m.getBearing();
           const turn = heading === undefined ? 0 : ((heading - now + 540) % 360) - 180;
-          m.jumpTo({ center: [followed.lon, followed.lat], bearing: now + turn * 0.12 });
+          m.jumpTo({ center: [followed.lon, followed.lat], bearing: preference.matches ? now : now + turn * 0.12 });
         }
         const view = m.getBounds(), padLat = (view.getNorth() - view.getSouth()) * 0.15, padLon = (view.getEast() - view.getWest()) * 0.15;
         const inView = m.getZoom() >= BOX_ZOOM - 0.5 ? vehicles.filter(({ lat, lon }) =>
