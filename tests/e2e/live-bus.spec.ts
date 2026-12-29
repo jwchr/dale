@@ -398,9 +398,13 @@ test('waiting can begin before GPS arrives and survives the first feed response'
 });
 
 // The bus drives on past its newest report at the speed it was going (Jeff, Dec 28, 2026: "It should remain in constant motion").
+// A phone set to less motion gets the same: only the Settings switch stills the bus (D139).
 for (const still of [false, true]) {
-  test(`bus dot ${still ? 'jumps when the phone asks for less motion' : 'glides on from one GPS report through the next'}`, async ({ page }) => {
-    if (still) await page.emulateMedia({ reducedMotion: 'reduce' });
+  test(`bus dot ${still ? 'jumps with live motion switched off in Settings' : 'glides on from one GPS report through the next, also on a phone set to less motion'}`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: still ? 'no-preference' : 'reduce' });
+    if (still) await page.addInitScript(() => new MutationObserver(() => {
+      if (document.documentElement && document.documentElement.dataset.liveMotion !== 'off') document.documentElement.dataset.liveMotion = 'off';
+    }).observe(document, { attributes: true, childList: true, subtree: true, attributeFilter: ['data-live-motion'] }));
     const stop = liveDataset.stops.find(s => s.id === '2')!;
     const first = { lat: stop.lat!, lon: stop.lon! }, second = { lat: stop.lat! + 0.002, lon: stop.lon! + 0.001 }, third = { lat: stop.lat! + 0.004, lon: stop.lon! + 0.002 };
     let at = first, age = 15_000;
