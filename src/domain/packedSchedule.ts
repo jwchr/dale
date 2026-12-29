@@ -45,7 +45,7 @@ export function packSchedule(ds: Dataset, version: string): PackedSchedule {
 /** Throws on anything that is not a packed schedule. The result still goes through `parseDataset`, like any schedule. */
 export function unpackSchedule(value: unknown): { raw: unknown; version: string } {
   const packed = value as PackedSchedule, columns = packed?.trips;
-  if (packed?.v !== 1 || !/^[0-9a-f]{64}$/.test(packed.version) || !packed.schedule || !Array.isArray(columns?.id)
+  if (packed?.v !== 1 || !/^[0-9a-f]{64}$/.test(packed.version) || !packed.schedule || !Array.isArray(packed.more) || !Array.isArray(columns?.id)
     || [columns.pattern, columns.service, columns.start, columns.run].some(column => column?.length !== columns.id.length)) throw new Error('Invalid packed schedule');
   const more = new Map(packed.more);
   const trips = columns.id.map((id, i): Trip => {

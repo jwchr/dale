@@ -24,3 +24,8 @@ it('gives back every trip exactly, the usual ones and the odd ones', () => {
 it.each([[null], [{}], [{ v: 1, version: 'short' }]])('refuses what is not a packed schedule: %j', value => {
   expect(() => unpackSchedule(value)).toThrow();
 });
+
+it('refuses a packed schedule that lost its odd trips, rather than showing them as usual ones', () => {
+  const { more: _, ...cut } = packSchedule(nyDataset(2, [nyTrip('usual', [0, 5, 10])]), version);
+  expect(() => unpackSchedule(cut)).toThrow('Invalid packed schedule');
+});
