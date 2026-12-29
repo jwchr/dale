@@ -45,7 +45,7 @@ export function standIn(lat: number, lon: number, height: number) {
 }
 
 /** Someone signed in, with Dale's server handing out the stand-in. Returns what the phone asked for. */
-export async function standInEarth(page: Page, lat: number, lon: number, height: number, answer: { root?: number; tile?: number } = {}, member = true) {
+export async function standInEarth(page: Page, lat: number, lon: number, height: number, answer: { root?: number; tile?: number; streetsAfter?: number } = {}, member = true) {
   const { root, glb, globe } = standIn(lat, lon, height), asked = { roots: 0, tiles: [] as string[], google: 0 }, cors = { 'access-control-allow-origin': '*' };
   if (member) await page.addInitScript(() => localStorage.setItem('dale.charge.key.v1', 'made-up-sign-in-key-000000'));
   await page.route('https://tile.googleapis.com/**', route => { asked.google++; return route.abort(); });
@@ -56,7 +56,7 @@ export async function standInEarth(page: Page, lat: number, lon: number, height:
     asked.tiles.push(url);
     if (answer.tile) return route.fulfill({ status: answer.tile, headers: cors });
     // The street comes well after the globe, as on a phone's signal: until then the globe is all there is to stand on.
-    if (!whole) await new Promise(done => setTimeout(done, 1500));
+    if (!whole) await new Promise(done => setTimeout(done, answer.streetsAfter ?? 1500));
     return route.fulfill({ body: whole ? globe : glb, contentType: 'model/gltf-binary', headers: cors });
   });
   return asked;

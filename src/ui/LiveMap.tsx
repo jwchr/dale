@@ -290,7 +290,7 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
         // A weak signal, a full day or a map still being rebuilt: the next bus tapped asks again.
         if (!opening || !m.getLayer('fleet-shadows')) earthAsked = false;
         if (!opening || over || !earthAsked || earth) return;
-        const scene = createEarthScene({ map: m, api, opening, onCredits: setCredits, onFailed: () => setTimeout(closeEarth),
+        const scene = createEarthScene({ map: m, api, opening, onCredits: setCredits, onFailed: () => setTimeout(() => { if (earth === scene) closeEarth(); }),
           onShown: () => { m.getContainer().dataset.earth = 'shown'; setTimeout(() => { if (earth) flatMap(false); }); } });
         earth = scene;
         m.addLayer(scene.layer, 'fleet-shadows');
@@ -302,6 +302,8 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
     // A phone that took its graphics back returns the map without Google's scene, and with the rest still hidden.
     m.on('style.load', () => { if (earth && !m.getLayer(earth.layer.id)) closeEarth(); });
     const preference = window.matchMedia(MOTION_QUERY);
+    /** The vehicle that was followed at the last drawing. */
+    let drawnMine: string | undefined;
     /** The vehicles in view up close, where they are drawn. */
     let placed: FleetVehicle2[] = [];
     let styleLoaded = false, frame = 0, lastDraw = -Infinity, lostTimer: ReturnType<typeof setTimeout> | undefined;
@@ -330,7 +332,7 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
       const source = m.getSource<GeoJSONSource>('fleet');
       if (!source) return;
       const vehicles = fleetMotion(tracks.current, liveNow(clock.current));
-      const unchanged = drawn.current.length === vehicles.length && vehicles.every(({ key, kind, route, lat, lon }, i) => {
+      const unchanged = drawnMine === follow.current && drawn.current.length === vehicles.length && vehicles.every(({ key, kind, route, lat, lon }, i) => {
         const old = drawn.current[i];
         return old?.key === key && old.kind === kind && old.route === route && old.lat === lat && old.lon === lon;
       });
@@ -374,7 +376,7 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
           return { key, kind, lat, lon, heading: facing.get(key) ?? 0, color, ink: inkOn(color), route: bundledMapLabel(route), mine: key === follow.current, tunnel: pulls.get(key)?.tunnel }; }));
         lastDraw = now;
       }
-      drawn.current = vehicles;
+      drawn.current = vehicles; drawnMine = follow.current;
     };
     const animate = (time: number) => {
       frame = 0;

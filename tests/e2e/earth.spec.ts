@@ -7,7 +7,7 @@ import { standInEarth } from './earthStandIn';
 test.use({ serviceWorkers: 'block' });
 const LAT = 40.89, LON = -74.05, NOW = '2026-12-22T18:59';
 
-async function openMap(page: Page, { member = true, answer = {} as { root?: number; tile?: number }, driving = false } = {}) {
+async function openMap(page: Page, { member = true, answer = {} as { root?: number; tile?: number; streetsAfter?: number }, driving = false } = {}) {
   test.setTimeout(90_000); // GitHub's computers draw without a graphics chip
   await page.route('**/*', route => new URL(route.request().url()).hostname === 'localhost' ? route.fallback() : route.abort());
   // Only a driving bus needs the running clock: a pinned ?now= holds every estimate still.
@@ -102,6 +102,18 @@ test('zooming out from a followed bus brings the flat map back', async ({ page }
   await expect(page.locator('.live-map-google')).toHaveCount(0);
   await expect(map).not.toHaveAttribute('data-beside', '0');
   expect(asked.roots).toBe(1);
+});
+
+test('moving the map away before Google\'s streets have come still opens them', async ({ page }) => {
+  const { asked, map, canvas, picked, follow } = await openMap(page, { answer: { streetsAfter: 6000 } });
+  await follow();
+  await expect.poll(() => asked.tiles.some(tile => tile.includes('/In.glb')), { timeout: 20_000 }).toBe(true);
+  const { x, y, width, height } = (await canvas.boundingBox())!;
+  await page.mouse.move(x + width / 2, y + height * 0.4);
+  await page.mouse.down(); await page.mouse.move(x + width / 2, y + height * 0.4 + 40, { steps: 4 }); await page.mouse.up();
+  await expect(picked).toHaveCount(0);
+  await expect(map).not.toHaveAttribute('data-earth');
+  await expect(map).toHaveAttribute('data-earth', 'shown', { timeout: 15_000 });
 });
 
 test('where Google has nothing to show, a still map goes back to the flat one', async ({ page }) => {

@@ -152,7 +152,8 @@ export function createEarthScene({ map, api, opening, onShown, onCredits, onFail
       if (found !== undefined) one.up = one.up === undefined ? found : one.up + (found - one.up) * 0.5;
     }
     // The map's own flat ground is laid at the height of the followed vehicle's street, a little at a time.
-    const level = mine?.up;
+    // Someone who moved the map away before the streets came follows none: then the middle of the view gives it, once.
+    const { lng, lat } = map.getCenter(), level = mine ? mine.up : groundKnown ? undefined : groundAt(local(lat, lng, 0, point), 0);
     if (level === undefined) return;
     ground = groundKnown ? ground + (level - ground) * 0.3 : level; groundKnown = true;
     if (all.some(({ up }) => up === undefined) || Math.abs(level - ground) > 0.05) again();
