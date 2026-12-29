@@ -258,6 +258,8 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
     const flatMap = (show: boolean) => {
       for (const { id } of m.getStyle().layers) if (id !== earth?.layer.id) m.setLayoutProperty(id, 'visibility', show ? 'visible' : 'none');
       m.getContainer().classList.toggle('live-map-earth', !show);
+      // For tests: Google's terms allow no other map on screen beside its own.
+      m.getContainer().dataset.beside = String(m.getStyle().layers.filter(({ id, layout }) => id !== earth?.layer.id && layout?.visibility !== 'none').length);
     };
     const closeEarth = () => {
       earthAsked = false;

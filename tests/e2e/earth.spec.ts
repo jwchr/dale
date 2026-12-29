@@ -36,12 +36,16 @@ test('following a bus signed in opens Google\'s 3D scene once, with its credits 
   await expect(map).toHaveAttribute('data-earth', 'shown', { timeout: 40_000 });
   await expect(page.locator('.live-map-google')).toHaveText('Google Maps Stand-in Survey; Stand-in Photos');
   await expect(page.locator('.live-map-google')).toBeInViewport({ ratio: 1 });
+  // Google's terms: no other map beside its own, and so no other map's credit either.
+  await expect(map).toHaveAttribute('data-beside', '0');
+  await expect(map.locator('.maplibregl-ctrl-attrib')).toBeHidden();
   await page.getByRole('button', { name: liveMapStrings.en.stop, exact: true }).click();
   await expect(picked).toHaveCount(0);
   // Out at the county again the flat map is back; the next bus uses the same opening.
   await page.getByRole('button', { name: 'Bergen', exact: true }).click();
   await expect(map).not.toHaveAttribute('data-earth', { timeout: 20_000 });
   await expect(page.locator('.live-map-google')).toHaveCount(0);
+  await expect(map.locator('.maplibregl-ctrl-attrib')).toBeVisible();
   await follow();
   await expect(map).toHaveAttribute('data-earth', 'shown', { timeout: 40_000 });
   expect(asked.roots).toBe(1); expect(asked.google).toBe(0);
