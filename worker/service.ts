@@ -51,6 +51,7 @@ import { METHOD_VERSION, TROUBLE_PATH } from './transit-trouble-summary';
 import { parseConfidenceQuery } from '../src/domain/arrivalConfidence';
 import { checkedWeather } from '../src/domain/comparableDays';
 import { chargerRoutes, type ChargersEnv } from './chargers';
+import { createEarthTiles, EARTH_ROOT, EARTH_TILES, earthHealth, earthRoot, type EarthEnv } from './earth';
 import { createRoadTimesHandler, ROAD_PATH, roadTimesHealth, type RoutingEnv } from './road-times';
 import { STATS_PATH, STATS_TRAINS_ACCEPT, STATS_ZONE } from '../src/domain/stats';
 import { localHour } from '../src/domain/time';
@@ -73,7 +74,7 @@ interface Storage extends Partial<HistoryStorage> {
   getAlarm?(): Promise<number | null>; setAlarm?(at: number): Promise<void>; deleteAlarm?(): Promise<void>;
 }
 interface State { storage: Storage; blockConcurrencyWhile<T>(fn: () => Promise<T>): Promise<T>; waitUntil?(work: Promise<unknown>): void }
-interface Env extends Credentials, RideEnv, RoutingEnv, ChargersEnv { PUBLIC_READS?: RateLimiter; LIVE_GATES?: string; RAW_ARCHIVE?: string; RAW_OVERFLOW?: string; RAW_PACKS?: string; RAIL_GTFSRT_RAW?: string; RAILDATA_RAW?: string; BUSDV_RAW?: string; SECOND_FEED_GPS?: string; TRAFFIC_RAW?: string; WEATHER_RAW?: string; HISTORY_COLLECTION?: string; HISTORY_CADENCE_TEST_UNTIL?: string; ARRIVAL_BACKFILL?: string; ARRIVAL_CONFIDENCE?: string; EARLIER_BUSES?: string; TRANSIT_TROUBLE?: string; OWNER_HISTORY_SECRET?: string; HISTORY_ARCHIVE?: HistoryBucket; FEED: { idFromName(name: string): unknown; get(id: unknown): { fetch(request: Request): Promise<Response> } } }
+interface Env extends Credentials, RideEnv, RoutingEnv, ChargersEnv, EarthEnv { PUBLIC_READS?: RateLimiter; LIVE_GATES?: string; RAW_ARCHIVE?: string; RAW_OVERFLOW?: string; RAW_PACKS?: string; RAIL_GTFSRT_RAW?: string; RAILDATA_RAW?: string; BUSDV_RAW?: string; SECOND_FEED_GPS?: string; TRAFFIC_RAW?: string; WEATHER_RAW?: string; HISTORY_COLLECTION?: string; HISTORY_CADENCE_TEST_UNTIL?: string; ARRIVAL_BACKFILL?: string; ARRIVAL_CONFIDENCE?: string; EARLIER_BUSES?: string; TRANSIT_TROUBLE?: string; OWNER_HISTORY_SECRET?: string; HISTORY_ARCHIVE?: HistoryBucket; FEED: { idFromName(name: string): unknown; get(id: unknown): { fetch(request: Request): Promise<Response> } } }
 const OWNER_OVERFLOW_PROBE_PATH = '/v1/owner/raw-overflow-probe';
 /** Internal only: the five-minute backup timer asks the feed object to restart a stopped alarm. The public router refuses it.
  * A Stats address with a query, because for five minutes after a deploy the feed object still runs the previous code:
@@ -262,6 +263,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         earlierBuses: { lastSuccessAt: earlierSuccess ?? null, lastRefusal: earlier ? { reason: earlier.reason, at: earlier.at } : null },
         droppedBatches: { count: dropped?.count ?? 0, lastAt: dropped?.lastAt ?? null },
         roadTimes: await roadTimesHealth(this.env),
+        ...(this.env.GOOGLE_TILES_KEY && { earth: await earthHealth(this.env) }),
         lastLimit: lastLimit ? { job: lastLimit.job, reason: lastLimit.reason, at: lastLimit.at } : null,
       };
     }
@@ -1371,7 +1373,7 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
       if (new TextEncoder().encode(text).byteLength <= RESCUE_SCHEDULE_MAX_BYTES) { parseRescueSchedule(rawRescue, ds); rescue = text; }
     } catch { /* A malformed or mismatched wider schedule is not served; the corridor schedule is unaffected. */ }
   }
-  const roadTimes = createRoadTimesHandler();
+  const roadTimes = createRoadTimesHandler(), earthTile = createEarthTiles();
   const schedule = JSON.stringify(ds), { trips } = departureIndex(ds);
   let scheduleVersion: Promise<string> | undefined;
   return {
@@ -1411,6 +1413,8 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
           return new Response(response.body, { status: response.status, headers: { ...privateOwnerHeaders, 'content-type': 'application/json' } });
         } catch { return ownerRoutesError(isRoutes ? 'rollup-unavailable' : 'History unavailable', 503); }
       }
+      // A scene is hundreds of tiles, so they have a limit of their own; they never reach the feed object.
+      if (url.pathname.startsWith(EARTH_TILES)) return earthTile(request, env);
       // Before anything reaches the feed object, which every rider shares (roadmap B7).
       if (await tooManyRequests(request, env.PUBLIC_READS)) { headers.set('retry-after', '60'); return reply('Too many requests', 429); }
       if (origin && origin !== 'https://jwchr.github.io' && (url.pathname !== ROAD_PATH || request.method === 'OPTIONS')) {
@@ -1427,6 +1431,11 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
       }
       if (url.pathname === ROAD_PATH) {
         const response = await roadTimes(request, env);
+        headers.set('content-type', 'application/json');
+        return new Response(response.body, { status: response.status, headers });
+      }
+      if (url.pathname === EARTH_ROOT) {
+        const response = await earthRoot(request, env);
         headers.set('content-type', 'application/json');
         return new Response(response.body, { status: response.status, headers });
       }

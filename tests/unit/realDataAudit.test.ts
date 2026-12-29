@@ -356,6 +356,10 @@ it('says when road time limits could not be read', () => {
   const roadTimes = (unavailable?: true) => limitProblems({ ...healthy(), limits: { roadTimes: { lastRefusal: null, unavailable } } }, NOW);
   expect(roadTimes(true)).toEqual(['Dale could not read whether road times hit a limit.']);
   expect(roadTimes()).toEqual([]);
+  const earth = (used: object) => limitProblems({ ...healthy(), limits: { earth: used } }, NOW);
+  expect(earth({ month: 799, day: 47 })).toEqual([]);
+  expect(earth({ month: 800, day: 48 })).toEqual(['800 of Google’s 1,000 free 3D openings were used in 31 days; at the limit the map shows free photos instead.', '48 of Dale’s 60 Google 3D openings a day were used in the last 24 hours.']);
+  expect(earth({ unavailable: true })).toEqual(['Dale could not read how many of Google’s free 3D openings are used.']);
 });
 
 it('says how many saved days of trains are not counted yet, and calls it a problem once they are due', () => {

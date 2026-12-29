@@ -14,7 +14,7 @@ Jeff picked this look on Dec 29, 2026 (D138) from pictures of three: today's dra
 ## Cost and the limit
 Google's pricing pages, read Dec 29, 2026: only the first ("root") request of a session is billed, one covers about three hours, 1,000 a month are
 free, then $6 per 1,000. Dale never makes request 1,001:
-1. The Worker counts each root request in its Durable Object **before** sending it, over the last 31 days, so it holds wherever Google's
+1. The Worker counts each root request in its Durable Object **before** sending it, over the last 31 days and a minute, so it holds wherever Google's
    month begins, and refuses the next one at 1,000. A count that cannot be read or saved is a refusal. A failed request stays counted.
 2. At most 60 a day, so one bad day cannot use up the month, and one open root request per signed-in person at a time.
 3. A session is used again for as long as Google allows, so reopening the map within it costs nothing.
@@ -25,11 +25,14 @@ free, then $6 per 1,000. Dale never makes request 1,001:
 Google's tiles need the key on **every** request, not only the first, so handing the phone a session is not enough. The Worker therefore passes every
 tile through and adds the key itself; Google's own pages name a proxy server as a way to route client requests.
 - The key is a Cloudflare secret that Jeff sets. It is never in the page, in an answer, in a log or in an error message.
-- `GET /v1/earth/root` and `GET /v1/earth/tile/<path>?session=`: only for a valid sign-in key, only to `tile.googleapis.com`,
-  only paths of the 3D tiles, only GET. Anything else is refused before Google is asked. No redirect is followed.
-- The billed address, `/v1/3dtiles/root.json`, is itself a 3D tiles path. The tile endpoint refuses it, checked after the path is
-  decoded and cleaned up, so the counted root endpoint is the only way to it.
-- Dale Drive's Worker says whether a sign-in key is good; that answer is kept in memory for at most five minutes, so signing out ends access within that time.
+- `POST /v1/earth/root` with the sign-in key in its body opens a scene: it answers Google's root and a pass, signed by the Worker, for the tiles.
+  The sign-in key is never in an address, and a header would cost the phone a second request for every tile.
+- `GET /v1/earth/tile/<path>?session=&pass=`: only with a good pass, only to `tile.googleapis.com`, only the exact shape of a tile's
+  address, only GET. Anything else is refused before Google is asked. No redirect is followed.
+- The billed address, `/v1/3dtiles/root.json`, does not have that shape in any spelling, and an address with a `%` in it is refused, so the
+  counted root endpoint is the only way to it.
+- Dale Drive's Worker says whether a sign-in key is good, asked every time a scene opens, so signing out stops new scenes at once. A pass lasts as
+  long as Google's session, three hours, and opens nothing but tiles, which cost nothing.
 - Google's `Cache-Control` is passed on unchanged. The Worker stores no tile and fetches none ahead: Google's terms forbid both.
 - Each person has a limit on tiles per minute, under Google's 12,000 a minute for the whole project. Its first value is a guess; step 2's measurement replaces it.
 
@@ -49,7 +52,7 @@ tile through and adds the key itself; Google's own pages name a proxy server as 
 
 ## Tests that must fail on a planted mistake
 - Request 1,000 goes out and 1,001 never does, also with two at the same moment and after a restart; one from 31 days ago no longer counts.
-- No key, a wrong key, or a signed-out key: no request to Google. Another host, a path outside 3D tiles or an encoded `..` is refused.
+- No key, a wrong key, a signed-out key, or a pass that is made up or over: no request to Google. Another host, a path outside 3D tiles or an encoded `..` is refused.
 - The tile endpoint refuses the root address in every spelling: plain, encoded, doubled slashes, `..`, upper case, with a session.
 - The key is in no answer, redirect, header or error, including when Google itself fails with the key in its message.
 - Tiles are not stored. Google's cache rules arrive unchanged.
