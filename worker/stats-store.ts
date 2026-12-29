@@ -140,7 +140,7 @@ export class StatsStore {
     const saved = await this.storage.get<Checkpoint>(KEY);
     // Allow some clock skew: after a backward clock correction the saved tally is still the newest counted history.
     // A checkpoint that does not parse is left to be replaced; otherwise stats could never resume.
-    if (saved && restoreCheckpoint(this.tally, saved, now)) this.lastCheckpointAttempt = Math.min(now, saved.at);
+    if (saved && restoreCheckpoint(this.tally, saved, now)) this.lastCheckpointAttempt = Math.min(now, saved.at, this.tally.snapshot(now).sourceAt ?? now); // when it last counted: a save of places alone is no count
     // The train list is checked by itself, so it survives a tally that has no bus answer to restore yet.
     // An answer that arrived while the checkpoint was still being read is newer than the saved one.
     if (saved) this.trains ??= readSavedTrains(saved.trains);
@@ -181,6 +181,18 @@ export class StatsStore {
     const days = this.tally.finishedDays().filter(finished => !rolled || finished.date < day);
     this.lastCheckpointAttempt = now;
     this.saving = this.persist(now, days);
+    try { await this.saving; } finally { this.saving = undefined; }
+  }
+
+  /** The main GPS feed's places for the live map. `save` for an answer that no bus list follows at once: this object leaves memory
+   *  seconds after each wake, and the map would go back to older places. */
+  async addOwnPlaces(rows: readonly unknown[] | undefined, at: number, now: number, save: boolean) {
+    if (!rows) return;
+    if (!this.ready) { try { await this.restore(now); } catch { return; } }
+    while (this.saving) await this.saving;
+    if (!this.tally.addOwnPlaces(rows, at) || !save) return;
+    // Its own save: it never counts as the one a poll's counts wait for (Codex and CodeRabbit on #706).
+    this.saving = this.persist(now, []);
     try { await this.saving; } finally { this.saving = undefined; }
   }
 

@@ -759,7 +759,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       return at !== null && at <= now && this.historyNotDue(now);
     }
     /**
-     * One extra bus positions answer, saved raw only. It never logs in, never changes live buses, the
+     * One extra bus positions answer, saved raw and shown on the live map. It never logs in, never changes live buses, the
      * journal or the live failure status, and is tried once per poll whatever happens, so it cannot loop.
      */
     private async midPositions(): Promise<void> {
@@ -780,10 +780,12 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         if (!allowed) return;
         const raw: RawResponse[] = [];
         const checks: RawCheckPoll = { answers: {}, positions: [] };
+        let answer: { bytes: Uint8Array; receivedAt: number } | undefined;
         try {
           // Ends before the next regular poll is due, so a slow answer never delays it (CodeRabbit on #327).
           const timeout = Math.max(1_000, Math.min(15_000, nextPollAt(pollAt) - MID_POSITIONS_MARGIN_MS - clock()));
           const bytes = await njtRequest('getVehiclePositions', { token: token!.value }, RAW_RESPONSE_MAX_BYTES, fetchImpl, timeout), receivedAt = clock();
+          answer = { bytes, receivedAt };
           if (!regionRoutes) raw.push({ feed: 'getVehiclePositions', bytes, receivedAt });
           else {
             try { raw.push(await filterRegionRaw({ feed: 'getVehiclePositions', bytes, receivedAt }, regionRoutes)); }
@@ -802,6 +804,9 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         } catch { /* Collection is independent. */ }
         state.at = checkedAt;
         await this.ctx.storage.put('state-v1', this.saved);
+        // Saved first, then shown: the live map gets this answer's places too.
+        if (answer && this.env.BUSDV_RAW === 'enabled')
+          await this.stats?.addOwnPlaces(mainFeedRows(answer.bytes, answer.receivedAt), answer.receivedAt, clock(), true).catch(() => { /* The next answer is used instead. */ });
       })();
       this.midWork = work.finally(() => { this.midWork = undefined; });
       await this.midWork;
@@ -1103,10 +1108,11 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       // when this save also carries the raw capture and coverage outcome.
       if (this.saved.busDv?.boardPendingAt === now) delete this.saved.busDv.boardPendingAt;
       await this.ctx.storage.put('state-v1', this.saved);
-      // An answer that names no bus at all counts as no answer while the main feed names some: NJ Transit always has buses out.
-      if (!statsAnswer?.rows.some(isVehicleLocationRow) && mainAnswer && this.stats && this.env.BUSDV_RAW === 'enabled') {
+      if (mainAnswer && this.stats && this.env.BUSDV_RAW === 'enabled') {
         const rows = mainFeedRows(mainAnswer.bytes, mainAnswer.receivedAt);
-        if (rows) statsAnswer = { rows, at: mainAnswer.receivedAt, ownTimes: true };
+        await this.stats.addOwnPlaces(rows, mainAnswer.receivedAt, clock(), false).catch(() => { /* The map keeps the places it has. */ });
+        // An answer that names no bus at all counts as no answer while the main feed names some: NJ Transit always has buses out.
+        if (rows && !statsAnswer?.rows.some(isVehicleLocationRow)) statsAnswer = { rows, at: mainAnswer.receivedAt, ownTimes: true };
       }
       if (statsAnswer) await this.stats?.addVehicleRows(statsAnswer.rows, statsAnswer.at, clock(), statsAnswer.ownTimes)
         .catch(() => { /* Derived stats cannot interrupt raw collection. */ });
