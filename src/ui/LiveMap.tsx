@@ -1,6 +1,6 @@
 import { layers, namedFlavor } from '@protomaps/basemaps';
 import type { Feature, FeatureCollection, Point, Polygon } from 'geojson';
-import { LngLat, Map as MapLibreMap, NavigationControl, type ExpressionSpecification, type GeoJSONSource, type LngLatBoundsLike } from 'maplibre-gl';
+import { addProtocol, LngLat, Map as MapLibreMap, NavigationControl, type ExpressionSpecification, type GeoJSONSource, type LngLatBoundsLike } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { liveNow } from '../data/appClock';
@@ -15,7 +15,7 @@ import type { Dataset } from '../domain/types';
 import type { EarthScene } from '../earth/earthScene';
 import type { Lang } from './i18n';
 import { liveMapStrings } from './liveMapStrings';
-import { BUILDINGS_UNDER_PHOTO, CLOSE_ZOOM, drawSign, enlarged, photoSource, REAL_SIZE, signLayer, withPhoto } from './liveMapUpClose';
+import { BUILDINGS, BUILDINGS_UNDER_PHOTO, CLOSE_ZOOM, drawSign, enlarged, loadPhoto, photoAt, photoSource, REAL_SIZE, signLayer, withPhoto } from './liveMapUpClose';
 import { isFatalMapError } from './mapErrors';
 import { mapGlyphs } from './mapGlyphs';
 import { ensureMapProtocol, resetMapProtocol } from './mapProtocol';
@@ -25,6 +25,8 @@ import { useFleet } from './useFleet';
 import { RAIL_COLOR, vehicleParts } from './vehicleShape';
 import { useMapRoads } from './useRouteGeometry';
 import './liveMap.css';
+
+addProtocol('njphoto', (request, controller) => loadPhoto(request.url, controller.signal));
 
 const PITCH = 58;
 const BERGEN = { center: [-74.05, 40.89] as [number, number], zoom: 10.6, pitch: PITCH };
@@ -187,7 +189,7 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
               'fill-extrusion-color': ['interpolate', ['linear'], ['coalesce', ['get', 'height'], 8], 0, '#ece8e0', 60, '#d9d3c7', 250, '#c4bcae'],
               'fill-extrusion-height': ['coalesce', ['get', 'height'], 8],
               'fill-extrusion-base': ['coalesce', ['get', 'min_height'], 0],
-              'fill-extrusion-opacity': 0.9,
+              'fill-extrusion-opacity': BUILDINGS,
             },
           }, {
             // A shadow on the ground sets the vehicle down on the photo.
@@ -376,14 +378,18 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
     preference.addEventListener('change', motion);
     document.addEventListener('visibilitychange', visibility);
     m.on('style.load', () => { styleLoaded = true; refresh(); });
-    // Without the photos (no signal, or the state's server is down) the drawn buildings stay.
-    const photoCame = (event: { sourceId?: string; tile?: { hasData?: () => boolean } }) => {
-      if (event.sourceId !== 'photo' || !event.tile?.hasData?.() || !m.getLayer('buildings-3d')) return;
-      m.off('sourcedata', photoCame);
-      m.setPaintProperty('buildings-3d', 'fill-extrusion-opacity', BUILDINGS_UNDER_PHOTO);
-      m.getContainer().dataset.photo = 'shown'; // for tests
+    // Drawn buildings step aside only where the middle of the map has a photo: none past the state line, or with no signal.
+    let photo = false;
+    const checkPhoto = () => {
+      const { lng, lat } = m.getCenter(), zoom = m.getZoom(), now = zoom < CLOSE_ZOOM ? false : photoAt(lng, lat, zoom) ?? photo;
+      if (now === photo || !m.getLayer('buildings-3d')) return;
+      photo = now;
+      m.setPaintProperty('buildings-3d', 'fill-extrusion-opacity', photo ? BUILDINGS_UNDER_PHOTO : BUILDINGS);
+      if (photo) m.getContainer().dataset.photo = 'shown'; else delete m.getContainer().dataset.photo; // for tests
     };
-    m.on('sourcedata', photoCame);
+    m.on('sourcedata', event => { if (event.sourceId === 'photo') checkPhoto(); });
+    m.on('error', checkPhoto);
+    m.on('moveend', checkPhoto);
     m.on('error', event => { if (isFatalMapError(event, styleLoaded)) setFailed(true); });
     m.on('webglcontextlost', () => { contextLost = true; visibility(); });
     m.on('webglcontextrestored', () => { contextLost = false; visibility(); });
