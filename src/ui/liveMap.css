@@ -4,11 +4,12 @@
 .app-live-map > .tab-bar { display: none; }
 .app-live-map > :not(main, .tab-bar, .skin-backdrop, .gate-alert-banner, .sim-gps) { z-index: 2; position: relative; }
 .live-map-main { display: flex; flex-direction: column; padding-block-end: 0; }
-.live-map-main > .status-line { position: relative; z-index: 2; }
+/* Anything the app shows above a screen, such as the way back to a locked bus, lies over the map and works there. */
+.live-map-main > :not(.live-map) { position: relative; z-index: 2; }
 :root[data-look] .live-map.card { position: relative; flex: 1; display: flex; flex-direction: column; justify-content: flex-end; min-width: 0; margin: 0; padding: 0; background: none; border: 0; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
 .live-map .route-map { position: fixed; inset: 0; z-index: 0; height: auto; margin: 0; border-radius: 0; box-shadow: none; background: #e8e4dc; }
 .app-live-map, .live-map-main, .live-map.card, .live-map-bottom { pointer-events: none; }
-.app-live-map > :not(main, .top), .app-live-map .top > *, .live-map-main > .status-line, .live-map .route-map, .live-map-bottom > *, .live-map .map-failed { pointer-events: auto; }
+.app-live-map > :not(main, .top), .app-live-map .top > *, .live-map-main > :not(.live-map), .live-map .route-map, .live-map-bottom > *, .live-map .map-failed { pointer-events: auto; }
 /* Pinned, so the name only screen readers hear cannot make the page a pixel taller than the screen. */
 .live-map h1 { inset-block-start: 0; }
 

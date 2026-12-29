@@ -344,3 +344,13 @@ test('a posted gate expires from the banner before the receipt expires', async (
   await expect(banner(page)).toHaveCount(0);
   await expect(followedGate(page)).toContainText('Last seen: gate 212, door 1');
 });
+
+test('the way back to a locked bus lies over the full-screen map and works there (D140)', async ({ page }) => {
+  await setup(page, 'en', [gate212]);
+  await follow(page);
+  await page.locator('.tab-bar').getByRole('button', { name: 'Dashboard' }).click();
+  await page.getByRole('button', { name: 'Map', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Live map' })).toBeVisible();
+  await page.locator('.lock-return button').click();
+  await expect(followedGate(page).locator('.gate-big')).toHaveText('Gate 212, door 1');
+});
