@@ -267,3 +267,89 @@ it('keeps few earlier places however often a vehicle reports, and none from befo
   [-60_000, -30_000, 0, 30_000].forEach((ms, i) => night.addVehicleRows(rows(0.1 + i / 1000), three + ms));
   expect(night.fleet2(three + 30_000, undefined, undefined, true)!.vehicles[0]!.was).toEqual([[0.23457, 0.102, three]]);
 });
+
+const noon = start + 9 * 3600_000;
+/** Rows Dale made from the main GPS feed, which gives each bus's own report time. */
+const own = (lon: number, reportedAt: number, id = busId) => ({ ...bus(id, lon, 0.234567, ' 165 '), reportedAt });
+
+it('puts a bus where the main GPS feed has it, with its own report time, and leaves Stats alone (Jeff, Dec 29, 2026)', () => {
+  const tally = createStatsTally({ now: noon }), plain = createStatsTally({ now: noon });
+  for (const t of [tally, plain]) t.addVehicleRows(rows(0.1), noon);
+  tally.addOwnPlaces([own(0.1004, noon - 6_000)], noon + 100);
+  tally.addOwnPlaces([own(0.101, noon + 9_000), own(0.5, noon + 9_000, '61999')], noon + 15_000);
+  // The list comes 30 seconds later with a place the bus was at long before.
+  for (const t of [tally, plain]) t.addVehicleRows(rows(0.1005), noon + 30_000);
+  const now = noon + 31_000, list = tally.fleet2(now, undefined, undefined, true)!;
+  expect(list.sources.bus).toEqual({ source: 'NJ Transit', sourceAt: noon + 30_000 });
+  const vehicle = (kind: string) => list.vehicles.find(v => v.kind === kind);
+  // The second bus drives too, though the list leaves it out.
+  expect(list.vehicles.filter(v => v.kind === 'bus').map(v => v.lon).sort()).toEqual([0.101, 0.5]);
+  expect(list.vehicles.find(v => v.lon === 0.101)).toMatchObject({ route: '165', at: noon + 9_000, was: [[0.23457, 0.1004, noon - 6_000]] });
+  // The main feed did not name this car: the list still places it.
+  expect(vehicle('lightrail')).toMatchObject({ lon: 0.1005, at: noon + 30_000 });
+  expect(readFleet2(JSON.parse(JSON.stringify(list)))).toEqual(list);
+  expect(tally.snapshot(now)).toEqual(plain.snapshot(now));
+});
+
+it('answers with a main feed place newer than the list, in every version of the answer', () => {
+  const tally = createStatsTally({ now: noon });
+  tally.addVehicleRows(rows(0.1), noon);
+  tally.addOwnPlaces([own(0.102, noon + 12_000)], noon + 15_000);
+  const now = noon + 16_000;
+  expect(readFleet(tally.fleet(now))!.sourceAt).toBe(noon + 15_000);
+  expect(readFleet2(tally.fleet2(now))!.vehicles.find(v => v.kind === 'bus')!.at).toBe(noon + 12_000);
+});
+
+it('takes no older or unreadable main feed place, and drops a bus that stopped reporting though the list repeats it (D114)', () => {
+  const tally = createStatsTally({ now: noon }), at = (now: number) => tally.fleet(now)!.vehicles.find(v => v.kind === 'bus');
+  tally.addVehicleRows(rows(0.1), noon);
+  expect(tally.addOwnPlaces([own(0.101, noon - 5_000)], noon + 1_000)).toBe(true);
+  expect(tally.addOwnPlaces([own(0.3, noon - 4_000)], noon + 1_000)).toBe(false);
+  tally.addOwnPlaces([own(0.2, noon - 6_000), own(0.2, noon + 90_000), own(0.2, NaN), { ...own(0.2, 0), reportedAt: '5' }], noon + 16_000);
+  expect(at(noon + 16_000)).toMatchObject({ lon: 0.101, at: noon - 5_000 });
+  for (let i = 1; i <= 4; i++) { tally.addOwnPlaces([], noon + i * 30_000 - 1_000); tally.addVehicleRows(rows(0.1), noon + i * 30_000); }
+  expect(tally.fleet(noon + 120_000)!.vehicles.map(v => v.kind)).toEqual(['lightrail']);
+});
+
+it('goes back to the places of the list when the main feed is silent', () => {
+  const tally = createStatsTally({ now: noon });
+  tally.addVehicleRows(rows(0.1), noon);
+  tally.addOwnPlaces([own(0.101, noon - 5_000)], noon + 1_000);
+  for (const i of [1, 2, 3]) tally.addVehicleRows(rows(0.1 + i / 1000), noon + i * 30_000);
+  const list = tally.fleet2(noon + 90_000, undefined, undefined, true)!, found = list.vehicles.find(v => v.kind === 'bus')!;
+  expect(list.sources.bus!.source).toBe(FLEET_SOURCE);
+  expect(found).toMatchObject({ lon: 0.103, at: noon + 90_000 });
+  expect(readFleet2(list)).toEqual(list);
+});
+
+it('keeps the main feed places through a save, and leaves out one that cannot be read', () => {
+  const tally = createStatsTally({ now: noon }), now = noon + 20_000;
+  tally.addVehicleRows(rows(0.1), noon);
+  tally.addOwnPlaces([own(0.101, noon - 5_000)], noon + 1_000);
+  tally.addOwnPlaces([own(0.102, noon + 9_000)], noon + 15_000);
+  const saved = tally.serialize(), wake = (json: string) => { const t = createStatsTally({ now }); expect(t.restore(json, now)).toBe(true); return t.fleet2(now, undefined, undefined, true); };
+  expect(wake(saved)).toEqual(tally.fleet2(now, undefined, undefined, true));
+  const broken = JSON.parse(saved);
+  broken.owns[0][1] = 95;
+  expect(wake(JSON.stringify(broken))!.vehicles.find(v => v.kind === 'bus')).toMatchObject({ lon: 0.1, at: noon });
+});
+
+it('shows a bus between trips on the route the list gives it, and never one with no route at all (D115)', () => {
+  const tally = createStatsTally({ now: noon }), blank = (id: string, lon: number, at: number) => ({ ...bus(id, lon, 0.234567, ''), reportedAt: at });
+  tally.addVehicleRows([bus(busId, 0.1, 0.234567, ' 165 '), bus('61038', 0.1, 0.234567, '')], noon);
+  tally.addOwnPlaces([blank(busId, 0.101, noon - 5_000), blank('61038', 0.101, noon - 5_000), blank('61039', 0.101, noon - 5_000)], noon + 1_000);
+  expect(tally.fleet(noon + 2_000)!.vehicles).toEqual([expect.objectContaining({ route: '165', lon: 0.101 })]);
+});
+
+it('changes every key at 3 AM for main feed places too', () => {
+  const three = Date.parse('2026-12-08T03:00:00-05:00'), night = createStatsTally({ now: three - 60_000 });
+  night.addVehicleRows([bus(busId, 0.1, 0.234567, ' 165 ')], three - 30_000);
+  night.addOwnPlaces([own(0.101, three - 40_000)], three - 29_000);
+  const before = night.fleet(three - 20_000)!.vehicles[0]!.key;
+  night.addOwnPlaces([own(0.102, three - 5_000)], three + 1_000);
+  expect(night.fleet(three + 2_000)!.vehicles).toEqual([]);
+  night.addOwnPlaces([own(0.103, three + 9_000)], three + 15_000);
+  const after = night.fleet2(three + 16_000, undefined, undefined, true)!.vehicles[0]!;
+  expect(after.key).not.toBe(before);
+  expect(after.was).toBeUndefined();
+});

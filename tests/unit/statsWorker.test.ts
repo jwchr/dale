@@ -639,7 +639,7 @@ function refuseStatsWrites(shouldRefuse: (units: number) => boolean) {
   });
 }
 
-it.each(['reservation refusal', 'put failure'])('keeps counting through %s and saves at most once per 20 seconds', async failure => {
+it.each(['reservation refusal', 'put failure'])('keeps counting through %s and saves at most once per poll', async failure => {
   const start = Date.parse('2026-12-07T03:00:00-05:00'), h = harness(start);
   let refuse = false;
   const reserve = refuseStatsWrites(() => refuse);
@@ -684,6 +684,25 @@ it('gives a map that opens each vehicle\'s last places though the Worker restart
   expect(kinds.bus?.map(([, lon, at]) => [lon, at])).toEqual([[0.1, start], [0.101, start + 30_000]]);
   // The synthetic train stands still and reports 40 seconds late: one place, from when it was first there.
   expect(kinds.train).toEqual([[0.25, -0.5, start - 40_000]]);
+});
+
+it('shows buses where the main GPS feed has them, from the halfway answer too, though the Worker restarted after every answer (Jeff, Dec 29, 2026)', async () => {
+  const start = Date.parse('2026-12-07T09:00:00-05:00'), h = harness(start);
+  h.count(2); h.mainBuses(2);
+  for (const i of [0, 1, 2, 3]) { h.time(start + i * 15_000); h.fix(0.1 + i / 1000); await h.alarm(); h.restart(); }
+  const asked = h.upstream.length, answer = await (await h.request(FLEET_START_PATH)).json(), list = readFleet2(answer)!;
+  expect(list).toEqual(answer);
+  expect(list.vehicles).toHaveLength(2);
+  // Each main answer's reports are 20 seconds old, and said to be.
+  for (const vehicle of list.vehicles) {
+    expect(vehicle).toMatchObject({ lon: 0.103, at: start + 25_000 });
+    expect(vehicle.was?.map(([, lon, at]) => [lon, at])).toEqual([[0.1, start - 20_000], [0.101, start - 5_000], [0.102, start + 10_000]].slice(-vehicle.was!.length));
+    expect(vehicle.was!.length).toBeGreaterThanOrEqual(2);
+  }
+  // No request more than the poll and its halfway answer already made, and Stats counts from the list as before.
+  expect(h.upstream).toHaveLength(asked);
+  expect(h.upstream.filter(method => method === 'getVehiclePositions')).toHaveLength(4);
+  expect(await h.json()).toMatchObject({ sourceAt: start + 30_000, regions: { nj: { now: 2 } } });
 });
 
 it('counts from the main GPS feed while the list of every bus fails, so a slow answer leaves no hole', async () => {

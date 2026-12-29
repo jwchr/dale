@@ -18,7 +18,7 @@ import { TrainStatsStore } from './train-stats';
 
 // Save after every answer (they come about 30 s apart): Cloudflare drops an idle Durable Object from memory after
 // about 10 seconds, so nearly every wake starts from the saved copy. A 5-minute save lost most of Dec 21 and 22, 2026.
-const KEY = 'stats-v1', CACHE_MS = 60_000, GHOST_CACHE_MS = 900_000, CHECKPOINT_MS = 20_000, KEEP_WRITES = 2500;
+const KEY = 'stats-v1', CACHE_MS = 60_000, GHOST_CACHE_MS = 900_000, CHECKPOINT_MS = 10_000, KEEP_WRITES = 2500;
 export const STATS_OFF = { statsVersion: 1, state: 'off' } as const;
 type Storage = HistoryStorage & { get<T>(key: string): Promise<T | undefined>; put(key: string, value: unknown): Promise<void> };
 type Checkpoint = { at: number; tally: string; trains?: unknown };
@@ -181,6 +181,18 @@ export class StatsStore {
     const days = this.tally.finishedDays().filter(finished => !rolled || finished.date < day);
     this.lastCheckpointAttempt = now;
     this.saving = this.persist(now, days);
+    try { await this.saving; } finally { this.saving = undefined; }
+  }
+
+  /** The main GPS feed's places for the live map. `save` for an answer that no bus list follows at once: this object leaves memory
+   *  seconds after each wake, and the map would go back to older places. */
+  async addOwnPlaces(rows: readonly unknown[] | undefined, at: number, now: number, save: boolean) {
+    if (!rows) return;
+    if (!this.ready) { try { await this.restore(now); } catch { return; } }
+    while (this.saving) await this.saving;
+    if (!this.tally.addOwnPlaces(rows, at) || !save) return;
+    this.lastCheckpointAttempt = now;
+    this.saving = this.persist(now, []);
     try { await this.saving; } finally { this.saving = undefined; }
   }
 
