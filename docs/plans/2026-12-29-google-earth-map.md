@@ -1,0 +1,62 @@
+# Plan: the live map in Google's photorealistic 3D, up close (Dec 29, 2026)
+
+Jeff picked this look on Dec 29, 2026 (D138) from pictures of three: today's drawn map, New Jersey's free 2020 air photos, and Google Earth.
+
+## What he sees
+- The statewide and North Jersey map stays as it is. Tapping a bus to follow it opens Google's 3D scene of the real streets.
+- The bus is its real size (about 13.7 by 2.6 by 3.5 m) next to the houses, never shorter than about 24 px on screen. No circle on
+  the bus: its route number is on a sign floating above it, on a thin stem.
+- A bus still moves only as D114, D118 and D134 allow: Dale's estimate between reports, gray and still when it stops reporting.
+- Signed out, offline, over the month's limit, or if Google fails: the same view over the free New Jersey photo map
+  (credit "NJ Office of GIS, 2020"). The drawn map stays underneath as the last resort. No error box, only that view.
+- Signing in is the Google sign-in the Charge tab already has (D137). No second account and no new setting.
+
+## Cost and the limit
+Google's pricing pages, read Dec 29, 2026: only the first ("root") request of a session is billed, one covers about three hours, 1,000 a month are
+free, then $6 per 1,000. Dale never makes request 1,001:
+1. The Worker counts each root request in its Durable Object **before** sending it, by Google's billing month (Pacific time), and refuses the next
+   one at 1,000. A count that cannot be read or saved is a refusal. A failed request stays counted.
+2. At most 60 a day, so one bad day cannot use up the month, and one open root request per signed-in person at a time.
+3. A session is used again for as long as Google allows, so reopening the map within it costs nothing.
+4. In Google's console: the key works for the Map Tiles API only, and the daily quota is lowered if the console accepts it (its
+   pages do not say it does), with a budget alert to Jeff. These are the second lock, not the first.
+
+## The key never reaches a phone
+Google's tiles need the key on **every** request, not only the first, so handing the phone a session is not enough. The Worker therefore passes every
+tile through and adds the key itself; Google's own pages name a proxy server as a way to route client requests.
+- The key is a Cloudflare secret that Jeff sets. It is never in the page, in an answer, in a log or in an error message.
+- `GET /v1/earth/root` and `GET /v1/earth/tile/<path>?session=`: only for a valid sign-in key, only to `tile.googleapis.com`,
+  only paths of the 3D tiles, only GET. Anything else is refused before Google is asked. No redirect is followed.
+- Dale Drive's Worker says whether a sign-in key is good; that answer is kept in memory for at most five minutes, so signing out ends access within that time.
+- Google's `Cache-Control` is passed on unchanged. The Worker stores no tile and fetches none ahead: Google's terms forbid both.
+- Each person has a limit on tiles per minute. The number comes from step 1's measurement.
+
+## Drawing it
+- [3DTilesRendererJS](https://github.com/NASA-AMMOS/3DTilesRendererJS) (Apache 2.0) on three.js (MIT). Its `fetchData` hook lets every tile go through the Worker.
+  It loads only when the scene is opened, never with the first screen.
+- Always on screen, as Google requires: its logo and the tiles' own copyright line, joined and sorted, never covered by Dale's buttons.
+- Dale's shapes (bus, sign, route line) come from NJ Transit's data, never traced from Google's scene.
+
+## Steps
+1. **Try it** behind a build switch with the real key: size of the download, frames a second at phone speed, tiles and megabytes per follow,
+   root requests per opening, battery-friendly limits. Stop and tell Jeff if a phone cannot run it smoothly.
+2. **Worker**: the two endpoints, counter, limits and tests. Risky (a secret and money): two outside reviews.
+3. **The scene**: bus, sign, follow camera, photo fallback, credits; screenshots reviewed by a fresh helper; pictures to Jeff.
+4. Live, then check the counter against Google's own usage page the next day.
+
+## Tests that must fail on a planted mistake
+- Request 1,000 goes out and 1,001 never does, also with two at the same moment and after a restart; a new Pacific month starts again.
+- No key, a wrong key, or a signed-out key: no request to Google. Another host, a path outside 3D tiles or an encoded `..` is refused.
+- The key is in no answer, redirect, header or error, including when Google itself fails with the key in its message.
+- Tiles are not stored. Google's cache rules arrive unchanged.
+- The credits stay visible at 390 px with enlarged text. The view falls back to the photo map in every refused case.
+
+## Not settled by Google's pages
+Whether a public site that shows live buses needs anything more from Google (its pages allow drawing one's own 3D objects on the tiles and
+say nothing about vehicles), and whether the console takes a lower daily quota. Both are looked at when the account exists, before step 2.
+
+## Checked before building
+- [CesiumJS](https://cesium.com/platform/cesiumjs/) (Apache 2.0, maintained): named by Google, but a much larger download; kept as the way back if step 1 fails.
+- [deck.gl](https://deck.gl) Tile3DLayer (MIT, maintained): named by Google, 8.9.13 or newer; draws over the drawn map, so compared in step 1.
+- MapLibre alone cannot draw 3D tiles.
+- 3DTilesRendererJS (Apache 2.0, maintained by NASA AMMOS): picked first; it has Google support built in and lets the Worker carry each tile.
