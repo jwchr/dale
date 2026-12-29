@@ -226,13 +226,16 @@ test('buses keep driving on a phone set to less motion', async ({ page }) => {
   }
 });
 
-const PHOTO = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+const EMPTY_PHOTO = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+// A real photo is thousands of bytes; the state's empty picture is 872.
+const PHOTO = Buffer.concat([EMPTY_PHOTO, Buffer.alloc(3000)]);
 
 test('up close the map shows the state\'s air photos with their credit, and asks for none before that (D138)', async ({ page }) => {
   const asked: string[] = [];
   page.on('request', request => { if (new URL(request.url()).hostname === 'maps.nj.gov') asked.push(request.url()); });
   await openMap(page, 'en', 200);
-  await page.route('https://maps.nj.gov/**', route => route.fulfill({ body: PHOTO, contentType: 'image/png', headers: { 'access-control-allow-origin': '*' } }));
+  let photo = PHOTO;
+  await page.route('https://maps.nj.gov/**', route => route.fulfill({ body: photo, contentType: 'image/png', headers: { 'access-control-allow-origin': '*' } }));
   await expect(page.locator('.live-map-count')).toHaveText(copy.en.count);
   await page.waitForTimeout(1500);
   expect(asked).toEqual([]);
@@ -241,6 +244,14 @@ test('up close the map shows the state\'s air photos with their credit, and asks
   await expect(map).toHaveAttribute('data-photo', 'shown', { timeout: 20_000 });
   await expect(map.locator('.maplibregl-ctrl-attrib-inner')).toContainText('Photos: NJ Office of GIS, 2020');
   expect(asked[0]).toMatch(/\/Orthos_Natural_2020_NJ_WM\/MapServer\/tile\/\d+\/\d+\/\d+$/);
+  // Past the state line the photos are empty: the drawn buildings come back.
+  photo = EMPTY_PHOTO;
+  const { x, y, width, height } = (await page.locator('.live-map canvas.maplibregl-canvas').boundingBox())!;
+  await expect(async () => {
+    await page.mouse.move(x + width - 80, y + height / 3); await page.mouse.down();
+    await page.mouse.move(x + 20, y + height / 3, { steps: 5 }); await page.mouse.up();
+    await expect(map).not.toHaveAttribute('data-photo', { timeout: 1500 });
+  }).toPass({ timeout: 30_000 });
 });
 
 test('with the state\'s photos down the drawn map stays, and tapping the sign above a bus follows it', async ({ page }) => {

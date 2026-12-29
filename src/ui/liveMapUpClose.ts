@@ -19,11 +19,44 @@ export const enlarged = (kind: FleetVehicle2['kind'], lat: number, zoom: number)
 /** New Jersey's own 2020 air photos: free, no key, and see-through where the state has none, so the drawn map shows there. */
 export const PHOTO_CREDIT = 'Photos: NJ Office of GIS, 2020';
 export const photoSource: RasterSourceSpecification = { type: 'raster', tileSize: 256, minzoom: CLOSE_ZOOM, maxzoom: 20, attribution: PHOTO_CREDIT,
-  bounds: [-75.6, 38.85, -73.85, 41.4], tiles: ['https://maps.nj.gov/arcgis/rest/services/Basemap/Orthos_Natural_2020_NJ_WM/MapServer/tile/{z}/{y}/{x}'] };
+  bounds: [-75.6, 38.85, -73.85, 41.4], tiles: ['njphoto://{z}/{y}/{x}'] };
 export const photoLayer: LayerSpecification = { id: 'photo', type: 'raster', source: 'photo', minzoom: CLOSE_ZOOM,
   paint: { 'raster-opacity': ['interpolate', ['linear'], ['zoom'], CLOSE_ZOOM, 0, CLOSE_ZOOM + 0.6, 1] } };
-/** The photos already show every building, so the drawn ones step aside once photos have come. */
-export const BUILDINGS_UNDER_PHOTO: ExpressionSpecification = ['interpolate', ['linear'], ['zoom'], CLOSE_ZOOM, 0.9, CLOSE_ZOOM + 0.6, 0];
+const PHOTO_SERVER = 'https://maps.nj.gov/arcgis/rest/services/Basemap/Orthos_Natural_2020_NJ_WM/MapServer/tile/';
+/** Where the state has no photo it answers with an empty, see-through picture of 872 bytes. A real one is thousands. */
+const EMPTY_BYTES = 1000;
+/** What came for each square, by `z/y/x`: a photo, an empty picture, or nothing at all. */
+const photos = new Map<string, 'photo' | 'empty' | 'failed'>();
+
+/** Fetches one square of the photos and remembers what came, so the map knows where it really has photos. */
+export async function loadPhoto(url: string, signal: AbortSignal): Promise<{ data: ArrayBuffer; cacheControl: string | null; expires: string | null }> {
+  const square = url.replace('njphoto://', '');
+  try {
+    const response = await fetch(PHOTO_SERVER + square, { signal });
+    if (!response.ok) throw new Error(`photo ${response.status}`);
+    const data = await response.arrayBuffer();
+    photos.set(square, data.byteLength < EMPTY_BYTES ? 'empty' : 'photo');
+    return { data, cacheControl: response.headers.get('cache-control'), expires: response.headers.get('expires') };
+  } catch (error) {
+    if (!signal.aborted) photos.set(square, 'failed');
+    throw error;
+  }
+}
+
+/** Whether a photo shows at this spot: read from the sharpest square that came, since the map stretches a wider one over a gap. Unknown while it loads. */
+export function photoAt(lon: number, lat: number, zoom: number): boolean | undefined {
+  const across = (lon + 180) / 360, down = (1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2;
+  let failed = false;
+  for (let z = Math.min(20, Math.round(zoom) + 1); z >= CLOSE_ZOOM; z--) {
+    const came = photos.get(`${z}/${Math.floor(down * 2 ** z)}/${Math.floor(across * 2 ** z)}`);
+    if (came === 'photo' || came === 'empty') return came === 'photo';
+    failed ||= came === 'failed';
+  }
+  return failed ? false : undefined;
+}
+/** The photos already show every building, so the drawn ones step aside where there are photos. */
+export const BUILDINGS = 0.9;
+export const BUILDINGS_UNDER_PHOTO: ExpressionSpecification = ['interpolate', ['linear'], ['zoom'], CLOSE_ZOOM, BUILDINGS, CLOSE_ZOOM + 0.6, 0];
 
 /** The drawn map with the photos over its ground and under its names. Names turn black on white there, to read on any photo. */
 export function withPhoto(detail: readonly LayerSpecification[]): LayerSpecification[] {
