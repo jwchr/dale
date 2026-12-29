@@ -81,6 +81,11 @@ test('every publish takes the newest train timetable, and only a changed one sta
   // A crash must stop the publish: the saved timetable could replace a newer one.
   assert.equal(steps[take]['continue-on-error'], undefined);
 
+  // The bus routes' streets are taken too, and a publish never waits on them.
+  const streets = steps.findIndex(step => step.run === 'node scripts/refresh-bus-lines.mjs --out public/data/bus-lines.json');
+  assert.ok(streets > take && streets < steps.findIndex(step => step.run === 'npm run build'));
+  assert.equal(steps[streets]['continue-on-error'], true);
+
   const timetable = workflow('train-timetable.yml'), { check, publish } = timetable.jobs;
   assert.deepEqual(Object.keys(timetable.jobs), ['check', 'publish']);
   assert.deepEqual(timetable.permissions, { contents: 'read' });

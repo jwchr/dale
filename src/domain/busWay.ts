@@ -1,0 +1,121 @@
+import { AVERAGE_MS, closing, drivenMs, JUMP_M, lineBearing, openShare, spotAt, type Closing, type Line, type Spot } from './deadReckon';
+import { routeNumber } from './busLines.ts';
+import { distanceM } from './direction';
+import { bearingBetween } from './mapTilt';
+import { forkAhead, keptRoads, roadsBetween, type MapRoads, type OnRoad } from './mapRoads';
+
+/** Closer than this to its last place, a bus stands: its GPS wanders by a few meters. */
+const WANDER_M = 8;
+/** A place this much the other way, in degrees, would have the bus turn around. */
+const BACK_DEG = 110;
+/** On Dec 29, 2026 a third of the places reported behind the last one were a slip of the GPS, and the bus went on forward: nearly all of the
+ *  short ones and one in ten of the long ones. So the bus turns around only at its second report back in a row, once that is at least this far
+ *  back (asking it of the first one too made more buses face the wrong way in that recording) ... */
+const BACK_M = 80;
+/** ... or one has it this far back. */
+const FAR_BACK_M = 250;
+/** The way it goes is taken from a place at least this far back, so a wandering report does not swing it. */
+const HEADING_M = 30;
+const MAX_FIX_GAP_MS = 180_000, MAX_M_PER_MS = 80 * 1609.344 / 3_600_000;
+/** The straight way on past the last report: further than any bus is drawn ahead of it. */
+const ON_M = 4000;
+/** A bus drawn beside its way moves onto it in this long. */
+const ASIDE_MS = 5_000;
+/** A bus drawn far beside it takes longer, at about 45 mph, but never more than this. */
+const ASIDE_M_PER_MS = 0.02, ASIDE_MOST_MS = 15_000;
+
+interface Place extends Spot { at: number; /** How far it had driven by then. */ meters: number }
+/** The way one bus drove, from its reported places, and the way it goes on from the last: along its route's shape, or straight. */
+export interface Way {
+  /** The route its last believed report named. */
+  route: string;
+  places: readonly Place[];
+  /** Its last report, when that had it further back than the one before and is not believed yet. */
+  doubt?: Spot;
+  /** The route shapes it may be on, the one it is drawn on first. */
+  roads: readonly OnRoad[];
+  /** What it is drawn along, how far along that its last believed place is, and how far it may be drawn. None until it has moved. */
+  line?: Line; meters: number; until: number;
+  /** Its average over the last two minutes, and the report the estimate counts from. */
+  metersPerMs: number; at: number;
+  /** Where it was drawn when that report came: this far ahead along its way, and this far beside it. */
+  ahead?: { meters: number } & Closing;
+  aside?: Spot & { from: number; length: number };
+}
+
+const start = (spot: Spot, at: number, route: string): Way => ({ route, places: [{ lat: spot.lat, lon: spot.lon, at, meters: 0 }], roads: [], meters: 0, until: Infinity, metersPerMs: 0, at });
+const turned = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180);
+
+/** The way after one more report. */
+export function wayOn(way: Way | undefined, spot: Spot, at: number, route: string, shapes?: MapRoads): Way {
+  if (!way) return start(spot, at, route);
+  const last = way.places[way.places.length - 1]!, gap = at - last.at, straight = distanceM(last, spot);
+  if (straight < WANDER_M) return { ...way, doubt: undefined, at, metersPerMs: average(way.places, at) };
+  if (!(gap > 0) || gap > MAX_FIX_GAP_MS || straight / gap > MAX_M_PER_MS) return start(spot, at, route);
+  const back = !!way.line && turned(lineBearing(way.line, way.meters), bearingBetween(last, spot)) > BACK_DEG;
+  if (back && straight < FAR_BACK_M && !(way.doubt && straight >= BACK_M && distanceM(last, way.doubt) >= WANDER_M))
+    return { ...way, doubt: { lat: spot.lat, lon: spot.lon }, at, metersPerMs: average(way.places, at) };
+  // A bus may take up another route on a street both share.
+  const kept = back || routeNumber(way.route) !== routeNumber(route) ? [] : keptRoads(way.roads, spot, straight, gap), roads = (kept.length ? kept : roadsBetween(shapes, route, last, spot, gap)).filter(r => r.metersPerMs <= MAX_M_PER_MS);
+  // One that turned around is on its way back: the way there is no longer what it drives along.
+  const all = [...(back ? [last] : way.places), { lat: spot.lat, lon: spot.lon, at, meters: last.meters + (roads[0] ? roads[0].metersPerMs * gap : straight) }];
+  const places = all.filter((p, i) => at - p.at <= AVERAGE_MS || i >= all.length - 2);
+  const next = { route, places, roads, metersPerMs: average(places, at), at };
+  if (roads[0]) return { ...next, line: roads[0].line, meters: roads[0].meters, until: forkAhead(roads) };
+  const line = trail(places);
+  return { ...next, line, meters: line[line.length - 2]![2], until: Infinity };
+}
+
+/** Its places one after the other, then straight on. */
+function trail(places: readonly Place[]): Line {
+  const to = places[places.length - 1]!, line: [number, number, number][] = [];
+  for (const p of places) { const before = line[line.length - 1]; line.push([p.lat, p.lon, before ? before[2] + distanceM({ lat: before[0], lon: before[1] }, p) : 0]); }
+  const from = [...places].reverse().find(p => distanceM(p, to) >= HEADING_M) ?? places[places.length - 2]!, on = ON_M / distanceM(from, to);
+  line.push([to.lat + (to.lat - from.lat) * on, to.lon + (to.lon - from.lon) * on, line[line.length - 1]![2] + ON_M]);
+  return line;
+}
+
+/** Average speed up to `at`: from the oldest place still within two minutes, or the one before the newest. None once it has stood that long. */
+export function average(places: readonly { at: number; meters: number }[], at: number): number {
+  const newest = places[places.length - 1]!, from = places.find(p => at - p.at <= AVERAGE_MS && p !== newest) ?? (at - newest.at < AVERAGE_MS / 2 ? places[places.length - 2] : undefined);
+  return from && at > from.at ? (newest.meters - from.meters) / (at - from.at) : 0;
+}
+
+/** Where the last report says it should be by now: on at its average speed, and no further than a fork where Dale cannot tell which way it takes. */
+const expected = (way: Way, now: number) => Math.max(way.meters, Math.min(way.until, way.meters + way.metersPerMs * drivenMs(now - way.at)));
+
+/** The bus is usually drawn a little ahead of or behind a new report's own estimate, or beside it. It works the difference in as it drives,
+ *  along its way, so it never stops, leaps, cuts a corner, or hops back to the reported place (Jeff, Dec 28 and 29, 2026). */
+export function joinWay(way: Way, drawn: Spot, now: number): Way {
+  const { line } = way, plain = { ...way, ahead: undefined, aside: undefined };
+  if (!line) return plain;
+  const target = expected(way, now), on = alongLine(line, drawn, target), foot = spotAt(line, on);
+  if (distanceM(drawn, spotAt(line, target)) > JUMP_M) return plain;
+  const meters = on - target, length = Math.min(ASIDE_MOST_MS, Math.max(ASIDE_MS, distanceM(drawn, foot) / ASIDE_M_PER_MS));
+  return { ...plain, ahead: { meters, ...closing(meters, Math.abs(meters), way.metersPerMs, drivenMs(now - way.at), now) },
+    aside: { lat: drawn.lat - foot.lat, lon: drawn.lon - foot.lon, from: now, length } };
+}
+
+/** How far along the line the place nearest to `spot` is, not far from where the bus should be. */
+function alongLine(line: Line, spot: Spot, near: number): number {
+  const perLat = 111_320, perLon = perLat * Math.cos(spot.lat * Math.PI / 180);
+  let best = near, bestM = Infinity;
+  for (let i = 1; i < line.length; i++) {
+    const a = line[i - 1]!, b = line[i]!;
+    if (b[2] < near - JUMP_M || a[2] > near + JUMP_M) continue;
+    const x = (b[1] - a[1]) * perLon, y = (b[0] - a[0]) * perLat, px = (spot.lon - a[1]) * perLon, py = (spot.lat - a[0]) * perLat, long = x * x + y * y;
+    const part = long ? Math.max(0, Math.min(1, (px * x + py * y) / long)) : 0, off = Math.hypot(px - part * x, py - part * y);
+    if (off < bestM) { bestM = off; best = a[2] + part * (b[2] - a[2]); }
+  }
+  return best;
+}
+
+const drawnMeters = (way: Way, now: number) => expected(way, now) + (way.ahead ? way.ahead.meters * openShare(way.ahead, drivenMs(now - way.at), now) : 0);
+export function waySpot(way: Way, now: number): Spot {
+  const { line, aside } = way;
+  if (!line) return way.places[way.places.length - 1]!;
+  const spot = spotAt(line, drawnMeters(way, now)), left = aside ? Math.max(0, 1 - (now - aside.from) / aside.length) : 0;
+  return left ? { lat: spot.lat + aside!.lat * left, lon: spot.lon + aside!.lon * left } : spot;
+}
+/** Which way it faces: along its way where it is drawn now. */
+export const wayBearing = (way: Way, now: number) => way.line && lineBearing(way.line, drawnMeters(way, now));

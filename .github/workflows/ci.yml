@@ -94,6 +94,10 @@ jobs:
       # only when the live site can't be read either, since the saved copy could then replace a newer one.
       - name: Take NJ Transit's newest train timetable
         run: node scripts/refresh-rail-schedule.mjs --out public/data/rail.json
+      # Only the live map uses these. When the file is missing or broken the saved copy is published; this never stops a publish.
+      - name: Take the streets of NJ Transit's newest bus routes
+        run: node scripts/refresh-bus-lines.mjs --out public/data/bus-lines.json
+        continue-on-error: true
       - run: npm run build
         env:
           BASE: /dale/

@@ -178,16 +178,21 @@ function rangeSaved(req, url) {
   const key = `${url.origin}${url.pathname}?dale-range=${encodeURIComponent(range)}`;
   const result = savedMap(key).then(async (hit) => {
     if (hit) return { res: await asPartial(hit), done: undefined };
-    const res = await fetch(req);
+    // Without its first piece there is no map at all, and Chrome was seen to fail that one once (Dec 29, 2026, cause not known).
+    // The second try goes past the browser's own store.
+    const res = await fetch(req).catch(() => fetch(req, { cache: 'reload' }));
     // The Cache API cannot hold a 206; keep the bytes as a 200 with the range it covered. A whole-file
     // answer (no range, or a server that ignored it) is not kept: the map file is 19 MB.
     const small = res.status === 200 && Number(res.headers.get('content-length') || Infinity) <= MAX_WHOLE_BYTES;
-    const done = (res.status === 206 || small) ? (async () => {
+    // Copied before anything is waited for: once the page has read the answer there is nothing left to copy, and until Dec 29, 2026
+    // no piece was ever saved.
+    const copy = res.status === 206 || small ? res.clone() : undefined;
+    const done = copy ? (async () => {
       const headers = new Headers({ 'content-type': res.headers.get('content-type') || 'application/octet-stream' });
       const cr = res.headers.get('content-range');
       if (cr) headers.set('x-dale-content-range', cr);
       const cache = await caches.open(MAP_CACHE);
-      await cache.put(key, new Response(await res.clone().blob(), { status: 200, headers }));
+      await cache.put(key, new Response(await copy.blob(), { status: 200, headers }));
       await dropOtherMapFiles(cache, url.pathname);
     })().catch(() => {}) : undefined;
     return { res, done };

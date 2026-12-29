@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { readFleet2, type FleetPacket, type FleetVehicle } from '../../src/domain/fleet';
 import { drivenMs } from '../../src/domain/deadReckon';
-import { fleetFreshness, fleetMotion, startFleetMotion } from '../../src/domain/fleetMotion';
+import { fleetBearing, fleetFreshness, fleetMotion, startFleetMotion, type FleetMotion } from '../../src/domain/fleetMotion';
 
 const AT = Date.parse('2026-12-22T23:58:00Z');
 const FIRST: FleetVehicle = { key: 'mock-a', kind: 'bus', route: '165', lat: 40.9, lon: -74.07, at: AT };
@@ -316,6 +316,51 @@ it('goes on from where it is drawn when the phone wakes, with the places it miss
   const track = startFleetMotion(packet([seen[0]!]), packet([seen[1]!]), seen[1]!.at), drawn = fleetMotion(track, seen[1]!.at + 5_000), last = missed[2]!;
   const woken = startFleetMotion(undefined, readFleet2({ v: 2, receivedAt: last.at, sources: { bus: { source: 'NJ Transit', sourceAt: last.at } },
     vehicles: [{ ...last, was: [...seen, ...missed.slice(0, 2)].map(r => [r.lat, r.lon, r.at]).slice(-3) }] }), last.at, track, drawn);
-  expect(woken.get('mock-a')!.metersPerMs * 30_000).toBeCloseTo(222.4, 0);
+  expect(woken.get('mock-a')!.metersPerMs! * 30_000).toBeCloseTo(222.4, 0);
   expect(fleetMotion(woken, last.at)[0]!.lat).toBeCloseTo(drawn[0]!.lat, 9);
+});
+
+/** Shows a bus its reports 30 seconds apart, as a phone gets them, and gives every second it was drawn: where, in meters north and
+ *  east of its first report, and which way it faced. */
+function watch(reports: readonly (readonly [north: number, east: number])[]) {
+  const seconds: { t: number; north: number; east: number; faces?: number }[] = [], perLon = 111_320 * Math.cos(40.9 * Math.PI / 180);
+  const fixes = reports.map(([north, east], i): FleetVehicle => ({ ...FIRST, lat: 40.9 + north / 111_320, lon: -74.07 + east / perLon, at: AT + i * 30_000 }));
+  let motion: FleetMotion | undefined, prior: FleetVehicle | undefined;
+  for (const [i, fix] of fixes.entries()) {
+    motion = startFleetMotion(prior && packet([prior]), packet([fix]), fix.at, motion, motion ? fleetMotion(motion, fix.at) : []);
+    prior = fix;
+    for (let ms = 0; ms < 30_000; ms += 1000) {
+      const [bus] = fleetMotion(motion, fix.at + ms);
+      seconds.push({ t: i * 30 + ms / 1000, north: (bus!.lat - 40.9) * 111_320, east: (bus!.lon + 74.07) * perLon, faces: fleetBearing(motion.get('mock-a'), fix.at + ms) });
+    }
+  }
+  return seconds;
+}
+/** How far each second's bearing is from `way`. From its second report on a bus always has one. */
+const faces = (seconds: ReturnType<typeof watch>, way: number) => {
+  expect(seconds.filter(s => s.t >= 30 && s.faces === undefined)).toEqual([]);
+  return seconds.filter(s => s.faces !== undefined).map(s => Math.abs(((s.faces! - way + 540) % 360) - 180));
+};
+
+it.each([5, 20, 60, 200])('never turns a bus around for one report %i meters behind the last (Jeff, Dec 29, 2026)', slip => {
+  const seconds = watch([[0, 0], [250, 0], [500, 0], [500 - slip, 0], [900, 0], [1150, 0]]);
+  expect(Math.max(...faces(seconds, 0))).toBeLessThan(1);
+  for (const [i, s] of seconds.entries()) if (i) expect(s.north).toBeGreaterThanOrEqual(seconds[i - 1]!.north - 1e-6);
+});
+
+it('turns a bus around that really did, at its second report back', () => {
+  const seconds = watch([[0, 0], [250, 0], [500, 0], [400, 0], [150, 0], [-100, 0]]);
+  expect(Math.max(...faces(seconds.filter(s => s.t < 120), 0))).toBeLessThan(1);
+  expect(Math.max(...faces(seconds.filter(s => s.t >= 120), 180))).toBeLessThan(1);
+  expect(seconds.at(-1)!.north).toBeLessThan(-100);
+});
+
+it('turns a bus around at once when its report is far back', () => {
+  expect(Math.max(...faces(watch([[0, 0], [300, 0], [600, 0], [250, 0]]).slice(90), 180))).toBeLessThan(1);
+});
+
+it('turns a bus with a corner within seconds of its report, and has it on its new street soon after', () => {
+  const seconds = watch([[0, 0], [250, 0], [500, 0], [500, 250], [500, 500]]), turned = seconds.filter(s => s.t >= 90);
+  expect(Math.max(...faces(turned.filter(({ t }) => t >= 93), 90))).toBeLessThan(1);
+  for (const s of turned.filter(({ t }) => t >= 105)) expect(Math.abs(s.north - 500)).toBeLessThan(1);
 });
