@@ -49,6 +49,9 @@ it('says a range, a price by the minute, free, unknown and old prices plainly', 
   expect(card({ price: 0, seen: '2026-05-12T12:00:00Z' }).slice(0, 2)).toEqual(['Free', '']);
   expect(card({ price: 0.45, low: 0 })[0]).toBe('$0.00–$0.45/kWh');
   expect(card({ price: 0.6, perMin: 0.4 }).slice(0, 2)).toEqual(['~$0.90/kWh', 'With fees: $0.60/kWh + $0.40/min']);
+  // $0 a minute is a known price, not a missing one.
+  expect(costNow(charger(1, { price: null, perMin: 0 }), now)).toMatchObject({ big: '$0.00', unit: '/min', rank: 0 });
+  expect(costNow(charger(1, { price: null, perMin: 0, tags: ['$2.00 session fee'] }), now)).toMatchObject({ big: '$0.00', rank: 0.05 });
   expect(card({ price: null, seen: '' })).toEqual(['Price not listed', '', '']);
   expect(card({ price: 0.5, seen: '2025-06-02T12:00:00Z' })).toEqual(['$0.50/kWh', '', 'Price from Jun 2, 2025, so it may have changed']);
   expect(card({ company: 'Tesla', price: 0.4 })[2]).toBe('Price for Tesla owners. Checked Dec 27');

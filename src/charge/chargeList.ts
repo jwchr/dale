@@ -79,7 +79,7 @@ export function costNow(r: Charger, now: number, yours?: YourPrice): Cost {
     shape = low !== null && low < top ? write => `${write(low)}–${write(top)}` : write => s.upTo(write(top));
     if (!tags.some(tag => tag.startsWith('Varies'))) tags.unshift(s.varies);
   }
-  const fees = price === null ? undefined : withFees(r, shape, session, min, sessionTag(r)), byMinute = price === null && min > 0;
+  const fees = price === null ? undefined : withFees(r, shape, session, min, sessionTag(r)), byMinute = price === null && r.perMin !== null;
   const said = byMinute ? money(min) + s.perMinute : price === null ? '' : price === 0 ? lower(s.free) : lower(shape(money)) + unit;
   if (r.company === 'Tesla' && price !== null) notes.unshift(s.tesla);
   if (seen && (said || notes.length)) notes.push(old ? `${s.priceFrom(day(seen, true))}, ${s.mayDiffer}` : s.checked(day(seen, false)));
