@@ -1,6 +1,6 @@
 import bindings from 'gtfs-realtime-bindings';
 import { readLoad, trainLoad, type Load } from '../src/domain/crowding';
-import type { FleetPlace } from '../src/domain/fleet';
+import { FLEET_LIMIT_MS, readWas, type FleetPlace } from '../src/domain/fleet';
 import { railLineByCode, railLineById } from '../src/domain/railLines';
 import { placesBefore } from './vehicle-trail';
 
@@ -41,9 +41,6 @@ export function withPlaces(trains: TrainFleet, before: TrainFleet | undefined): 
   return { ...trains, fixes: trains.fixes.map(fix => { const was = placesBefore(held.get(fix.id), fix.at); return was ? { ...fix, was } : fix; }) };
 }
 
-/** The list as it is saved: the earlier places stay in memory, so the saved copy stays small. */
-export const savedTrains = (trains: TrainFleet): TrainFleet => ({ ...trains, fixes: trains.fixes.map(({ was: _, ...fix }) => fix) });
-
 /** A saved copy that does not have exactly this shape is dropped; the next answer replaces it. */
 export function readSavedTrains(value: unknown): TrainFleet | undefined {
   if (!value || typeof value !== 'object') return;
@@ -51,11 +48,11 @@ export function readSavedTrains(value: unknown): TrainFleet | undefined {
   if (!Number.isSafeInteger(sourceAt) || (sourceAt as number) <= 0 || !Array.isArray(fixes) || fixes.length > MAX_TRAINS) return;
   const kept: TrainFix[] = [];
   for (const raw of fixes) {
-    const { id, route, lat, lon, at, load: savedLoad } = (raw ?? {}) as Record<string, unknown>, load = readLoad(savedLoad);
+    const { id, route, lat, lon, at, load: savedLoad, was } = (raw ?? {}) as Record<string, unknown>, load = readLoad(savedLoad);
     if (typeof id !== 'string' || !id || id.length > MAX_ID || typeof route !== 'string' || !railLineByCode(route)
       || !Number.isFinite(lat) || Math.abs(lat as number) > 90 || !Number.isFinite(lon) || Math.abs(lon as number) > 180
       || !Number.isSafeInteger(at) || (at as number) <= 0 || (at as number) > (sourceAt as number)) return;
-    kept.push({ id, route, lat: lat as number, lon: lon as number, at: at as number, ...(load && { load }) });
+    kept.push({ id, route, lat: lat as number, lon: lon as number, at: at as number, ...(load && { load }), ...readWas(was, at as number, (at as number) - FLEET_LIMIT_MS) });
   }
   return { sourceAt: sourceAt as number, fixes: kept, ...(typeof omitted === 'number' && Number.isSafeInteger(omitted) && omitted > 0 && { omitted }) };
 }

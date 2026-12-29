@@ -302,6 +302,15 @@ it('drives every bus from the first second on a map that has just opened, as one
   expect(fleetMotion(startFleetMotion(undefined, packet([last], now), now), now + 20_000)[0]!.lat).toBe(last.lat);
 });
 
+it('opens a train past its one-minute window where it was reported, though it repeats its place (D118)', () => {
+  const now = AT + 200_000, train = { ...FIRST, key: 'mock-train', kind: 'train' as const, route: 'PASC', lat: 40.91, at: now - 70_000 };
+  const packet3 = (at: number) => readFleet2({ v: 2, receivedAt: now, sources: { train: { source: 'NJ Transit', sourceAt: now } },
+    vehicles: [{ ...train, at, was: [[40.9, train.lon, AT + 50_000], [40.91, train.lon, AT + 80_000]] }] });
+  const motion = startFleetMotion(undefined, packet3(now - 70_000), now);
+  expect(fleetMotion(motion, now)).toEqual([train]);
+  expect(fleetMotion(motion, now + 30_000)).toEqual([train]);
+});
+
 it('goes on from where it is drawn when the phone wakes, with the places it missed taken in', () => {
   const seen = [40.9, 40.902].map((lat, i) => north(lat, AT + i * 30_000)), missed = [40.904, 40.906, 40.908].map((lat, i) => north(lat, AT + (i + 2) * 30_000));
   const track = startFleetMotion(packet([seen[0]!]), packet([seen[1]!]), seen[1]!.at), drawn = fleetMotion(track, seen[1]!.at + 5_000), last = missed[2]!;

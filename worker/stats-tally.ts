@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { readLoad, secondFeedLoad, type Load } from '../src/domain/crowding';
 import { distanceM } from '../src/domain/direction';
-import { FLEET_MAX, FLEET_MAX_AGE_MS, FLEET_SOURCE, FLEET_TRAIN_SOURCE, fleetFromV1, isFleetRoute,
+import { FLEET_LIMIT_MS, FLEET_MAX, FLEET_MAX_AGE_MS, FLEET_SOURCE, FLEET_TRAIN_SOURCE, fleetFromV1, isFleetRoute, readWas,
   type FleetPacket, type FleetPacket2, type FleetPlace, type FleetVehicle } from '../src/domain/fleet';
 import { addDays } from '../src/domain/time';
 import { STATS_GAP_MS, STATS_MAX_GAPS, STATS_REGIONS, STATS_ROUTES, isStatsDate, parseStats, statsClock, statsDate, statsDayStart, type LineStats, type StatsGap, type StatsRegion, type StatsRoute, type StatsSnapshot } from '../src/domain/stats';
@@ -25,7 +25,7 @@ const byKey = <K extends string, V>(keys: readonly K[], make: (key: K) => V) =>
   Object.fromEntries(keys.map(key => [key, make(key)])) as Record<K, V>;
 /** `own` marks a place timed by the bus's own report (main GPS feed); without it `at` is the time of the list's answer. */
 type Fix = NonNullable<ReturnType<typeof locationFix>> & { at: number; own?: boolean; route?: string; load?: Load;
-  /** Its earlier places, for a map that has just opened. Kept in memory only: a minute's reports bring them back after a restart. */
+  /** Its earlier places, for a map that has just opened. Saved too: this object leaves memory between two answers. */
   was?: readonly FleetPlace[] };
 type FinishedRegion = { peak: number; peakAt: number | null; miles: number; distinct: number };
 /** `partial` means some of the day had no bus GPS answer, so its totals are lower bounds. */
@@ -157,7 +157,7 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
       keys.add(key);
       if (packet.vehicles.length >= FLEET_MAX) { omitted++; continue; }
       packet.vehicles.push({ key, kind: 'train', route, lat: round5(lat), lon: round5(lon), at, ...(load && { load }),
-        ...(places && servedPlaces(was, now - trainMaxAgeMs)) });
+        ...(places && servedPlaces(was, Math.max(now - trainMaxAgeMs, statsDayStart(keyDay)))) });
     }
     if (omitted > 0) packet.omitted = omitted;
     return packet;
@@ -262,7 +262,7 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
   function serialize() {
     // Coordinates, route metadata and the key seed stay outside the public Stats snapshot.
     const places = (map: Map<string, Fix>) => [...map].map(([id, f]) => [id, f.lat, f.lon, f.at,
-      ...(f.own ? [f.route ?? null, f.load ?? null, 1] : f.load ? [f.route ?? null, f.load] : f.route ? [f.route] : [])]);
+      ...(f.was ? [f.route ?? null, f.load ?? null, f.own ? 1 : 0, f.was] : f.own ? [f.route ?? null, f.load ?? null, 1] : f.load ? [f.route ?? null, f.load] : f.route ? [f.route] : [])]);
     return JSON.stringify({ public: snapshot(sourceAt ?? now), pending, fixes: places(fixes), fleetSeed, ...(fromMain && { fromMain }),
       railFixes: railFixes.size ? places(railFixes) : undefined,
       private: byKey(STATS_REGIONS, key => {
@@ -307,9 +307,10 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
         if (!Array.isArray(rows)) return;
         for (const row of rows) {
           if (!Array.isArray(row)) continue;
-          const [id, lat, lon, seen, route, savedLoad, own] = row, load = readLoad(savedLoad);
+          const [id, lat, lon, seen, route, savedLoad, own, was] = row, load = readLoad(savedLoad);
           if (typeof id === 'string' && id && Number.isFinite(lat) && Math.abs(lat) <= 90 && Number.isFinite(lon) && Math.abs(lon) <= 180
-            && Number.isSafeInteger(seen) && seen <= data.sourceAt) map.set(id, { lat, lon, at: seen, ...((own === 1 || saved.fromMain === true) && { own: true }), route: isFleetRoute(route) ? route : undefined, ...(load && { load }) });
+            && Number.isSafeInteger(seen) && seen <= data.sourceAt) map.set(id, { lat, lon, at: seen, ...((own === 1 || saved.fromMain === true) && { own: true }), route: isFleetRoute(route) ? route : undefined, ...(load && { load }),
+            ...readWas(was, seen, seen - FLEET_LIMIT_MS) });
         }
       };
       restorePlaces(fixes, places);

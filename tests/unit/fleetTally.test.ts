@@ -216,8 +216,47 @@ it("gives a map that has just opened each vehicle's last two minutes, and no oth
   for (const plain of [tally.fleet(at(4))!, tally.fleet2(at(4))!]) expect(plain.vehicles.some(vehicle => 'was' in vehicle)).toBe(false);
   // A minute later, with no new report, one more has aged out.
   expect(tally.fleet2(at(6), undefined, undefined, true)!.vehicles[0]!.was).toBeUndefined();
-  // Only this list needs them, so they are not saved.
-  expect(tally.serialize()).not.toContain('was');
+});
+
+it('keeps the earlier places through a save, since the server forgets everything else between two answers', () => {
+  // Each answer is read by a tally that woke from the last one's save, as it is live (Neon on #692).
+  const at = (i: number) => start + i * 30_000, wake = (saved: string | undefined, now: number) => {
+    const tally = createStatsTally({ now });
+    if (saved) expect(tally.restore(saved, now)).toBe(true);
+    return tally;
+  };
+  let saved: string | undefined;
+  for (const i of [0, 1, 2]) {
+    const tally = wake(saved, at(i));
+    tally.addVehicleRows(rows(0.1 + i / 1000), at(i));
+    saved = tally.serialize();
+  }
+  const list = wake(saved, at(2) + 5_000).fleet2(at(2) + 5_000, undefined, undefined, true)!;
+  expect(list.vehicles).toHaveLength(2);
+  for (const { was } of list.vehicles) expect(was).toEqual([[0.23457, 0.1, at(0)], [0.23457, 0.101, at(1)]]);
+  // A trail that cannot be read is left out, and never costs the vehicle.
+  const broken = JSON.parse(saved!);
+  for (const row of [...broken.fixes, ...broken.railFixes]) row[7] = [[0.2, 0.1, at(5)]];
+  const kept = wake(JSON.stringify(broken), at(2)).fleet2(at(2), undefined, undefined, true)!;
+  expect(kept.vehicles).toHaveLength(2);
+  expect(kept.vehicles.some(vehicle => 'was' in vehicle)).toBe(false);
+});
+
+it('never serves a place a bus was at before it had a route (D115)', () => {
+  const tally = createStatsTally({ now: start });
+  tally.addVehicleRows([bus(busId, 0.1, 0.234567, '')], start);
+  tally.addVehicleRows([bus(busId, 0.101, 0.234567, ' 165 ')], start + 30_000);
+  tally.addVehicleRows([bus(busId, 0.102, 0.234567, ' 165 ')], start + 60_000);
+  expect(tally.fleet2(start + 60_000, undefined, undefined, true)!.vehicles.map(vehicle => vehicle.was)).toEqual([[[0.23457, 0.101, start + 30_000]]]);
+});
+
+it('serves no place a train was at before the 3 AM change of keys', () => {
+  const three = Date.parse('2026-12-08T03:00:00-05:00'), now = three + 30_000, night = createStatsTally({ now: three - 60_000 });
+  [-30_000, 0, 30_000].forEach((ms, i) => night.addVehicleRows(rows(0.1 + i / 1000), three + ms));
+  const trains = { sourceAt: now, fixes: [{ id: 'synthetic', route: 'PASC', lat: 40.8, lon: -74.05, at: now,
+    was: [[40.79, -74.05, three - 20_000], [40.795, -74.05, three + 5_000]] as const }] };
+  const train = night.fleet2(now, trains, undefined, true)!.vehicles.find(vehicle => vehicle.kind === 'train');
+  expect(train!.was).toEqual([[40.795, -74.05, three + 5_000]]);
 });
 
 it('keeps few earlier places however often a vehicle reports, and none from before the 3 AM change of keys', () => {

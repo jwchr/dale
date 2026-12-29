@@ -1,6 +1,6 @@
 import type bindings from 'gtfs-realtime-bindings';
 import { expect, it } from 'vitest';
-import { MAX_TRAINS, readSavedTrains, savedTrains, withPlaces, readTrainPositions } from '../../worker/train-fleet';
+import { MAX_TRAINS, readSavedTrains, withPlaces, readTrainPositions } from '../../worker/train-fleet';
 import { binaryFeed } from '../helpers/liveBus';
 import { STATS_NOW } from '../helpers/stats';
 
@@ -70,7 +70,7 @@ it('keeps how full a train is only when NJ Transit sent it, through a save too',
   expect(readSavedTrains({ sourceAt: STATS_NOW, fixes: [{ ...fixes[0], load: 'packed' }] })!.fixes[0]).not.toHaveProperty('load');
 });
 
-it("carries a train's earlier places from list to list, and leaves them out of the saved copy", () => {
+it("carries a train's earlier places from list to list, through a save too, always in time order", () => {
   const fix = (lat: number, at: number) => ({ id: 'synthetic', route: 'PASC', lat, lon: -74.05, at });
   const list = (at: number, one: ReturnType<typeof fix>) => ({ sourceAt: at, fixes: [one] });
   const first = withPlaces(list(1_000_000, fix(40.8, 990_000)), undefined), second = withPlaces(list(1_060_000, fix(40.81, 1_050_000)), first);
@@ -79,5 +79,10 @@ it("carries a train's earlier places from list to list, and leaves them out of t
   // The same report again adds nothing; a later one adds the place before it.
   expect(withPlaces(list(1_090_000, fix(40.81, 1_050_000)), second).fixes[0]!.was).toEqual([[40.8, -74.05, 990_000]]);
   expect(withPlaces(list(1_110_000, fix(40.82, 1_100_000)), second).fixes[0]!.was).toEqual([[40.8, -74.05, 990_000], [40.81, -74.05, 1_050_000]]);
-  expect(savedTrains(second)).toEqual(list(1_060_000, fix(40.81, 1_050_000)));
+  expect(readSavedTrains(JSON.parse(JSON.stringify(second)))).toEqual(second);
+  expect(readSavedTrains({ ...second, fixes: [{ ...second.fixes[0], was: 'x' }] })).toEqual(list(1_060_000, fix(40.81, 1_050_000)));
+  // NJ Transit sometimes answers with an older report: the places stay in order, so the map never reads them as unreadable (Neon on #692).
+  let trains = withPlaces(list(2_000_000, fix(40.8, 1_000_000)), undefined);
+  for (const [lat, at] of [[40.81, 1_030_000], [40.82, 1_060_000], [40.805, 1_020_000], [40.815, 1_040_000]] as const) trains = withPlaces(list(2_000_000, fix(lat, at)), trains);
+  expect(trains.fixes[0]!.was).toEqual([[40.8, -74.05, 1_000_000], [40.805, -74.05, 1_020_000]]);
 });

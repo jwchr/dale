@@ -74,9 +74,12 @@ export function startFleetMotion(
 function advance(track: Track | undefined, fix: FleetVehicle2, now: number, { prior, from, roads }: { prior?: FleetVehicle2; from?: FleetVehicle2; roads?: MapRoads }): Track {
   // A report older than the one shown, or the same one again, says nothing new.
   if (track && fix.at <= track.fix.at) return track;
+  // A report already past its driving time is drawn where it was reported, never ahead of it.
+  const moves = now - fix.at <= (fix.kind === 'train' ? TRAIN_DRIVES_MS : DRIVE_ENDS_MS);
   if (track && track.fix.lat === fix.lat && track.fix.lon === fix.lon) {
     // The same place with a newer time: it stood there, or its GPS has not sent a new place yet. Its average drops, so it
     // goes on more slowly from where it is drawn, and stands once it has not moved for two minutes.
+    if (!moves && !from) return { ...track, fix, step: undefined };
     return track.step ? steer({ ...track, fix, at: fix.kind === 'train' ? track.at : fix.at, metersPerMs: average(track.drove, fix.at) }, now, from) : { ...track, fix };
   }
   // Speed is the distance between two different positions over the time between their first sightings,
@@ -86,8 +89,6 @@ function advance(track: Track | undefined, fix: FleetVehicle2, now: number, { pr
   if (last && last.lat === fix.lat && last.lon === fix.lon) return standing(last.at);
   const gap = last ? fix.at - last.at : 0, straight = last ? distanceM(last, fix) : 0;
   if (!last || gap <= 0 || gap > MAX_FIX_GAP_MS || !(straight / gap <= MAX_SPEED_M_PER_MS[fix.kind])) return standing(fix.at);
-  // A report already past its driving time is drawn where it was reported, never ahead of it.
-  const moves = now - fix.at <= (fix.kind === 'train' ? TRAIN_DRIVES_MS : DRIVE_ENDS_MS);
   const found = moves && fix.kind === 'bus' ? roadBetween(roads, fix.route, last, fix, gap) : undefined;
   // A road that would take more than the top speed is not the way it came.
   const road = found && found.metersPerMs <= MAX_SPEED_M_PER_MS.bus ? found : undefined;

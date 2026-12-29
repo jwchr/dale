@@ -677,6 +677,15 @@ it('leaves no hole when the Worker restarts after every answer', async () => {
   expect(await h.json()).toMatchObject({ sourceAt: start + 300_000, gaps: [], regions: { nj: { now: 2 } } });
 });
 
+it('gives a map that opens each vehicle\'s last places though the Worker restarted after every answer (Neon on #692)', async () => {
+  const start = Date.parse('2026-12-07T09:00:00-05:00'), h = harness(start, true);
+  for (const i of [0, 1, 2]) { h.time(start + i * 30_000); h.fix(0.1 + i / 1000); await h.alarm(); h.restart(); }
+  const list = readFleet2(await (await h.request(FLEET_START_PATH)).json())!, kinds = Object.fromEntries(list.vehicles.map(vehicle => [vehicle.kind, vehicle.was]));
+  expect(kinds.bus?.map(([, lon, at]) => [lon, at])).toEqual([[0.1, start], [0.101, start + 30_000]]);
+  // The synthetic train stands still and reports 40 seconds late: one place, from when it was first there.
+  expect(kinds.train).toEqual([[0.25, -0.5, start - 40_000]]);
+});
+
 it('counts from the main GPS feed while the list of every bus fails, so a slow answer leaves no hole', async () => {
   const start = Date.parse('2026-12-07T03:00:00-05:00'), h = harness(start);
   h.count(2); h.mainBuses(3);

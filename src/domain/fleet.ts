@@ -95,7 +95,7 @@ export function readFleet(value: unknown): FleetPacket | undefined {
 const isFleetKind = (kind: unknown): kind is FleetKind => kind === 'bus' || kind === 'lightrail' || kind === 'train';
 
 /** Earlier places only help the map start moving, so an unreadable list is left out and never costs the vehicle. */
-function readWas(value: unknown, before: number, oldest: number): { was?: readonly FleetPlace[] } {
+export function readWas(value: unknown, before: number, oldest: number): { was?: readonly FleetPlace[] } {
   if (!Array.isArray(value) || !value.length || value.length > FLEET_WAS_MAX) return {};
   const was: FleetPlace[] = [];
   for (const raw of value) {
