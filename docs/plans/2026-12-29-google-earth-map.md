@@ -27,9 +27,11 @@ tile through and adds the key itself; Google's own pages name a proxy server as 
 - The key is a Cloudflare secret that Jeff sets. It is never in the page, in an answer, in a log or in an error message.
 - `GET /v1/earth/root` and `GET /v1/earth/tile/<path>?session=`: only for a valid sign-in key, only to `tile.googleapis.com`,
   only paths of the 3D tiles, only GET. Anything else is refused before Google is asked. No redirect is followed.
+- The billed address, `/v1/3dtiles/root.json`, is itself a 3D tiles path. The tile endpoint refuses it, checked after the path is
+  decoded and cleaned up, so the counted root endpoint is the only way to it.
 - Dale Drive's Worker says whether a sign-in key is good; that answer is kept in memory for at most five minutes, so signing out ends access within that time.
 - Google's `Cache-Control` is passed on unchanged. The Worker stores no tile and fetches none ahead: Google's terms forbid both.
-- Each person has a limit on tiles per minute, under Google's 12,000 a minute for the whole project. The number comes from step 1's measurement.
+- Each person has a limit on tiles per minute, under Google's 12,000 a minute for the whole project. Its first value is a guess; step 2's measurement replaces it.
 
 ## Drawing it
 - [3DTilesRendererJS](https://github.com/NASA-AMMOS/3DTilesRendererJS) (Apache 2.0) on three.js (MIT). Its `fetchData` hook lets every tile go through the Worker.
@@ -38,25 +40,27 @@ tile through and adds the key itself; Google's own pages name a proxy server as 
 - Dale's shapes (bus, sign, route line) come from NJ Transit's data, never traced from Google's scene.
 
 ## Steps
-1. **Try it** behind a build switch with the real key: size of the download, frames a second at phone speed, tiles and megabytes per follow,
-   root requests per opening, battery-friendly limits. Stop and tell Jeff if a phone cannot run it smoothly.
-2. **Worker**: the two endpoints, counter, limits and tests. Risky (a secret and money): two outside reviews.
+1. **Worker**: the two endpoints, counter, limits and tests, built and reviewed with a made-up key and a stand-in for Google. Risky (a
+   secret and money): two outside reviews. The real key is set only once this is live, so no request with it is ever uncounted.
+2. **Try it** behind a build switch, through that Worker: size of the download, frames a second at phone speed, tiles and megabytes per
+   follow, root requests per opening, battery-friendly limits. Stop and tell Jeff if a phone cannot run it smoothly.
 3. **The scene**: bus, sign, follow camera, photo fallback, credits; screenshots reviewed by a fresh helper; pictures to Jeff.
 4. Live, then check the counter against Google's own usage page the next day.
 
 ## Tests that must fail on a planted mistake
 - Request 1,000 goes out and 1,001 never does, also with two at the same moment and after a restart; one from 31 days ago no longer counts.
 - No key, a wrong key, or a signed-out key: no request to Google. Another host, a path outside 3D tiles or an encoded `..` is refused.
+- The tile endpoint refuses the root address in every spelling: plain, encoded, doubled slashes, `..`, upper case, with a session.
 - The key is in no answer, redirect, header or error, including when Google itself fails with the key in its message.
 - Tiles are not stored. Google's cache rules arrive unchanged.
 - The credits stay visible at 390 px with enlarged text. The view falls back to the photo map in every refused case.
 
 ## Not settled by Google's pages
 Whether a public site that shows live buses needs anything more from Google (its pages allow drawing one's own 3D objects on the tiles and
-say nothing about vehicles), and whether the console takes a lower daily quota. Both are looked at when the account exists, before step 2.
+say nothing about vehicles), and whether the console takes a lower daily quota. Both are looked at when the account exists, before the real key is used.
 
 ## Checked before building
-- [CesiumJS](https://cesium.com/platform/cesiumjs/) (Apache 2.0, maintained): named by Google, but a much larger download; kept as the way back if step 1 fails.
-- [deck.gl](https://deck.gl) Tile3DLayer (MIT, maintained): named by Google, 8.9.13 or newer; draws over the drawn map, so compared in step 1.
+- [CesiumJS](https://cesium.com/platform/cesiumjs/) (Apache 2.0, maintained): named by Google, but a much larger download; kept as the way back if step 2 fails.
+- [deck.gl](https://deck.gl) Tile3DLayer (MIT, maintained): named by Google, 8.9.13 or newer; draws over the drawn map, so compared in step 2.
 - MapLibre alone cannot draw 3D tiles.
 - 3DTilesRendererJS (Apache 2.0, maintained by NASA AMMOS): picked first; it has Google support built in and lets the Worker carry each tile.
