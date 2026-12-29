@@ -714,7 +714,9 @@ export class BusDvArchive {
           } catch (error) {
             const code = failureCode(error), empty = error instanceof BusDvEmptyBody;
             fail(r, code, true, empty);
-            if (r.method === 'getBusDV' && r.stop !== plan.again) s.boardAgain = r.stop;
+            // Port Authority's board is due again within 80 seconds anyway, so it never takes another board's place here,
+            // and nothing is added to the first poll after a rate limit (Neon on #694).
+            if (r.method === 'getBusDV' && r.stop !== plan.again && r.stop !== 'PABT' && code !== 'rate-limited') s.boardAgain = r.stop;
             elapsed = this.clock() - started;
             if (attempt >= 2 || !(r.method === 'getVehicleLocations' && r.mode === 'BUS')
               || !(empty || RETRY_CODES.includes(code)) || elapsed >= ARCHIVE_START_MS
