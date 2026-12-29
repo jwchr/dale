@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { FLEET2_PATH, FLEET3_PATH, FLEET_PATH, FLEET_TRAIN_SOURCE, type FleetPacket, type FleetPacket2 } from '../../src/domain/fleet';
+import { FLEET2_PATH, FLEET3_PATH, FLEET_PATH, FLEET_START_PATH, FLEET_TRAIN_SOURCE, type FleetPacket, type FleetPacket2 } from '../../src/domain/fleet';
 import { strings, type Lang } from '../../src/ui/i18n';
 import { liveMapStrings } from '../../src/ui/liveMapStrings';
 
@@ -19,7 +19,7 @@ const copy = {
 
 test.use({ serviceWorkers: 'block' });
 
-async function openMap(page: Page, lang: Lang, status: number, packet = fleet, v2?: FleetPacket2) {
+async function openMap(page: Page, lang: Lang, status: number, packet = fleet, v2?: FleetPacket2, start?: FleetPacket2) {
   await page.addInitScript(lang => {
     // The Live map row sits on the saved trip's Dashboard card (D117).
     localStorage.setItem('arriba.favorites.v1', JSON.stringify([{ id: 'map', label: 'Home', fromStopId: 'PABT', toStopId: 'W10', routeIds: ['R165', 'R165T'] }]));
@@ -28,9 +28,9 @@ async function openMap(page: Page, lang: Lang, status: number, packet = fleet, v
   await page.route('**/*', route => new URL(route.request().url()).hostname === 'localhost' ? route.fallback() : route.abort());
   let requests = 0;
   // The newest list is missing unless a check supplies it, as on a Worker from before D118.
-  await page.route(url => url.pathname === FLEET3_PATH, route => {
+  await page.route(url => url.pathname === FLEET3_PATH || url.pathname === FLEET_START_PATH, route => {
     requests++;
-    return route.fulfill({ status: 404 });
+    return start && new URL(route.request().url()).pathname === FLEET_START_PATH ? route.fulfill({ json: start }) : route.fulfill({ status: 404 });
   });
   await page.route(url => url.pathname === FLEET2_PATH, route => {
     requests++;
@@ -131,17 +131,17 @@ test('shows a train whose report is four minutes old once the newest list answer
   await expect(page.locator('.live-map-count')).not.toHaveText(/train/);
   const v3: FleetPacket2 = { v: 2, receivedAt: AT, sources: { train: { source: FLEET_TRAIN_SOURCE, sourceAt: AT } },
     vehicles: [{ key: 'mock-train', kind: 'train', route: 'PASC', lat: 40.89, lon: -74.05, at: AT - 240_000 }] };
-  await page.route(url => url.pathname === FLEET3_PATH, route => route.fulfill({ json: v3 }));
+  await page.route(url => url.pathname === FLEET_START_PATH, route => route.fulfill({ json: v3 }));
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await expect(page.locator('.live-map-count')).toHaveText(/^1 train live · NJ Transit · newest/);
 });
 
 // Each check opens the map fresh and taps once: after a tap the camera swings in behind the bus, so the dot is no
 // longer at the middle of the canvas for a second tap.
-async function followMiddleBus(page: Page) {
+async function followMiddleBus(page: Page, start?: FleetPacket2) {
   // The map opens centered on this point, so the dot sits at the middle of the canvas.
   const one: FleetPacket = { ...fleet, vehicles: [{ key: 'mock-mid', kind: 'bus', route: '165', lat: 40.89, lon: -74.05, at: AT }] };
-  await openMap(page, 'en', 200, one);
+  await openMap(page, 'en', 200, one, undefined, start);
   const canvas = page.getByRole('region', { name: 'Live map' }).locator('canvas');
   const picked = page.locator('.live-map-picked');
   await expect(picked).toHaveCount(0);
@@ -175,4 +175,20 @@ test('a followed bus that drops out of NJ Transit\'s list is named "not reportin
   await expect(picked).toHaveText('Bus 165 · not reporting', { timeout: 60_000 });
   await page.getByRole('button', { name: liveMapStrings.en.stop, exact: true }).click();
   await expect(picked).toHaveCount(0);
+});
+
+test('a bus is already driving when the map opens, and only opening or waking asks for its earlier places (Jeff, Dec 29, 2026)', async ({ page }) => {
+  test.setTimeout(60_000);
+  const start: FleetPacket2 = { v: 2, receivedAt: AT, sources: { bus: { source: 'NJ Transit BUSDV2', sourceAt: AT } },
+    vehicles: [{ key: 'mock-mid', kind: 'bus', route: '165', lat: 40.89, lon: -74.05, at: AT, was: [[40.886, -74.05, AT - 60_000], [40.888, -74.05, AT - 30_000]] }] };
+  const asked: string[] = [];
+  page.on('request', request => { const { pathname } = new URL(request.url()); if (/^\/v\d\/fleet/.test(pathname)) asked.push(pathname); });
+  await followMiddleBus(page, start);
+  // 445 meters in a minute.
+  await expect(page.locator('.live-map-speed')).toHaveText(liveMapStrings.en.moving(17));
+  await expect.poll(() => asked.includes(FLEET3_PATH), { timeout: 30_000 }).toBe(true);
+  expect(asked.filter(path => path === FLEET_START_PATH)).toHaveLength(1);
+  expect(asked[0]).toBe(FLEET_START_PATH);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect.poll(() => asked.filter(path => path === FLEET_START_PATH).length).toBe(2);
 });

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import type { FleetPacket, FleetVehicle } from '../../src/domain/fleet';
+import { readFleet2, type FleetPacket, type FleetVehicle } from '../../src/domain/fleet';
 import { drivenMs } from '../../src/domain/deadReckon';
 import { fleetFreshness, fleetMotion, startFleetMotion } from '../../src/domain/fleetMotion';
 
@@ -282,4 +282,31 @@ it('drops a kind once its own answer is over two minutes old, even while another
   // A train-only answer with a four-minute-old report: one timer, at the answer's own five-minute mark.
   const only = { v: 2 as const, receivedAt: now, sources: { train: { source: 'NJ Transit rail', sourceAt: now } }, vehicles: [{ ...train, at: now - 240_000 }] };
   expect(fleetFreshness(only, now)).toEqual({ stale: [], expires: now - 240_000 + 300_001 });
+});
+
+it('drives every bus from the first second on a map that has just opened, as one open all along would (Jeff, Dec 29, 2026)', () => {
+  const lats = [40.9, 40.902, 40.9035, 40.906], reports = lats.map((lat, i) => north(lat, AT + i * 30_000)), last = reports[3]!, now = last.at + 12_000;
+  const opened = startFleetMotion(undefined, readFleet2({ v: 2, receivedAt: now, sources: { bus: { source: 'NJ Transit', sourceAt: now } },
+    vehicles: [{ ...last, was: reports.slice(0, 3).map(r => [r.lat, r.lon, r.at]) }] }), now);
+  let watched = startFleetMotion(undefined, packet([reports[0]!]), reports[0]!.at);
+  for (const [i, report] of reports.slice(1).entries()) watched = startFleetMotion(packet([reports[i]!]), packet([report]), report.at, watched);
+  let before = last.lat;
+  for (let ms = 0; ms <= 30_000; ms += 1000) {
+    const [bus] = fleetMotion(opened, now + ms);
+    expect(bus!.lat).toBeGreaterThan(before);
+    expect(bus!.lat).toBeCloseTo(fleetMotion(watched, now + ms)[0]!.lat, 9);
+    expect(bus).not.toHaveProperty('was');
+    before = bus!.lat;
+  }
+  // Without them it stands until its next report.
+  expect(fleetMotion(startFleetMotion(undefined, packet([last], now), now), now + 20_000)[0]!.lat).toBe(last.lat);
+});
+
+it('goes on from where it is drawn when the phone wakes, with the places it missed taken in', () => {
+  const seen = [40.9, 40.902].map((lat, i) => north(lat, AT + i * 30_000)), missed = [40.904, 40.906, 40.908].map((lat, i) => north(lat, AT + (i + 2) * 30_000));
+  const track = startFleetMotion(packet([seen[0]!]), packet([seen[1]!]), seen[1]!.at), drawn = fleetMotion(track, seen[1]!.at + 5_000), last = missed[2]!;
+  const woken = startFleetMotion(undefined, readFleet2({ v: 2, receivedAt: last.at, sources: { bus: { source: 'NJ Transit', sourceAt: last.at } },
+    vehicles: [{ ...last, was: [...seen, ...missed.slice(0, 2)].map(r => [r.lat, r.lon, r.at]).slice(-3) }] }), last.at, track, drawn);
+  expect(woken.get('mock-a')!.metersPerMs * 30_000).toBeCloseTo(222.4, 0);
+  expect(fleetMotion(woken, last.at)[0]!.lat).toBeCloseTo(drawn[0]!.lat, 9);
 });

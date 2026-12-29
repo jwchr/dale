@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { parseStats, STATS_TRAINS_ACCEPT, YESTERDAY_ROUTES } from '../../src/domain/stats';
 import { railLines } from '../../src/domain/railLines';
 import { createTrainLatenessState, finishTrainDay, type TrainDayRow } from '../../src/domain/trainLateness';
-import { FLEET2_PATH, FLEET3_PATH, FLEET_CACHE_S, FLEET_SOURCE, FLEET_TRAIN_SOURCE, FLEET_MAX_AGE_MS, FLEET_PATH, readFleet, readFleet2 } from '../../src/domain/fleet';
+import { FLEET2_PATH, FLEET3_PATH, FLEET_START_PATH, FLEET_CACHE_S, FLEET_SOURCE, FLEET_TRAIN_SOURCE, FLEET_MAX_AGE_MS, FLEET_PATH, readFleet, readFleet2 } from '../../src/domain/fleet';
 import { LIVE_ANSWERED_AT_HEADER } from '../../src/domain/serverClock';
 import { LIVE_PATH, LIVE_PATH_SOURCE, parseLivePath, type LivePathReading } from '../../src/domain/livePath';
 import { LIVE_TRAINS_PATH, LIVE_TRAINS_SOURCE, parseLiveTrains } from '../../src/domain/liveTrains';
@@ -433,6 +433,12 @@ it('serves a train over two minutes old only on the newest list, so an older app
   expect((await h.request(FLEET3_PATH, 'POST')).status).toBe(405);
   expect((await h.request(FLEET3_PATH, 'OPTIONS')).status).toBe(204);
   expect((await h.request(`${FLEET3_PATH}?route=165`)).status).toBe(400);
+  // The list for a map just opened is the same one, with earlier places.
+  const start = await h.request(FLEET_START_PATH);
+  expect(start.headers.get('cache-control')).toBe(newest.headers.get('cache-control'));
+  expect(readFleet2(await start.json())?.vehicles.map(({ was: _, ...vehicle }) => vehicle)).toEqual(v3?.vehicles);
+  expect((await h.request(FLEET_START_PATH, 'POST')).status).toBe(405);
+  expect((await h.request(`${FLEET_START_PATH}?route=165`)).status).toBe(400);
   // Past the two-minute answer rule neither list carries the train answer.
   h.time(STATS_NOW + FLEET_MAX_AGE_MS + 1);
   expect(readFleet2(await (await h.request(FLEET3_PATH)).json())?.sources).not.toHaveProperty('train');

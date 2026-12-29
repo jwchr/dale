@@ -61,36 +61,41 @@ export function startFleetMotion(
   if (!packet) return tracks;
   const previousByKey = new Map(readAnyFleet(previous)?.vehicles.map(fix => [fix.key, fix]));
   const drawnByKey = new Map(drawn.map(point => [point.key, point]));
-  for (const fix of packet.vehicles) {
-    const track = current?.get(fix.key);
-    const prior = previousByKey.get(fix.key);
-    // A report older than the one shown, or the same one again, says nothing new.
-    if (track && fix.at <= track.fix.at) { tracks.set(fix.key, track); continue; }
-    if (track && track.fix.lat === fix.lat && track.fix.lon === fix.lon) {
-      // The same place with a newer time: it stood there, or its GPS has not sent a new place yet. Its average drops, so it
-      // goes on more slowly from where it is drawn, and stands once it has not moved for two minutes.
-      tracks.set(fix.key, track.step ? steer({ ...track, fix, at: fix.kind === 'train' ? track.at : fix.at, metersPerMs: average(track.drove, fix.at) }, now, drawnByKey.get(fix.key)) : { ...track, fix });
-      continue;
-    }
-    // Speed is the distance between two different positions over the time between their first sightings,
-    // so a repeated position never makes a bus look faster than it is.
-    const last = track ? { lat: track.fix.lat, lon: track.fix.lon, at: track.movedAt } : prior;
-    const standing = (at: number): Track => ({ fix, movedAt: at, drove: [{ at, meters: 0 }], metersPerMs: 0, at });
-    if (last && last.lat === fix.lat && last.lon === fix.lon) { tracks.set(fix.key, standing(last.at)); continue; }
-    const gap = last ? fix.at - last.at : 0, straight = last ? distanceM(last, fix) : 0;
-    if (!last || gap <= 0 || gap > MAX_FIX_GAP_MS || !(straight / gap <= MAX_SPEED_M_PER_MS[fix.kind])) { tracks.set(fix.key, standing(fix.at)); continue; }
-    // A report already past its driving time is drawn where it was reported, never ahead of it.
-    const moves = now - fix.at <= (fix.kind === 'train' ? TRAIN_DRIVES_MS : DRIVE_ENDS_MS);
-    const found = moves && fix.kind === 'bus' ? roadBetween(roads, fix.route, last, fix, gap) : undefined;
-    // A road that would take more than the top speed is not the way it came.
-    const road = found && found.metersPerMs <= MAX_SPEED_M_PER_MS.bus ? found : undefined;
-    const before = track?.drove ?? [{ at: last.at, meters: 0 }], driven = road ? road.metersPerMs * gap : straight;
-    const all = [...before, { at: fix.at, meters: before[before.length - 1]!.meters + driven }];
-    const drove = all.filter((p, i) => fix.at - p.at <= AVERAGE_MS || i >= all.length - 2);
-    tracks.set(fix.key, steer({ fix, movedAt: fix.at, drove, at: fix.at, metersPerMs: average(drove, fix.at), road,
-      ...(moves && { step: { lat: (fix.lat - last.lat) / straight, lon: (fix.lon - last.lon) / straight } }) }, now, drawnByKey.get(fix.key)));
+  for (const { was, ...fix } of packet.vehicles) {
+    let track = current?.get(fix.key);
+    // Places from before the map opened, or slept, are taken in one by one, so the vehicle has its speed and road at once.
+    for (const [lat, lon, at] of was ?? []) track = advance(track, { ...fix, lat, lon, at }, at, { roads });
+    tracks.set(fix.key, advance(track, fix, now, { prior: previousByKey.get(fix.key), from: drawnByKey.get(fix.key), roads }));
   }
   return tracks;
+}
+
+/** One vehicle after one more report. `prior` is its place in the answer before, for a vehicle with no track yet; `from` is where it is drawn. */
+function advance(track: Track | undefined, fix: FleetVehicle2, now: number, { prior, from, roads }: { prior?: FleetVehicle2; from?: FleetVehicle2; roads?: MapRoads }): Track {
+  // A report older than the one shown, or the same one again, says nothing new.
+  if (track && fix.at <= track.fix.at) return track;
+  if (track && track.fix.lat === fix.lat && track.fix.lon === fix.lon) {
+    // The same place with a newer time: it stood there, or its GPS has not sent a new place yet. Its average drops, so it
+    // goes on more slowly from where it is drawn, and stands once it has not moved for two minutes.
+    return track.step ? steer({ ...track, fix, at: fix.kind === 'train' ? track.at : fix.at, metersPerMs: average(track.drove, fix.at) }, now, from) : { ...track, fix };
+  }
+  // Speed is the distance between two different positions over the time between their first sightings,
+  // so a repeated position never makes a bus look faster than it is.
+  const last = track ? { lat: track.fix.lat, lon: track.fix.lon, at: track.movedAt } : prior;
+  const standing = (at: number): Track => ({ fix, movedAt: at, drove: [{ at, meters: 0 }], metersPerMs: 0, at });
+  if (last && last.lat === fix.lat && last.lon === fix.lon) return standing(last.at);
+  const gap = last ? fix.at - last.at : 0, straight = last ? distanceM(last, fix) : 0;
+  if (!last || gap <= 0 || gap > MAX_FIX_GAP_MS || !(straight / gap <= MAX_SPEED_M_PER_MS[fix.kind])) return standing(fix.at);
+  // A report already past its driving time is drawn where it was reported, never ahead of it.
+  const moves = now - fix.at <= (fix.kind === 'train' ? TRAIN_DRIVES_MS : DRIVE_ENDS_MS);
+  const found = moves && fix.kind === 'bus' ? roadBetween(roads, fix.route, last, fix, gap) : undefined;
+  // A road that would take more than the top speed is not the way it came.
+  const road = found && found.metersPerMs <= MAX_SPEED_M_PER_MS.bus ? found : undefined;
+  const before = track?.drove ?? [{ at: last.at, meters: 0 }], driven = road ? road.metersPerMs * gap : straight;
+  const all = [...before, { at: fix.at, meters: before[before.length - 1]!.meters + driven }];
+  const drove = all.filter((p, i) => fix.at - p.at <= AVERAGE_MS || i >= all.length - 2);
+  return steer({ fix, movedAt: fix.at, drove, at: fix.at, metersPerMs: average(drove, fix.at), road,
+    ...(moves && { step: { lat: (fix.lat - last.lat) / straight, lon: (fix.lon - last.lon) / straight } }) }, now, from);
 }
 
 /** Average speed up to `at`: from the oldest place still within two minutes, or the one before the newest. None once it has stood that long. */

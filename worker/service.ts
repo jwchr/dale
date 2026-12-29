@@ -56,7 +56,7 @@ import { createRoadTimesHandler, ROAD_PATH, roadTimesHealth, type RoutingEnv } f
 import { STATS_PATH, STATS_TRAINS_ACCEPT, STATS_ZONE } from '../src/domain/stats';
 import { localHour } from '../src/domain/time';
 import { TrainLateness, TRAIN_LATENESS_FEED, trainLatenessHealth } from './train-lateness';
-import { FLEET2_PATH, FLEET3_PATH, FLEET_CACHE_S, FLEET_PATH, fleetMaxAgeMs } from '../src/domain/fleet';
+import { FLEET2_PATH, FLEET3_PATH, FLEET_CACHE_S, FLEET_PATH, FLEET_START_PATH, fleetMaxAgeMs } from '../src/domain/fleet';
 import { StatsStore, STATS_OFF } from './stats-store';
 import { readTrainPositions } from './train-fleet';
 import { readSavedTrainUpdates, readTrainUpdates } from './live-trains';
@@ -64,7 +64,7 @@ import { freshTrainReading, LIVE_TRAINS_CACHE, LIVE_TRAINS_PATH, unavailableTrai
 import { freshPathReading, LIVE_PATH, unavailablePath } from '../src/domain/livePath';
 
 const isForecastPath = (path: string) => path === FORECAST_PATH || path === OLD_FORECAST_PATH;
-const isFleetPath = (path: string) => path === FLEET_PATH || path === FLEET2_PATH || path === FLEET3_PATH;
+const isFleetPath = (path: string) => path === FLEET_PATH || path === FLEET2_PATH || path === FLEET3_PATH || path === FLEET_START_PATH;
 const isRailTimesPath = (path: string) => path === LIVE_TRAINS_PATH || path === LIVE_PATH;
 const isFleetOrRailTimesPath = (path: string) => isFleetPath(path) || isRailTimesPath(path);
 const riverTableLastDate = Object.keys(riverLineTrips).sort().at(-1);
@@ -1172,7 +1172,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         // Read-only: the same wake as a Stats read, never an NJ Transit request or a demand refresh.
         // /v2/fleet keeps its two-minute trains: an app copy from before D118 rejects a whole answer holding an older one.
         const fleet = url.pathname === FLEET_PATH ? await this.stats?.fleet(clock())
-          : await this.stats?.fleet2(clock(), url.pathname === FLEET3_PATH ? fleetMaxAgeMs('train') : undefined);
+          : await this.stats?.fleet2(clock(), url.pathname === FLEET2_PATH ? undefined : fleetMaxAgeMs('train'), url.pathname === FLEET_START_PATH);
         if (fleet === undefined) return new Response(null, { status: 404 });
         if (fleet === null) return new Response(null, { status: 503, headers: { 'cache-control': 'no-store', 'retry-after': '60' } });
         return Response.json(fleet, { headers: { 'cache-control': FLEET_CACHE } });

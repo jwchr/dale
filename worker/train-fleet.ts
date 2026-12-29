@@ -1,12 +1,14 @@
 import bindings from 'gtfs-realtime-bindings';
 import { readLoad, trainLoad, type Load } from '../src/domain/crowding';
+import type { FleetPlace } from '../src/domain/fleet';
 import { railLineByCode, railLineById } from '../src/domain/railLines';
+import { placesBefore } from './vehicle-trail';
 
 /** About six times the trains NJ Transit runs at rush hour (about 65, measured Dec 23, 2026); roughly 40 KB saved at most. */
 export const MAX_TRAINS = 400;
 /** Real train ids are a few characters; a longer one is not a train and would bloat the saved list. */
 const MAX_ID = 120;
-type TrainFix = { id: string; route: string; lat: number; lon: number; at: number; load?: Load };
+type TrainFix = { id: string; route: string; lat: number; lon: number; at: number; load?: Load; was?: readonly FleetPlace[] };
 export type TrainFleet = { sourceAt: number; fixes: TrainFix[]; omitted?: number };
 
 /** Decode the already-fetched answer. The IDs stay in the Worker. */
@@ -32,6 +34,15 @@ export function readTrainPositions(bytes: Uint8Array, receivedAt: number): Omit<
     return { fixes: [...fixes.values()].sort((a, b) => b.at - a.at).slice(0, MAX_TRAINS), ...(omitted > 0 && { omitted }) };
   } catch { return undefined; }
 }
+
+/** The new list with each train's earlier places added from the list before it. */
+export function withPlaces(trains: TrainFleet, before: TrainFleet | undefined): TrainFleet {
+  const held = new Map(before?.fixes.map(fix => [fix.id, fix]));
+  return { ...trains, fixes: trains.fixes.map(fix => { const was = placesBefore(held.get(fix.id), fix.at); return was ? { ...fix, was } : fix; }) };
+}
+
+/** The list as it is saved: the earlier places stay in memory, so the saved copy stays small. */
+export const savedTrains = (trains: TrainFleet): TrainFleet => ({ ...trains, fixes: trains.fixes.map(({ was: _, ...fix }) => fix) });
 
 /** A saved copy that does not have exactly this shape is dropped; the next answer replaces it. */
 export function readSavedTrains(value: unknown): TrainFleet | undefined {

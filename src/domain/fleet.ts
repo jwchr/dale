@@ -5,6 +5,11 @@ export const FLEET_PATH = '/v1/fleet';
 export const FLEET2_PATH = '/v2/fleet';
 /** The same packet as /v2/fleet, with trains up to 5 minutes old (D118). A separate path, so an app copy from before D118 never gets a train it would reject. */
 export const FLEET3_PATH = '/v3/fleet';
+/** The /v3/fleet packet with each vehicle's earlier places too, for a map that has just opened: its buses drive from the first
+ *  second instead of standing until their next report (Jeff, Dec 29, 2026). Asked once, so the 15-second answers stay small. */
+export const FLEET_START_PATH = '/v3/fleet/start';
+/** The most earlier places one vehicle carries: a bus reports about every 30 seconds and none is older than two minutes. */
+export const FLEET_WAS_MAX = 5;
 export const FLEET_MAX = 3_000;
 /** The feed these positions come from (BUSDV2 getVehicleLocations), not the GTFS-RT trip feed. */
 export const FLEET_SOURCE = 'NJ Transit BUSDV2';
@@ -21,6 +26,9 @@ export const fleetLimitMs = (kind: FleetKind) => kind === 'train' ? FLEET_TRAIN_
 /** Age limit for one kind when the answer is built. */
 export const fleetMaxAgeMs = (kind: FleetKind) => fleetLimitMs(kind) - FLEET_CACHE_S * 1000;
 
+/** An earlier place: latitude, longitude, and when the vehicle was first reported there. */
+export type FleetPlace = readonly [lat: number, lon: number, at: number];
+
 export interface FleetVehicle {
   key: string;
   kind: 'bus' | 'lightrail';
@@ -31,6 +39,8 @@ export interface FleetVehicle {
   at: number;
   /** How full NJ Transit says it is, from the same report as the place. */
   load?: Load;
+  /** Its places before this one, oldest first, held to the same age limit. Only from /v3/fleet/start. */
+  was?: readonly FleetPlace[];
 }
 
 export interface FleetPacket {
@@ -84,6 +94,20 @@ export function readFleet(value: unknown): FleetPacket | undefined {
 
 const isFleetKind = (kind: unknown): kind is FleetKind => kind === 'bus' || kind === 'lightrail' || kind === 'train';
 
+/** Earlier places only help the map start moving, so an unreadable list is left out and never costs the vehicle. */
+function readWas(value: unknown, before: number, oldest: number): { was?: readonly FleetPlace[] } {
+  if (!Array.isArray(value) || !value.length || value.length > FLEET_WAS_MAX) return {};
+  const was: FleetPlace[] = [];
+  for (const raw of value) {
+    if (!Array.isArray(raw)) return {};
+    const [lat, lon, at] = raw as unknown[];
+    if (!inRange(lat, -90, 90) || !inRange(lon, -180, 180) || !instant(at) || at < oldest || at >= before
+      || at <= (was[was.length - 1]?.[2] ?? -1)) return {};
+    was.push([lat, lon, at]);
+  }
+  return { was };
+}
+
 /** Validate the whole packet before using it, and keep only the public fields. */
 export function readFleet2(value: unknown): FleetPacket2 | undefined {
   if (!value || typeof value !== 'object') return;
@@ -107,7 +131,8 @@ export function readFleet2(value: unknown): FleetPacket2 | undefined {
     // Only a train's own report may be older than two minutes (D118); the answer it came in may not.
     if (!source || p.receivedAt - source.sourceAt > FLEET_MAX_AGE_MS || at > source.sourceAt || p.receivedAt - at > fleetMaxAgeMs(kind)) return;
     keys.add(key);
-    vehicles.push({ key, kind, route, lat, lon, at, ...(load && { load }) });
+    vehicles.push({ key, kind, route, lat, lon, at, ...(load && { load }),
+      ...readWas((raw as Record<string, unknown>).was, at, p.receivedAt - fleetMaxAgeMs(kind)) });
   }
   return { v: 2, receivedAt: p.receivedAt, sources, vehicles, ...omission(p.omitted) };
 }
