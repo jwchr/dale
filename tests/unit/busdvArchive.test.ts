@@ -183,6 +183,19 @@ describe('BUSDV2 private raw archive', () => {
     }
   });
 
+  it('keeps a board that found no room in the request budget waiting for a later poll', async () => {
+    const h = harness(60); await h.run();
+    const stops = (from: number) => h.calls.slice(from).filter(c => c.method === 'getBusDV').map(c => c.fields.stop!);
+    const waiting = boardLocations(h.state).slice(-2), hour = Math.floor(NOW / HOUR), spent = h.state.budget.hours[hour]!;
+    h.state.boardsAgain = [...waiting]; h.state.budget.hours[hour] = BUSDV_REQUEST_LIMIT - 20;
+    h.time(NOW + 42_000); let from = h.calls.length; await h.run();
+    expect(stops(from).filter(stop => waiting.includes(stop))).toEqual([]);
+    expect(h.state.boardsAgain).toEqual(waiting);
+    h.state.budget.hours[hour] = spent; h.time(NOW + 84_000); from = h.calls.length; await h.run();
+    expect(stops(from)).toEqual(expect.arrayContaining(waiting));
+    expect(h.state.boardsAgain).toBeUndefined();
+  });
+
   it('keeps the next ask for the board of the round when Port Authority fails with it, and adds none after a rate limit (Neon on #694)', async () => {
     const ok = () => Response.json({ DVTrip: [] }), h = harness(12);
     /** The boards asked in poll `n`, answered by `answer`. */

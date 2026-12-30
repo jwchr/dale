@@ -863,10 +863,10 @@ describe('CodeRabbit fixes on #428', () => {
     };
     expect(wait()).toEqual([undefined, AT + 20 * MINUTE]);
     expect(wait(AT - 30 * MINUTE)).toEqual([AT - 30 * MINUTE, AT + 20 * MINUTE]); // an earlier stop explains nothing
-    expect(wait(AT + 5 * MINUTE)).toEqual([AT + 20 * MINUTE, undefined]);
-    // Health saved before the two sides were told apart keeps its warning.
-    const old = { since: AT, failures: [[AT, AT + MINUTE]] as [number, number][] };
-    expect(new GhostBoardStore(sqlite().storage, () => true, old).lastOwnFailureAt).toBe(AT + MINUTE);
+    expect(wait(AT + 5 * MINUTE)).toEqual([AT + 5 * MINUTE, undefined]);
+    // Health saved before the two sides were told apart keeps its warning, also past NJ Transit's next silence.
+    const earlier = [AT - 90 * MINUTE, AT - 80 * MINUTE] as [number, number];
+    expect(wait(undefined, { failures: [earlier] })).toEqual([AT - 80 * MINUTE, AT + 20 * MINUTE]);
   });
 
   it('keeps board index failures as merged, pruned, capped spans and reports coverage', () => {

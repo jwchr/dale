@@ -45,11 +45,13 @@ export class GhostBoardStore {
   private nextPrune = 0;
   revision = 0;
   constructor(private storage: HistoryStorage, private reserve: (units: number, now: number, keep: number) => boolean,
-    private health: BoardIndexHealth) {}
+    private health: BoardIndexHealth) {
+    // Health saved before Dec 30, 2026 names no side.
+    if (health.ownAt === undefined && health.unansweredAt === undefined && health.failures.length) health.ownAt = this.lastFailureAt;
+  }
 
   get lastFailureAt(): number | undefined { return this.health.failures.at(-1)?.[1]; }
-  /** Health saved before Dec 30, 2026 names no side. */
-  get lastOwnFailureAt() { return this.health.ownAt ?? (this.health.unansweredAt === undefined ? this.lastFailureAt : undefined); }
+  get lastOwnFailureAt() { return this.health.ownAt; }
   get lastUnansweredAt() { return this.health.unansweredAt; }
   get trackedSince() { return this.health.since; }
 
@@ -99,8 +101,7 @@ export class GhostBoardStore {
     this.health.sampledAt = next;
     if (gapStart === Infinity) return;
     // A stop on Dale's side during the wait can explain it. Without one, Dale asked all along and no answer came.
-    if ((this.health.ownAt ?? 0) >= gapStart) return this.failed(gapStart, gapEnd);
-    this.health.unansweredAt = Math.max(this.health.unansweredAt ?? 0, gapEnd);
+    if ((this.health.ownAt ?? 0) < gapStart) this.health.unansweredAt = Math.max(this.health.unansweredAt ?? 0, gapEnd);
     this.lost(gapStart, gapEnd);
   }
 

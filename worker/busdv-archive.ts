@@ -531,8 +531,8 @@ export class BusDvArchive {
     // The extra ask also leaves the calls reserved for later polls untouched (Greptile on #339).
     else if (pabtDue && remaining - mandatory - boardCount >= 1 && boardShare - boardCount >= 1) requests.unshift({ method: 'getBusDV', stop: 'PABT' });
     const boards = requests.filter(r => r.method === 'getBusDV').length;
-    const again = (s.boardsAgain ?? []).filter(stop => !requests.some(r => r.stop === stop))
-      .slice(0, Math.max(0, Math.floor(Math.min(remaining - mandatory, boardShare) - boards)));
+    const waiting = (s.boardsAgain ?? []).filter(stop => !requests.some(r => r.stop === stop));
+    const again = waiting.splice(0, Math.max(0, Math.floor(Math.min(remaining - mandatory, boardShare) - boards)));
     for (const stop of again) requests.push({ method: 'getBusDV', stop });
     const boardsAsked = boards + again.length;
     // One route 165 stop list a poll, at most four an hour, only in room left after vehicles, daily calls and boards,
@@ -562,7 +562,8 @@ export class BusDvArchive {
     const retrySpare = requests.some(r => r.method === 'getVehicleLocations' && r.mode === 'BUS')
       && reserveRequests(s.budget, 1, now, BUSDV_REQUEST_LIMIT);
     s.boardFraction = credit - Math.floor(credit);
-    delete s.boardsAgain;
+    // One without room in the budget waits for a later poll, unless its own turn comes first (CodeRabbit, Dec 29).
+    if (waiting.length) s.boardsAgain = waiting; else delete s.boardsAgain;
     // Only once the requests are reserved, so a refused poll does not delay the next board (Neon Nov28 j).
     if (requests.some(r => r.method === 'getBusDV' && r.stop === 'PABT')) s.pabtAskedAt = now;
     s.cursor = (cursor + boardCount) % locations.length;
