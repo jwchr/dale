@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { boardLocations, BusDvArchive, BUSDV_FEEDS, BUSDV_REQUEST_LIMIT, STATEWIDE_RADIUS, VEHICLE_AREAS, VEHICLE_MODES,
+import { BOARDS_AGAIN_MAX, boardLocations, BusDvArchive, BUSDV_FEEDS, BUSDV_REQUEST_LIMIT, STATEWIDE_RADIUS, VEHICLE_AREAS, VEHICLE_MODES,
   TRIP_STOPS_PER_HOUR, busDvCoverage, busDvCoverageStatus, busDvLocationCodes, busDvTripRefs, newBusDvState,
   pabtGateRows, PABT_BYTES_MAX, PABT_GATE_MS, PABT_ROWS_MAX, type BusDvPlan, type PabtBoard, type BusDvState } from '../../worker/busdv-archive';
 import { BOARD_COVERS_MS } from '../../worker/gate-collector';
@@ -194,6 +194,25 @@ describe('BUSDV2 private raw archive', () => {
     h.state.budget.hours[hour] = spent; h.time(NOW + 84_000); from = h.calls.length; await h.run();
     expect(stops(from)).toEqual(expect.arrayContaining(waiting));
     expect(h.state.boardsAgain).toBeUndefined();
+  });
+
+  it('asks at most a few boards again after a long outage, the longest waiting first (Neon on #709)', async () => {
+    const h = harness(60); let down = true, slow = 0;
+    // Each poll of the outage: every board fails, and later ones are never sent because the first answers took too long.
+    h.answers.getBusDV = () => { if (!down) return Response.json({ DVTrip: [] }); h.time(slow + 13_000); return new Response('', { status: 503 }); };
+    await h.run(); const first: string[] = [];
+    for (let n = 1; n <= 20; n++) {
+      slow = NOW + n * 42_000; h.time(slow); await h.run();
+      if (first.length < BOARDS_AGAIN_MAX) first.push(...(h.state.boardsAgain ?? []).filter(stop => !first.includes(stop)));
+      expect((h.state.boardsAgain ?? []).length).toBeLessThanOrEqual(BOARDS_AGAIN_MAX);
+    }
+    expect(h.state.boardsAgain).toHaveLength(BOARDS_AGAIN_MAX);
+    expect(h.state.boardsAgain).toEqual(first.slice(0, BOARDS_AGAIN_MAX));
+    down = false; h.time(NOW + 21 * 42_000); const from = h.calls.length, waiting = [...h.state.boardsAgain!]; await h.run();
+    const asked = h.calls.slice(from).filter(c => c.method === 'getBusDV').map(c => c.fields.stop!);
+    expect(asked).toEqual(expect.arrayContaining(waiting));
+    expect(new Set(asked).size).toBe(asked.length);
+    expect(asked.length).toBeLessThanOrEqual(1 + 3 + BOARDS_AGAIN_MAX);
   });
 
   it('keeps the next ask for the board of the round when Port Authority fails with it, and adds none after a rate limit (Neon on #694)', async () => {

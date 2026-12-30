@@ -35,6 +35,9 @@ export const BOARD_TARGET_MS = 15 * 60_000;
 /** Longer than this between two answers for one board is a gap. One answer that never came is asked again on the next poll,
  *  and is not a gap: a trip stays listed far longer than that (three boards came 11 seconds late on Dec 28, 2026). */
 export const BOARD_GAP_MS = BOARD_TARGET_MS + 2 * HISTORY_INTERVAL_MS;
+/** Boards waiting for one more ask. More than this are lost only in a long NJ Transit outage, and asking them all in the first
+ *  good poll could overfill its bundle (BOARD_SIGHTINGS_PER_BUNDLE); the rest wait for their normal turn (Neon on #709). */
+export const BOARDS_AGAIN_MAX = 4;
 const TOKEN_AGE_MS = 23 * HOUR;
 const BOARD_MAX_BYTES = 2 * 1024 * 1024, OTHER_MAX_BYTES = 8 * 1024 * 1024;
 const ERROR_MAX_BYTES = 16 * 1024;
@@ -624,6 +627,7 @@ export class BusDvArchive {
     this.collecting = true;
     const started = this.clock();
     const roster = this.indexBoards && plan.requests.some(request => request.method === 'getLocations') ? boardLocations(s) : undefined;
+    const unsentAgain: string[] = [], lost: string[] = [];
     let unstarted: string | undefined, notSent = 0, spare = plan.retrySpare === true;
     try {
       let authFailure: BusDvFailureCode | undefined;
@@ -661,7 +665,7 @@ export class BusDvArchive {
           // A board that never started is asked first next poll instead of waiting a full rotation.
           // A gate board that never started is due again next poll, so the gate page never waits 2 more minutes (Codex, Greptile on #339).
           if (r.method === 'getBusDV' && r.stop === 'PABT') delete s.pabtAskedAt;
-          else if (r.method === 'getBusDV' && plan.again?.includes(r.stop!)) (s.boardsAgain ??= []).push(r.stop!);
+          else if (r.method === 'getBusDV' && plan.again?.includes(r.stop!)) unsentAgain.push(r.stop!);
           else if (r.method === 'getBusDV' && unstarted === undefined) unstarted = r.stop;
           notSent++; fail(r, 'timed-out', false); return;
         }
@@ -718,7 +722,7 @@ export class BusDvArchive {
             fail(r, code, true, empty);
             // Port Authority's board is due again within 80 seconds anyway, so it never takes another board's place here,
             // and nothing is added to the first poll after a rate limit (Neon on #694).
-            if (r.method === 'getBusDV' && !plan.again?.includes(r.stop!) && r.stop !== 'PABT' && code !== 'rate-limited') (s.boardsAgain ??= []).push(r.stop!);
+            if (r.method === 'getBusDV' && !plan.again?.includes(r.stop!) && r.stop !== 'PABT' && code !== 'rate-limited') lost.push(r.stop!);
             elapsed = this.clock() - started;
             if (attempt >= 2 || !(r.method === 'getVehicleLocations' && r.mode === 'BUS')
               || !(empty || RETRY_CODES.includes(code)) || elapsed >= ARCHIVE_START_MS
@@ -752,6 +756,9 @@ export class BusDvArchive {
           if (same) (s.railSame ??= {})[e.mode!] = e.receivedAt;
         }
       } catch { /* Leave coverage without an exact comparison. */ }
+      // The longest waiting first.
+      const again = [...unsentAgain, ...s.boardsAgain ?? [], ...lost].slice(0, BOARDS_AGAIN_MAX);
+      if (again.length) s.boardsAgain = again;
       if (unstarted !== undefined) {
         // Same combined bus + light rail list as prepare(), so a skipped rail board goes first next poll (Codex, Greptile on #329).
         const at = boardLocations(s).indexOf(unstarted);
