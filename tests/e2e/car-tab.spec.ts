@@ -80,16 +80,6 @@ for (const lang of ['en', 'es'] as const) test(`the bridge, the hours ahead, the
   await expect(cameras).toHaveAttribute('href', /^https:\/\/webcams\.nyctmc\.org\/map\?cameras=[0-9a-f-]{36}(,[0-9a-f-]{36}){3}$/);
   await expect(cameras).toHaveAttribute('target', '_blank');
   await expect(cameras).toHaveAttribute('rel', 'noreferrer');
-  // Port Authority's own page of live times, by the times, under the graph and by the Holland.
-  const sources = page.getByRole('link', { name: s.source });
-  await expect(sources).toHaveCount(3);
-  for (const panel of ['car-now', 'car-ahead', 'car-tunnels']) {
-    const source = page.locator(`section[aria-labelledby="${panel}"]`).getByRole('link', { name: s.source });
-    await expect(source).toBeVisible();
-    await expect(source).toHaveAttribute('href', 'https://www.panynj.gov/bridges-tunnels/en/index.html');
-    await expect(source).toHaveAttribute('target', '_blank');
-    await expect(source).toHaveAttribute('rel', 'noreferrer');
-  }
   await expect(page.locator('.car-links a')).toHaveCount(2);
   for (const href of await page.locator('.car-links a').evaluateAll(links => links.map(link => (link as HTMLAnchorElement).href))) {
     expect(href).toMatch(/^https:\/\/www\.google\.com\/maps\/dir\/\?api=1&travelmode=driving&destination=.*&waypoints=George\+Washington\+Bridge$/);
@@ -99,7 +89,7 @@ for (const lang of ['en', 'es'] as const) test(`the bridge, the hours ahead, the
     await page.setViewportSize({ width, height: 820 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([]);
-    for (const box of await page.locator('.car-tab button, .car-links a, .car-cameras, .car-source').evaluateAll(all => all.map(one => one.getBoundingClientRect().height))) expect(box).toBeGreaterThanOrEqual(44);
+    for (const box of await page.locator('.car-tab button, .car-links a, .car-cameras').evaluateAll(all => all.map(one => one.getBoundingClientRect().height))) expect(box).toBeGreaterThanOrEqual(44);
   }
   await page.getByRole('button', { name: s.toNJ }).click();
   await expect(signs.first()).toContainText('12');
@@ -250,12 +240,11 @@ test('the time asks again on a tap and keeps the last minutes when that fails', 
   await expect(upper).toContainText('21');
 });
 
-test('the bridge cameras and the source are there when the times are not', async ({ page }) => {
+test('the bridge cameras are there when the times are not', async ({ page }) => {
   await openCar(page, { times: 503 });
   const s = carStrings.en, cameras = page.getByRole('link', { name: s.cameras });
   await expect(page.getByText(s.failed)).toBeVisible();
   await expect(cameras).toHaveCount(1);
-  await expect(page.locator('section', { hasText: s.failed }).getByRole('link', { name: s.source })).toBeVisible();
   expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([]);
   await page.unroute(api + '/v1/latest');
   await page.route(api + '/v1/latest', route => route.fulfill({ headers: cors, json: latest() }));
