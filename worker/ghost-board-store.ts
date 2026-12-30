@@ -95,14 +95,15 @@ export class GhostBoardStore {
     let gapStart = Infinity, gapEnd = 0;
     for (const stop of Object.keys(next)) {
       const last = next[stop]!, at = samples.get(stop) ?? now;
-      if (at - last > maxGap) { gapStart = Math.min(gapStart, last); gapEnd = Math.max(gapEnd, at); }
+      if (at - last > maxGap) {
+        gapStart = Math.min(gapStart, last); gapEnd = Math.max(gapEnd, at);
+        // A stop on Dale's side during the wait can explain it. Without one, Dale asked all along and no answer came.
+        if ((this.health.ownAt ?? 0) < last) this.health.unansweredAt = Math.max(this.health.unansweredAt ?? 0, at);
+      }
       if (samples.has(stop)) next[stop] = Math.max(last, at);
     }
     this.health.sampledAt = next;
-    if (gapStart === Infinity) return;
-    // A stop on Dale's side during the wait can explain it. Without one, Dale asked all along and no answer came.
-    if ((this.health.ownAt ?? 0) < gapStart) this.health.unansweredAt = Math.max(this.health.unansweredAt ?? 0, gapEnd);
-    this.lost(gapStart, gapEnd);
+    if (gapStart < Infinity) this.lost(gapStart, gapEnd);
   }
 
   /** 'partial' when indexing began too late, or failed, for any of these trips' board rows, or when a replay
