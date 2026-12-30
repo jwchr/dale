@@ -97,8 +97,8 @@ export class GhostBoardStore {
       const last = next[stop]!, at = samples.get(stop) ?? now;
       if (at - last > maxGap) {
         gapStart = Math.min(gapStart, last); gapEnd = Math.max(gapEnd, at);
-        // A stop on Dale's side during the wait can explain it. Without one, Dale asked all along and no answer came.
-        if ((this.health.ownAt ?? 0) < last) this.health.unansweredAt = Math.max(this.health.unansweredAt ?? 0, at);
+        // Dale's own stop explains the wait up to then. From there on Dale asked all along and no answer came.
+        if (at - Math.max(last, this.health.ownAt ?? 0) > maxGap) this.health.unansweredAt = Math.max(this.health.unansweredAt ?? 0, at);
       }
       if (samples.has(stop)) next[stop] = Math.max(last, at);
     }

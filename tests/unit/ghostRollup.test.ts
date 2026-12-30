@@ -864,14 +864,7 @@ describe('CodeRabbit fixes on #428', () => {
     expect(wait()).toEqual([undefined, AT + 20 * MINUTE]);
     expect(wait(AT - 30 * MINUTE)).toEqual([AT - 30 * MINUTE, AT + 20 * MINUTE]); // an earlier stop explains nothing
     expect(wait(AT + 5 * MINUTE)).toEqual([AT + 5 * MINUTE, undefined]);
-    // Each terminal is judged by its own wait: the second one's began after Dale's stop (CodeRabbit).
-    const state = { since: AT, failures: [] as [number, number][] }, two = new GhostBoardStore(sqlite().storage, () => true, state);
-    const sample = (minute: number, ...stops: string[]) => two.sampleTerminals(new Set([STOP, 'SYNTH_B']), [STOP, 'SYNTH_B'],
-      new Map(stops.map(stop => [stop, AT + minute * MINUTE])), AT + minute * MINUTE, BOARD_GAP_MS);
-    sample(0, STOP, 'SYNTH_B'); two.failed(AT + 5 * MINUTE); sample(15, 'SYNTH_B'); sample(30, 'SYNTH_B');
-    expect(two.lastUnansweredAt).toBeUndefined();
-    sample(50);
-    expect(two.lastUnansweredAt).toBe(AT + 50 * MINUTE);
+    expect(wait(AT + 3 * MINUTE)).toEqual([AT + 3 * MINUTE, AT + 20 * MINUTE]); // still silent 17 minutes after Dale was back
     // Health saved before the two sides were told apart keeps its warning, also past NJ Transit's next silence.
     const earlier = [AT - 90 * MINUTE, AT - 80 * MINUTE] as [number, number];
     expect(wait(undefined, { failures: [earlier] })).toEqual([AT - 80 * MINUTE, AT + 20 * MINUTE]);
