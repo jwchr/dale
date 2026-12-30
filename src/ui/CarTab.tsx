@@ -3,6 +3,7 @@ import { drivingNow, type Crossing, type DriveReport } from '../domain/driving';
 import { addDays, formatTime12, localYmd, tzOffsetMinutes } from '../domain/time';
 import { carStrings } from './carStrings';
 import { CrossingForecast } from './CrossingForecast';
+import { CrossingSource } from './CrossingSource';
 import { readingTime } from './dataFormat';
 import type { Lang } from './i18n';
 import { useLatest } from './useLatest';
@@ -95,6 +96,7 @@ export function CarTab({ api, lang, now, direction, onDirection }: { api: string
     {!road ? <section className="dash-panel" aria-live="polite">
       <p>{data === null ? s.failed : s.loading}</p>
       {data === null && <button type="button" onClick={refresh}>{s.retry}</button>}
+      <CrossingSource s={s} />
       {cameras}
     </section> : <>
       <section className="dash-panel" aria-labelledby="car-now">
@@ -115,6 +117,7 @@ export function CarTab({ api, lang, now, direction, onDirection }: { api: string
         </div>
         {backup && <button type="button" className="link car-backup" onClick={() => document.getElementById('car-way')?.scrollIntoView({ block: 'start' })}>
           <span className="car-road">{backup.road}</span> {headline(backup, s)}<span aria-hidden="true"> ›</span></button>}
+        <CrossingSource s={s} />
         {cameras}
       </section>
       <CrossingForecast api={api} lang={lang} now={now} direction={direction} live={{ upper: road.upper, lower: road.lower, lincoln: road.lincoln, holland: road.holland }} />
@@ -143,6 +146,7 @@ export function CarTab({ api, lang, now, direction, onDirection }: { api: string
             {road.holland.pace && <span className="car-pace" data-pace={road.holland.pace}>{s.pace[road.holland.pace]}</span>}
           </li>
         </ul>
+        <CrossingSource s={s} />
         {road.lincolnReports.length > 0 && <Reports reports={road.lincolnReports} lang={lang} now={now} s={s} />}
       </section>
     </>}
