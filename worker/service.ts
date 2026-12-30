@@ -260,7 +260,8 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         .reduce<LimitStop | undefined>((last, event) => event && (!last || event.at >= last.at) ? event : last, undefined);
       const earlier = this.saved.earlierRefusal, dropped = journal?.droppedBatches;
       return {
-        lastBoardIndexFailureAt: this.ghostBoard?.lastFailureAt ?? null,
+        lastBoardIndexFailureAt: this.ghostBoard?.lastOwnFailureAt ?? null,
+        lastBoardUnansweredAt: this.ghostBoard?.lastUnansweredAt ?? null,
         earlierBuses: { lastSuccessAt: earlierSuccess ?? null, lastRefusal: earlier ? { reason: earlier.reason, at: earlier.at } : null },
         droppedBatches: { count: dropped?.count ?? 0, lastAt: dropped?.lastAt ?? null },
         roadTimes: await roadTimesHealth(this.env),

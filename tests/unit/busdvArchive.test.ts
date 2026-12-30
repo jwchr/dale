@@ -160,6 +160,29 @@ describe('BUSDV2 private raw archive', () => {
     }
   });
 
+  it('asks both again when two boards fail in the same poll, and neither a third time in a row', async () => {
+    const run = async (lost: string[], times: number) => {
+      const h = harness(60), left = new Map(lost.map(stop => [stop, times])), polls: string[][] = [];
+      h.answers.getBusDV = c => {
+        const n = left.get(c.fields.stop!) ?? 0; left.set(c.fields.stop!, n - 1);
+        return n > 0 ? new Response('', { status: 503 }) : Response.json({ DVTrip: [] });
+      };
+      for (let n = 0; n < 12; n++) {
+        h.time(NOW + n * 42_000); const from = h.calls.length; await h.run();
+        polls.push(h.calls.slice(from).filter(c => c.method === 'getBusDV').map(c => c.fields.stop!));
+      }
+      return polls;
+    };
+    const usual = await run([], 0), round = (p: string[]) => p.filter(stop => stop !== 'PABT');
+    const at = usual.findIndex(p => round(p).length > 1), lost = round(usual[at]!).slice(0, 2);
+    expect(lost).toHaveLength(2);
+    for (const times of [1, 2]) {
+      const polls = await run(lost, times);
+      expect([...polls[at + 1]!].sort()).toEqual([...usual[at + 1]!, ...lost].sort());
+      expect(polls.filter((_, n) => n !== at + 1)).toEqual(usual.filter((_, n) => n !== at + 1)); // the round goes on as if nothing happened
+    }
+  });
+
   it('keeps the next ask for the board of the round when Port Authority fails with it, and adds none after a rate limit (Neon on #694)', async () => {
     const ok = () => Response.json({ DVTrip: [] }), h = harness(12);
     /** The boards asked in poll `n`, answered by `answer`. */
@@ -186,7 +209,7 @@ describe('BUSDV2 private raw archive', () => {
       await poll(at, c => { if (c.fields.stop === 'PABT') return ok(); limited = true; return new Response('', { status: 429 }); });
     }
     expect(h.state.pauseUntil).toBeGreaterThan(NOW + at * 42_000);
-    expect(h.state.boardAgain).toBeUndefined();
+    expect(h.state.boardsAgain).toBeUndefined();
   });
 
   it('retains failure-only bundles when every data request fails', async () => {

@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest';
 import { CORRIDOR_LINES } from '../../src/domain/corridor';
 import type { Dataset } from '../../src/domain/types';
-import { catchingUp, countedDays, covers, dayTypeProblems, emptyAnswerProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, limitProblems, lostGateProblems, missingTables, sameService, stuckJobProblems, tooEarlyProblems, type LimitHealth } from '../real/audit';
+import { agencyGaps, catchingUp, countedDays, covers, dayTypeProblems, emptyAnswerProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, limitProblems, lostGateProblems, missingTables, sameService, stuckJobProblems, tooEarlyProblems, type LimitHealth } from '../real/audit';
 import { HOLIDAY_TABLES, type HolidayTable } from '../real/holidayTables';
 import { nyAt, nyDataset, nyTrip } from '../helpers/nyNow';
 
@@ -350,6 +350,14 @@ it('retains stops from before UTC midnight for 24 hours and ignores older server
   ]);
   for (const t of [NOW - 24 * 3_600_000, NOW + 1]) expect(limitProblems({ ...health, limits: events(t) }, NOW)).toEqual([]);
   expect(limitProblems(health, NOW)).toEqual([]);
+});
+
+it('lists a terminal NJ Transit left unanswered for a day, without calling it a problem of Dale’s', () => {
+  const at = (time: number | null | undefined): LimitHealth => ({ ...healthy(), limits: { lastBoardUnansweredAt: time } });
+  expect(agencyGaps(at(NOW - 23 * 3_600_000), NOW)).toEqual(['NJ Transit gave no departure board for a terminal for over 16 minutes in the last 24 hours, though Dale kept asking, so that day’s missing-bus count may be partial.']);
+  expect(limitProblems(at(NOW - 23 * 3_600_000), NOW)).toEqual([]);
+  for (const time of [NOW - 24 * 3_600_000, NOW + 1, null, undefined]) expect(agencyGaps(at(time), NOW)).toEqual([]);
+  expect(agencyGaps(healthy(), NOW)).toEqual([]);
 });
 
 it('says when road time limits could not be read', () => {
