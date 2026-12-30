@@ -29,6 +29,9 @@ export const BOARD_LOOKBACK_MS = 60 * MINUTE;
  *  no extra write and survives a restart (CodeRabbit, #428). since is when indexing began. */
 export interface BoardIndexHealth {
   since: number; failures: [number, number][];
+  /** When board rows were last lost, by whose side: Dale could not ask, read or save, or NJ Transit gave none for too
+   *  long while Dale kept asking. */
+  ownAt?: number; unansweredAt?: number;
   samplingSince?: number;
   /** Latest receipt, or when the watch started if the terminal has yet to answer. */
   sampledAt?: Record<string, number>;
@@ -42,15 +45,25 @@ export class GhostBoardStore {
   private nextPrune = 0;
   revision = 0;
   constructor(private storage: HistoryStorage, private reserve: (units: number, now: number, keep: number) => boolean,
-    private health: BoardIndexHealth) {}
+    private health: BoardIndexHealth) {
+    // Health saved before Dec 30, 2026 names no side.
+    if (health.ownAt === undefined && health.unansweredAt === undefined && health.failures.length) health.ownAt = this.lastFailureAt;
+  }
 
   get lastFailureAt(): number | undefined { return this.health.failures.at(-1)?.[1]; }
+  get lastOwnFailureAt() { return this.health.ownAt; }
+  get lastUnansweredAt() { return this.health.unansweredAt; }
   get trackedSince() { return this.health.since; }
 
   /** Record that a board bundle received at `at` could not be indexed, so that day's rollup says its board count
    *  may be short. `at` is the bundle's receipt time, which can be older than the last span when a delayed save
    *  fails (Neon, #428), so spans stay sorted and merged. `until` widens it to a whole outage. */
   failed(at: number, until = at) {
+    this.health.ownAt = Math.max(this.health.ownAt ?? 0, at, until);
+    this.lost(at, until);
+  }
+
+  private lost(at: number, until: number) {
     this.revision++;
     const spans = this.health.failures;
     spans.push([at, Math.max(at, until)]);
@@ -82,11 +95,15 @@ export class GhostBoardStore {
     let gapStart = Infinity, gapEnd = 0;
     for (const stop of Object.keys(next)) {
       const last = next[stop]!, at = samples.get(stop) ?? now;
-      if (at - last > maxGap) { gapStart = Math.min(gapStart, last); gapEnd = Math.max(gapEnd, at); }
+      if (at - last > maxGap) {
+        gapStart = Math.min(gapStart, last); gapEnd = Math.max(gapEnd, at);
+        // Dale's own stop explains the wait up to then. From there on Dale asked all along and no answer came.
+        if (at - Math.max(last, this.health.ownAt ?? 0) > maxGap) this.health.unansweredAt = Math.max(this.health.unansweredAt ?? 0, at);
+      }
       if (samples.has(stop)) next[stop] = Math.max(last, at);
     }
     this.health.sampledAt = next;
-    if (gapStart < Infinity) this.failed(gapStart, gapEnd);
+    if (gapStart < Infinity) this.lost(gapStart, gapEnd);
   }
 
   /** 'partial' when indexing began too late, or failed, for any of these trips' board rows, or when a replay

@@ -268,6 +268,7 @@ export interface LimitHealth {
   fleet?: { omitted?: number };
   limits?: {
     lastBoardIndexFailureAt?: number | null;
+    lastBoardUnansweredAt?: number | null;
     earlierBuses?: { lastSuccessAt?: number | null; lastRefusal?: Refusal | null };
     droppedBatches?: { count: number; lastAt: number | null };
     roadTimes?: { lastRefusal?: Refusal | null; unavailable?: boolean };
@@ -396,6 +397,13 @@ export function limitProblems({ collection: c, arrivalConfidence: a, transitTrou
     problems.push(`The ghost-bus count for ${pending} is still unfinished, and later days wait behind it.`);
   return problems;
 }
+
+/** Gaps on NJ Transit's side, which nothing in Dale can fill: listed, so a red check always means Dale has something to fix. */
+export const agencyGaps = ({ limits }: LimitHealth, now: number): string[] => {
+  const at = limits?.lastBoardUnansweredAt;
+  return typeof at === 'number' && at > now - 24 * HOUR && at <= now
+    ? ['NJ Transit gave no departure board for a terminal for over 16 minutes in the last 24 hours, though Dale kept asking, so that day’s missing-bus count may be partial.'] : [];
+};
 
 /** Old days Dale is still working through from the saved originals. Nothing is lost and nothing is new, so these are told
  *  apart from problems. `limitProblems` still reports a day given up, a day added since yesterday, and a queue that stopped. */

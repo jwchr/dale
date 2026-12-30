@@ -851,6 +851,25 @@ describe('CodeRabbit fixes on #428', () => {
     expect(span(16 * 60 + 1)).toEqual([[[AT, AT + 961_000]], 'partial']);
   });
 
+  it('tells a terminal NJ Transit left unanswered from a stop on Dale’s side', () => {
+    const wait = (stopped?: number, saved = {}) => {
+      const { storage } = sqlite(), state = { since: AT - 3 * 60 * MINUTE, samplingSince: AT - 3 * 60 * MINUTE, failures: [] as [number, number][], ...saved };
+      const board = new GhostBoardStore(storage, () => true, state), at = AT + 20 * MINUTE;
+      board.sampleTerminals(new Set([STOP]), [STOP], new Map([[STOP, AT]]), AT, BOARD_GAP_MS);
+      if (stopped !== undefined) board.failed(stopped);
+      board.sampleTerminals(new Set([STOP]), [STOP], new Map(), at, BOARD_GAP_MS);
+      expect(board.coverage(planned(), at)).toBe('partial'); // either way the day's count may be short
+      return [board.lastOwnFailureAt, board.lastUnansweredAt];
+    };
+    expect(wait()).toEqual([undefined, AT + 20 * MINUTE]);
+    expect(wait(AT - 30 * MINUTE)).toEqual([AT - 30 * MINUTE, AT + 20 * MINUTE]); // an earlier stop explains nothing
+    expect(wait(AT + 5 * MINUTE)).toEqual([AT + 5 * MINUTE, undefined]);
+    expect(wait(AT + 3 * MINUTE)).toEqual([AT + 3 * MINUTE, AT + 20 * MINUTE]); // still silent 17 minutes after Dale was back
+    // Health saved before the two sides were told apart keeps its warning, also past NJ Transit's next silence.
+    const earlier = [AT - 90 * MINUTE, AT - 80 * MINUTE] as [number, number];
+    expect(wait(undefined, { failures: [earlier] })).toEqual([AT - 80 * MINUTE, AT + 20 * MINUTE]);
+  });
+
   it('keeps board index failures as merged, pruned, capped spans and reports coverage', () => {
     const { storage } = sqlite(), state = { since: AT - 3 * 60 * MINUTE, samplingSince: AT - 3 * 60 * MINUTE, failures: [] as [number, number][] };
     const board = new GhostBoardStore(storage, () => true, state);
@@ -1589,13 +1608,13 @@ describe('Ghost rollup round five', () => {
     await feed.alarm();
     const first = structuredClone((await storage.get<SavedPoll>('state-v1'))!);
     expect(boards).toEqual([STOP]);
-    expect(first.busDv.boardAgain).toBe(STOP);
+    expect(first.busDv.boardsAgain).toEqual([STOP]);
     expect(first.ghostBoardHealth.failures).toEqual([]);
     now += MINUTE;
     await feed.alarm();
     const second = (await storage.get<SavedPoll>('state-v1'))!;
     expect(boards.filter(stop => stop === STOP)).toHaveLength(2);
-    expect(second.busDv.boardAgain).toBeUndefined();
+    expect(second.busDv.boardsAgain).toBeUndefined();
     expect(second.ghostBoardHealth.failures).toEqual([]);
   });
 

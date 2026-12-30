@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { boardLocations, BusDvArchive, BUSDV_FEEDS, BUSDV_REQUEST_LIMIT, STATEWIDE_RADIUS, VEHICLE_AREAS, VEHICLE_MODES,
+import { BOARDS_AGAIN_MAX, boardLocations, BusDvArchive, BUSDV_FEEDS, BUSDV_REQUEST_LIMIT, STATEWIDE_RADIUS, VEHICLE_AREAS, VEHICLE_MODES,
   TRIP_STOPS_PER_HOUR, busDvCoverage, busDvCoverageStatus, busDvLocationCodes, busDvTripRefs, newBusDvState,
   pabtGateRows, PABT_BYTES_MAX, PABT_GATE_MS, PABT_ROWS_MAX, type BusDvPlan, type PabtBoard, type BusDvState } from '../../worker/busdv-archive';
 import { BOARD_COVERS_MS } from '../../worker/gate-collector';
@@ -160,6 +160,61 @@ describe('BUSDV2 private raw archive', () => {
     }
   });
 
+  it('asks both again when two boards fail in the same poll, and neither a third time in a row', async () => {
+    const run = async (lost: string[], times: number) => {
+      const h = harness(60), left = new Map(lost.map(stop => [stop, times])), polls: string[][] = [];
+      h.answers.getBusDV = c => {
+        const n = left.get(c.fields.stop!) ?? 0; left.set(c.fields.stop!, n - 1);
+        return n > 0 ? new Response('', { status: 503 }) : Response.json({ DVTrip: [] });
+      };
+      for (let n = 0; n < 12; n++) {
+        h.time(NOW + n * 42_000); const from = h.calls.length; await h.run();
+        polls.push(h.calls.slice(from).filter(c => c.method === 'getBusDV').map(c => c.fields.stop!));
+      }
+      return polls;
+    };
+    const usual = await run([], 0), round = (p: string[]) => p.filter(stop => stop !== 'PABT');
+    const at = usual.findIndex(p => round(p).length > 1), lost = round(usual[at]!).slice(0, 2);
+    expect(lost).toHaveLength(2);
+    for (const times of [1, 2]) {
+      const polls = await run(lost, times);
+      expect([...polls[at + 1]!].sort()).toEqual([...usual[at + 1]!, ...lost].sort());
+      expect(polls.filter((_, n) => n !== at + 1)).toEqual(usual.filter((_, n) => n !== at + 1)); // the round goes on as if nothing happened
+    }
+  });
+
+  it('keeps a board that found no room in the request budget waiting for a later poll', async () => {
+    const h = harness(60); await h.run();
+    const stops = (from: number) => h.calls.slice(from).filter(c => c.method === 'getBusDV').map(c => c.fields.stop!);
+    const waiting = boardLocations(h.state).slice(-2), hour = Math.floor(NOW / HOUR), spent = h.state.budget.hours[hour]!;
+    h.state.boardsAgain = [...waiting]; h.state.budget.hours[hour] = BUSDV_REQUEST_LIMIT - 20;
+    h.time(NOW + 42_000); let from = h.calls.length; await h.run();
+    expect(stops(from).filter(stop => waiting.includes(stop))).toEqual([]);
+    expect(h.state.boardsAgain).toEqual(waiting);
+    h.state.budget.hours[hour] = spent; h.time(NOW + 84_000); from = h.calls.length; await h.run();
+    expect(stops(from)).toEqual(expect.arrayContaining(waiting));
+    expect(h.state.boardsAgain).toBeUndefined();
+  });
+
+  it('asks at most a few boards again after a long outage, the longest waiting first (Neon on #709)', async () => {
+    const h = harness(60); let down = true, slow = 0;
+    // Each poll of the outage: every board fails, and later ones are never sent because the first answers took too long.
+    h.answers.getBusDV = () => { if (!down) return Response.json({ DVTrip: [] }); h.time(slow + 13_000); return new Response('', { status: 503 }); };
+    await h.run(); const first: string[] = [];
+    for (let n = 1; n <= 20; n++) {
+      slow = NOW + n * 42_000; h.time(slow); await h.run();
+      if (first.length < BOARDS_AGAIN_MAX) first.push(...(h.state.boardsAgain ?? []).filter(stop => !first.includes(stop)));
+      expect((h.state.boardsAgain ?? []).length).toBeLessThanOrEqual(BOARDS_AGAIN_MAX);
+    }
+    expect(h.state.boardsAgain).toHaveLength(BOARDS_AGAIN_MAX);
+    expect(h.state.boardsAgain).toEqual(first.slice(0, BOARDS_AGAIN_MAX));
+    down = false; h.time(NOW + 21 * 42_000); const from = h.calls.length, waiting = [...h.state.boardsAgain!]; await h.run();
+    const asked = h.calls.slice(from).filter(c => c.method === 'getBusDV').map(c => c.fields.stop!);
+    expect(asked).toEqual(expect.arrayContaining(waiting));
+    expect(new Set(asked).size).toBe(asked.length);
+    expect(asked.length).toBeLessThanOrEqual(1 + 3 + BOARDS_AGAIN_MAX);
+  });
+
   it('keeps the next ask for the board of the round when Port Authority fails with it, and adds none after a rate limit (Neon on #694)', async () => {
     const ok = () => Response.json({ DVTrip: [] }), h = harness(12);
     /** The boards asked in poll `n`, answered by `answer`. */
@@ -186,7 +241,7 @@ describe('BUSDV2 private raw archive', () => {
       await poll(at, c => { if (c.fields.stop === 'PABT') return ok(); limited = true; return new Response('', { status: 429 }); });
     }
     expect(h.state.pauseUntil).toBeGreaterThan(NOW + at * 42_000);
-    expect(h.state.boardAgain).toBeUndefined();
+    expect(h.state.boardsAgain).toBeUndefined();
   });
 
   it('retains failure-only bundles when every data request fails', async () => {

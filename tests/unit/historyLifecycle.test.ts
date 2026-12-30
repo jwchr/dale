@@ -103,7 +103,7 @@ describe('collector and existing relay lifecycle', () => {
     const h = harness(), midnight = Date.parse('2026-11-05T00:00:00Z'), at = midnight - 30_000;
     h.clock(at);
     const initial = await h.collection();
-    expect(initial.limits).toEqual({ lastBoardIndexFailureAt: null, earlierBuses: { lastSuccessAt: null, lastRefusal: null },
+    expect(initial.limits).toEqual({ lastBoardIndexFailureAt: null, lastBoardUnansweredAt: null, earlierBuses: { lastSuccessAt: null, lastRefusal: null },
       droppedBatches: { count: 0, lastAt: null }, roadTimes: { lastRefusal: null }, lastLimit: null });
     h.db.prepare('UPDATE dale_history_budget SET reserved=?').run(1_000_000);
     await h.alarm();
