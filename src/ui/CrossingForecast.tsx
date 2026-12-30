@@ -3,7 +3,6 @@ import { dayGuesses, FORECAST_PATH, isHolidayTime, SLOT_MINUTES, SLOTS, type Cro
 import type { Crossing } from '../domain/driving';
 import { addDays, localYmd, parseYmd, tzOffsetMinutes, weekdayIndex } from '../domain/time';
 import { carStrings } from './carStrings';
-import { CrossingSource } from './CrossingSource';
 import { DayGraph } from './DayGraph';
 import type { Lang } from './i18n';
 
@@ -69,7 +68,6 @@ export function CrossingForecast({ api, lang, now, direction, live }: { api: str
       <p className="small muted">{lines.some(({ slots }) => slots.slice(first).some(slot => slot && slot[0] < slot[2])) ? s.aheadRange : s.aheadPlain}</p>
       {pair === 'bridge' && direction === 'ToNY' && <p className="small muted">{s.lastMiles}</p>}
       <p className="small muted">{s.aheadNote(monthDay(data.from))}{isHolidayTime(date) && ` ${s.holiday}`}</p>
-      <CrossingSource s={s} />
     </>}
   </section>;
 }
