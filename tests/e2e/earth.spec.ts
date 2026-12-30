@@ -5,7 +5,8 @@ import { standInEarth } from './earthStandIn';
 
 // Google's 3D scene (D138) on a made-up piece of ground. Nothing here asks Google.
 test.use({ serviceWorkers: 'block' });
-const LAT = 40.89, LON = -74.05, NOW = '2026-12-22T18:59';
+// On a real street near the middle of the screen when the map opens: the middle itself is a park with no roads in the map.
+const LAT = 40.93, LON = -74.075, NOW = '2026-12-22T18:59';
 
 async function openMap(page: Page, { member = true, answer = {} as { root?: number; tile?: number; streetsAfter?: number }, driving = false } = {}) {
   test.setTimeout(90_000); // GitHub's computers draw without a graphics chip

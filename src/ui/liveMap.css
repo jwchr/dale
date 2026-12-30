@@ -21,8 +21,9 @@
 :root[data-look] .app-live-map .top .wordmark { padding-inline: 6px 14px; }
 .app-live-map .top .icon-btn { display: grid; place-items: center; inline-size: 44px; block-size: 44px; padding: 0; font-size: min(1.5rem, 30px); line-height: 1; }
 
-/* Clear of the logo above and the buttons below, at the thumb. */
-.live-map .maplibregl-ctrl-top-right { inset-block-start: 50%; transform: translateY(-50%); }
+/* Clear of the logo above and the buttons below, at the thumb, and beside Bergen rather than on it. A followed vehicle's card needs the room. */
+.live-map .maplibregl-ctrl-top-right { inset-block-start: 68%; transform: translateY(-50%); }
+.live-map:has(.live-map-follow) .maplibregl-ctrl-top-right { inset-block-start: 50%; }
 .live-map .maplibregl-ctrl-right .maplibregl-ctrl { margin-inline-end: 16px; }
 .live-map-bottom { position: relative; z-index: 1; inline-size: 100%; max-inline-size: 620px; margin-inline: auto; padding-block-end: calc(46px + env(safe-area-inset-bottom)); }
 .live-map-bottom .choice-list { gap: 6px; margin: 0 0 6px; }

@@ -3,6 +3,8 @@ import { FLEET2_PATH, FLEET3_PATH, FLEET_PATH, FLEET_START_PATH, FLEET_TRAIN_SOU
 import { strings, type Lang } from '../../src/ui/i18n';
 import { liveMapStrings } from '../../src/ui/liveMapStrings';
 
+/** The middle of the screen when the map opens, on the whole of Bergen County (the Pixel 7 these tests use). */
+const MIDDLE = { lat: 40.9273, lon: -74.0829 };
 const AT = Date.parse('2026-12-22T23:58:00Z');
 const fleet: FleetPacket = {
   v: 1, source: 'NJ Transit BUSDV2', receivedAt: AT, sourceAt: AT,
@@ -69,7 +71,7 @@ for (const lang of ['en', 'es'] as const) test(`counts and follows a commuter tr
   page.on('request', request => { if (new URL(request.url()).pathname === FLEET_PATH) legacyRequests.push(request.url()); });
   const v2: FleetPacket2 = { v: 2, receivedAt: AT, sources: {
     bus: { source: fleet.source, sourceAt: AT }, train: { source: FLEET_TRAIN_SOURCE, sourceAt: AT },
-  }, vehicles: [fleet.vehicles[0]!, { key: 'mock-train', kind: 'train', route: 'PASC', lat: 40.89, lon: -74.05, at: AT - 40_000, load: 'few' }] };
+  }, vehicles: [fleet.vehicles[0]!, { key: 'mock-train', kind: 'train', route: 'PASC', ...MIDDLE, at: AT - 40_000, load: 'few' }] };
   await openMap(page, lang, 404, fleet, v2);
   await expect(page.locator('.live-map-count')).toHaveText(lang === 'en'
     ? /^1 bus and 1 train live · NJ Transit · newest/ : /^1 autobús y 1 tren en vivo · NJ Transit · más reciente/);
@@ -108,7 +110,7 @@ test('asks the newer list again after both lists were missing, as while the Work
   await openMap(page, 'en', 404);
   await expect(page.locator('.live-map').getByRole('status')).toHaveText('No live vehicles right now.');
   const v2: FleetPacket2 = { v: 2, receivedAt: AT, sources: { train: { source: FLEET_TRAIN_SOURCE, sourceAt: AT } },
-    vehicles: [{ key: 'mock-train', kind: 'train', route: 'PASC', lat: 40.89, lon: -74.05, at: AT - 40_000 }] };
+    vehicles: [{ key: 'mock-train', kind: 'train', route: 'PASC', ...MIDDLE, at: AT - 40_000 }] };
   await page.route(url => url.pathname === FLEET2_PATH, route => route.fulfill({ json: v2 }));
   // Coming back to the tab asks again at once.
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
@@ -120,7 +122,7 @@ test('a map showing the older list picks up trains once the newer list answers, 
   await expect(page.locator('.live-map-count')).toHaveText(/ live · NJ Transit · newest/);
   await expect(page.locator('.live-map-count')).not.toHaveText(/train/);
   const v2: FleetPacket2 = { v: 2, receivedAt: AT, sources: { train: { source: FLEET_TRAIN_SOURCE, sourceAt: AT } },
-    vehicles: [{ key: 'mock-train', kind: 'train', route: 'PASC', lat: 40.89, lon: -74.05, at: AT - 40_000 }] };
+    vehicles: [{ key: 'mock-train', kind: 'train', route: 'PASC', ...MIDDLE, at: AT - 40_000 }] };
   await page.route(url => url.pathname === FLEET2_PATH, route => route.fulfill({ json: v2 }));
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await expect(page.locator('.live-map-count')).toHaveText(/^1 train live · NJ Transit · newest/);
@@ -130,7 +132,7 @@ test('shows a train whose report is four minutes old once the newest list answer
   await openMap(page, 'en', 200);
   await expect(page.locator('.live-map-count')).not.toHaveText(/train/);
   const v3: FleetPacket2 = { v: 2, receivedAt: AT, sources: { train: { source: FLEET_TRAIN_SOURCE, sourceAt: AT } },
-    vehicles: [{ key: 'mock-train', kind: 'train', route: 'PASC', lat: 40.89, lon: -74.05, at: AT - 240_000 }] };
+    vehicles: [{ key: 'mock-train', kind: 'train', route: 'PASC', ...MIDDLE, at: AT - 240_000 }] };
   await page.route(url => url.pathname === FLEET_START_PATH, route => route.fulfill({ json: v3 }));
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await expect(page.locator('.live-map-count')).toHaveText(/^1 train live · NJ Transit · newest/);
@@ -140,7 +142,7 @@ test('shows a train whose report is four minutes old once the newest list answer
 // longer at the middle of the canvas for a second tap.
 async function followMiddleBus(page: Page, start?: FleetPacket2) {
   // The map opens centered on this point, so the dot sits at the middle of the canvas.
-  const one: FleetPacket = { ...fleet, vehicles: [{ key: 'mock-mid', kind: 'bus', route: '165', lat: 40.89, lon: -74.05, at: AT }] };
+  const one: FleetPacket = { ...fleet, vehicles: [{ key: 'mock-mid', kind: 'bus', route: '165', ...MIDDLE, at: AT }] };
   await openMap(page, 'en', 200, one, undefined, start);
   const canvas = page.getByRole('region', { name: 'Live map' }).locator('canvas');
   const picked = page.locator('.live-map-picked');
@@ -181,7 +183,7 @@ test('a followed bus that drops out of NJ Transit\'s list is named "not reportin
 test('a bus is already driving when the map opens, and only opening or waking asks for its earlier places (Jeff, Dec 29, 2026)', async ({ page }) => {
   test.setTimeout(60_000);
   const start: FleetPacket2 = { v: 2, receivedAt: AT, sources: { bus: { source: 'NJ Transit BUSDV2', sourceAt: AT } },
-    vehicles: [{ key: 'mock-mid', kind: 'bus', route: '165', lat: 40.89, lon: -74.05, at: AT, was: [[40.886, -74.05, AT - 60_000], [40.888, -74.05, AT - 30_000]] }] };
+    vehicles: [{ key: 'mock-mid', kind: 'bus', route: '165', ...MIDDLE, at: AT, was: [[MIDDLE.lat - 0.004, MIDDLE.lon, AT - 60_000], [MIDDLE.lat - 0.002, MIDDLE.lon, AT - 30_000]] }] };
   const asked: string[] = [];
   page.on('request', request => { const { pathname } = new URL(request.url()); if (/^\/v\d\/fleet/.test(pathname)) asked.push(pathname); });
   await followMiddleBus(page, start);
@@ -215,7 +217,7 @@ test('buses keep driving on a phone set to less motion', async ({ page }) => {
   // The one check here on the running clock: a pinned ?now= holds every estimate still.
   const at = Date.now() - 5_000;
   const start: FleetPacket2 = { v: 2, receivedAt: at, sources: { bus: { source: 'NJ Transit BUSDV2', sourceAt: at } },
-    vehicles: [{ key: 'mock-mid', kind: 'bus', route: '165', lat: 40.89, lon: -74.05, at, was: [[40.882, -74.05, at - 60_000], [40.886, -74.05, at - 30_000]] }] };
+    vehicles: [{ key: 'mock-mid', kind: 'bus', route: '165', ...MIDDLE, at, was: [[MIDDLE.lat - 0.008, MIDDLE.lon, at - 60_000], [MIDDLE.lat - 0.004, MIDDLE.lon, at - 30_000]] }] };
   await page.route(url => /^\/v\d\/fleet/.test(url.pathname), route => route.fulfill({ json: start }));
   await page.goto('/?printed=1');
   await page.getByRole('button', { name: 'Map', exact: true }).click();
@@ -282,6 +284,30 @@ test('with the state\'s photos down the drawn map stays, and tapping the sign ab
   }).toPass({ timeout: 15_000 });
   await expect(map).not.toHaveAttribute('data-photo');
   await expect(page.locator('.map-failed')).toHaveCount(0);
+});
+
+// Jeff, Dec 30, 2026: "add a line showing the border of New Jersey ... dim the other states ... just Bergen County and outline it".
+test('New Jersey stands out from the states around it, and the area picked is outlined', async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openMap(page, 'en', 200, { ...fleet, vehicles: [{ ...fleet.vehicles[0]!, lat: 39.4, lon: -74.6 }] });
+  /** The middle color of a patch, and how much of it is the outline's blue. */
+  const look = async (x: number, y: number, width: number, height: number) => page.evaluate(async png => {
+    const image = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = new OffscreenCanvas(image.width, image.height).getContext('2d')!;
+    c.drawImage(image, 0, 0);
+    const { data } = c.getImageData(0, 0, image.width, image.height), light: number[] = [];
+    let blue = 0;
+    for (let i = 0; i < data.length; i += 4) { light.push(data[i]! + data[i + 1]! + data[i + 2]!); if (data[i]! < 20 && Math.abs(data[i + 1]! - 87) < 12 && Math.abs(data[i + 2]! - 168) < 12) blue++; }
+    return { light: light.sort((a, b) => a - b)[light.length >> 1]! / 3, blue };
+  }, (await page.screenshot({ clip: { x, y, width, height } })).toString('base64'));
+  // New York State above, Bergen County in the middle.
+  await expect(async () => {
+    const newYork = await look(20, 90, 340, 90), bergen = await look(150, 330, 100, 40);
+    expect(bergen.light - newYork.light).toBeGreaterThan(40);
+    expect((await look(90, 240, 270, 130)).blue).toBeGreaterThan(200);
+  }).toPass({ timeout: 25_000 });
+  await page.getByRole('button', { name: 'North Jersey', exact: true }).click();
+  await expect(async () => expect((await look(10, 280, 150, 240)).blue).toBeGreaterThan(200)).toPass({ timeout: 15_000 });
 });
 
 test('the live map fills the screen with the wordmark in its top left corner, and Back leaves it (D140)', async ({ page }) => {
