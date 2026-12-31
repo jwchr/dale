@@ -22,7 +22,7 @@ export function nightOf(now) {
   const today = localYmd(now, EASTERN);
   for (const night of [today, addDays(today, 1)]) {
     const opens = at(night, 2, 0), closes = at(night, 3, 30);
-    if (now >= opens - LONGEST_WAIT && now <= closes) return { night, opens, closes };
+    if (now >= opens - LONGEST_WAIT && now <= closes) return { night, opens, closes, lastSwitch: closes + 15 * MINUTE };
   }
 }
 
@@ -101,8 +101,8 @@ async function answer(gh, id, label, sleep) {
 /** `true` when a new timetable went in, `false` when there was nothing to do. Anything else is thrown, and the old timetable stays. */
 export async function takeNewTimetable({ gh, runId, clock = Date.now, sleep = (ms) => new Promise((done) => setTimeout(done, ms)), say = console.log }) {
   const mine = await patiently(() => gh.run(runId), sleep), byHand = mine.event === 'workflow_dispatch';
+  const turn = byHand ? undefined : nightOf(Date.parse(mine.created_at));
   if (!byHand) {
-    const turn = nightOf(Date.parse(mine.created_at));
     if (!turn) { say('Outside the night hours: nothing to do.'); return false; }
     while (clock() < turn.opens) await sleep(Math.min(turn.opens - clock(), 10 * MINUTE));
     const looks = (await patiently(() => gh.runs(WORKFLOW), sleep)).filter((run) => run.id !== mine.id && lookOf(run) === turn.night);
@@ -117,6 +117,9 @@ export async function takeNewTimetable({ gh, runId, clock = Date.now, sleep = (m
   const { pins } = await answer(gh, await deploy(gh, 'qualify-enabled', {}, steps), 'Enabled qualification observation', sleep);
   if (!CONTEXT.test(pins?.canonicalContext) || !VERSION.test(pins?.versionId)) throw new Error('the server\'s version could not be read');
   if (pins.canonicalContext !== check.deployedContext) throw new Error('the timetable changed while it was being checked');
+  // The switch takes about five minutes and must not slide into the morning: neither by a slow check, nor behind somebody's own deploy.
+  if (turn && clock() > turn.lastSwitch) throw new Error('too late tonight to switch by 4 AM');
+  if ((await patiently(() => gh.runs(DEPLOY), sleep)).some(({ status }) => status !== 'completed')) throw new Error('another deploy is running');
   await deploy(gh, 'rollover-enabled', { canonical_context_key: pins.canonicalContext, expected_worker_version: pins.versionId }, steps);
   say('NJ Transit\'s new timetable is in.');
   return true;

@@ -9,8 +9,8 @@ const run = (id: number, created: number, conclusion: string | null = 'success',
   ({ id, event, status: conclusion ? 'completed' : 'in_progress', conclusion, created_at: new Date(created).toISOString() });
 
 /** A made-up GitHub, and a clock that only moves when the script waits. */
-function harness({ created, now = created, event = 'schedule', earlier = [] as Run[], same = false, checked = OLD, pinned = OLD, version = VERSION, ends = {} as Record<string, string | null>, log = undefined as string | undefined }: {
-  created: number; now?: number; event?: string; earlier?: Run[]; same?: boolean; checked?: string; pinned?: string; version?: string; ends?: Record<string, string | null>; log?: string }) {
+function harness({ created, now = created, event = 'schedule', earlier = [] as Run[], same = false, checked = OLD, pinned = OLD, version = VERSION, ends = {} as Record<string, string | null>, log = undefined as string | undefined, slow = 0, deploying = false }: {
+  created: number; now?: number; event?: string; earlier?: Run[]; same?: boolean; checked?: string; pinned?: string; version?: string; ends?: Record<string, string | null>; log?: string; slow?: number; deploying?: boolean }) {
   let time = now;
   const started: { mode: string; at: number; pins: Record<string, string> }[] = [];
   const mode = (id: number) => started[id - 100]!.mode;
@@ -18,9 +18,10 @@ function harness({ created, now = created, event = 'schedule', earlier = [] as R
     ? `Schedule check (aggregate counts and dates only): ${JSON.stringify({ sameSourceFile: same, deployedContext: checked })}`
     : `Enabled qualification observation: ${JSON.stringify({ v: 2, pins: { versionId: version, canonicalContext: pinned } })}`);
   const gh = {
-    runs: async () => [run(1, created, null, event), ...earlier],
+    runs: async (workflow: string) => workflow === 'live-worker.yml' ? [run(50, created, deploying ? null : 'success', 'workflow_dispatch')] : [run(1, created, null, event), ...earlier],
     run: async (id: number) => {
       if (id === 1) return run(1, created, null, event);
+      time += slow * MINUTE;
       const end = Object.hasOwn(ends, mode(id)) ? ends[mode(id)]! : 'success';
       return { status: end ? 'completed' : 'in_progress', conclusion: end };
     },
@@ -87,6 +88,15 @@ describe('taking a new timetable', () => {
     const h = harness({ created: est('2027-01-05T02:00'), ends: { [step]: 'failure' } });
     await expect(h.take()).rejects.toThrow(`${step} ended with failure`);
     expect(h.modes().at(-1)).toBe(step);
+  });
+  it('does not switch after 3:45 AM when the checks were slow, or behind a deploy somebody started', async () => {
+    const slow = harness({ created: est('2027-01-05T03:29'), slow: 9 }), quick = harness({ created: est('2027-01-05T03:29'), slow: 7 });
+    await expect(slow.take()).rejects.toThrow('too late');
+    expect(slow.modes()).toEqual(['schedule-check', 'qualify-enabled']);
+    expect(await quick.take()).toBe(true);
+    const busy = harness({ created: est('2027-01-05T02:00'), deploying: true });
+    await expect(busy.take()).rejects.toThrow('another deploy');
+    expect(busy.modes()).not.toContain('rollover-enabled');
   });
   it('gives up on a run that never ends', async () => {
     const h = harness({ created: est('2027-01-05T02:00'), ends: { 'schedule-check': null } });
