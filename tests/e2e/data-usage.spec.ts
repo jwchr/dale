@@ -24,7 +24,7 @@ const collection = {
 // /v1/status: bus GPS fine, arrival predictions stale.
 const status = { v: 1, vehicles: { state: 'ok' }, updates: { state: 'stale' } };
 
-for (const lang of ['en', 'es'] as const) test(`About & sources shows everything we record from the Worker's own numbers (${lang})`, async ({ page }) => {
+for (const lang of ['en', 'es'] as const) test(`the Stats tab shows everything we record from the Worker's own numbers (${lang})`, async ({ page }) => {
   await page.addInitScript(lang => localStorage.setItem('arriba.settings.v1', JSON.stringify({ skin: 'household', lang, theme: 'light' })), lang);
   await page.clock.install({ time: NOW });
   await page.route(API + '/v1/schedule', route => route.fulfill({ json: liveDataset }));
@@ -35,13 +35,13 @@ for (const lang of ['en', 'es'] as const) test(`About & sources shows everything
   await page.route(API + '/v1/status', route => route.fulfill({ json: status }));
   await page.goto('/?live=1');
   const es = lang === 'es';
-  await page.getByRole('navigation', { name: es ? 'Principal' : 'Main' }).getByRole('button', { name: es ? 'Ajustes' : 'Settings', exact: true }).click();
-  await page.locator('main').getByRole('button', { name: es ? 'Acerca de Dale! y sus fuentes' : 'About & sources', exact: true }).click();
-  const open = page.getByRole('button', { name: es ? 'Ver todo lo que guardamos' : 'See everything we record' });
-  await expect(open).toHaveAttribute('aria-expanded', 'false');
+  await page.getByRole('navigation', { name: es ? 'Principal' : 'Main' }).getByRole('button', { name: es ? 'Datos' : 'Stats', exact: true }).click();
+  const open = page.getByRole('button', { name: es ? 'Registro' : 'Recorded', exact: true });
+  await expect(open).toHaveAttribute('aria-pressed', 'false');
   expect(calls).toBe(0); // nothing is fetched until the rider asks
   await open.click();
-  await expect(open).toHaveAttribute('aria-expanded', 'true');
+  await expect(open).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('heading', { level: 1, name: es ? 'Todo lo que guardamos' : 'Everything we record', exact: true })).toBeVisible();
   const page_ = page.locator('.data-usage');
   await expect(page_.getByRole('row', { name: es ? /^Autobuses reportando.*512$/ : /^Buses reporting.*512$/ })).toBeVisible();
   // A feed that stopped saving 20 minutes ago keeps its own time and is not shown as "right now".
@@ -87,9 +87,8 @@ test('About & sources says it could not read the status when the Worker answer i
   await page.route(API + '/v1/collection', route => route.fulfill({ json: { collection: { rawArchive: { hoursUTC: [] } } } }));
   await page.route(API + '/v1/status', route => route.abort('failed'));
   await page.goto('/?live=1');
-  await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.locator('main').getByRole('button', { name: 'About & sources', exact: true }).click();
-  await page.getByRole('button', { name: 'See everything we record' }).click();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Stats', exact: true }).click();
+  await page.getByRole('button', { name: 'Recorded', exact: true }).click();
   await expect(page.getByText('Could not read the status.')).toBeVisible();
   // The five checks stay on screen and say they could not check, never a guess (CodeRabbit on #391).
   const checks = page.locator('.data-usage').getByRole('status');
@@ -114,8 +113,7 @@ for (const { name, phoneOff, savedAgo, light } of [
   }));
   await page.route(API + '/v1/status', route => route.fulfill({ json: status }));
   await page.goto('/?live=1');
-  await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.locator('main').getByRole('button', { name: 'About & sources', exact: true }).click();
-  await page.getByRole('button', { name: 'See everything we record' }).click();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Stats', exact: true }).click();
+  await page.getByRole('button', { name: 'Recorded', exact: true }).click();
   await expect(page.locator('.data-usage').getByRole('status').getByRole('listitem').filter({ hasText: 'Saving raw data' })).toHaveText(new RegExp(`${light}$`));
 });

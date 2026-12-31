@@ -201,17 +201,18 @@ export function ConnectionMap({ t, nj, ny, eastbound, county, bus, you }: { t: S
   </svg>;
 }
 
-export type Tab = 'dashboard' | 'schedules' | 'routes' | 'gates' | 'household';
+export type Tab = 'dashboard' | 'schedules' | 'routes' | 'gates' | 'stats' | 'household';
 const TAB_ICONS: Record<Tab, (active: boolean) => ReactNode> = {
   dashboard: active => <Icon className="icon-home"><path d="M4 10.4 12 3.8l8 6.6V20a1 1 0 0 1-1 1h-4.6v-6.2H9.6V21H5a1 1 0 0 1-1-1z" fill={active ? 'currentColor' : 'none'} /></Icon>,
   schedules: () => <Icon><circle cx="12" cy="12" r="8.8" /><path d="M12 7v5.2l3.4 2.1" /></Icon>,
   routes: () => <Icon><circle cx="6" cy="6" r="2.6" /><circle cx="18" cy="18" r="2.6" /><path d="M8.6 6h7.9a3 3 0 0 1 0 6h-9a3 3 0 0 0 0 6h7.9" /></Icon>,
   gates: () => <Icon><path d="M3 6.2h18v3.6a2.2 2.2 0 0 0 0 4.4v3.6H3v-3.6a2.2 2.2 0 0 0 0-4.4z" /><path d="m9.4 9.6-2.4 2.4 2.4 2.4M14.6 9.6l2.4 2.4-2.4 2.4" /></Icon>,
+  stats: () => <Icon><path d="M4 20.2h16M6.4 20v-6.4M12 20V4.6M17.6 20V9.8" strokeWidth="2.6" /></Icon>,
   // The tab is Settings, so it wears sliders, not the old people icon (owner, Dec 22).
   household: () => <Icon><path d="M3.5 6.5h9M17.5 6.5h3M3.5 12h3M11.5 12h9M3.5 17.5h9M17.5 17.5h3" /><circle cx="15" cy="6.5" r="2.4" /><circle cx="9" cy="12" r="2.4" /><circle cx="15" cy="17.5" r="2.4" /></Icon>,
 };
 /** One navigation for every style (owner, #101): fixed at the bottom, above the phone's home bar. */
-export function TabBar({ t, active, onTab }: { t: Strings; active: Tab | undefined; onTab: (tab: Tab) => void }) {
+export function TabBar({ t, active, stats, onTab }: { t: Strings; active: Tab | undefined; stats: boolean; onTab: (tab: Tab) => void }) {
   const bar = useRef<HTMLElement>(null);
   // Reserve the bar's real height, so page content and sticky buttons never hide behind it.
   useLayoutEffect(() => {
@@ -224,7 +225,7 @@ export function TabBar({ t, active, onTab }: { t: Strings; active: Tab | undefin
     if (observer) observer.observe(node); else window.addEventListener('resize', measure);
     return () => { observer?.disconnect(); window.removeEventListener('resize', measure); root.style.removeProperty('--tab-bar-height'); };
   }, []);
-  const tabs: Tab[] = ['dashboard', 'schedules', 'routes', 'gates', 'household'];
+  const tabs: Tab[] = ['dashboard', 'schedules', 'routes', 'gates', ...(stats ? ['stats' as const] : []), 'household'];
   return <nav ref={bar} className="tab-bar" aria-label={t.dash.tabs.label}>
     <ul>{tabs.map(tab => <li key={tab}>
       <button type="button" className="tab" data-tab={tab} aria-current={active === tab ? 'page' : undefined} onClick={() => onTab(tab)}>
@@ -232,4 +233,12 @@ export function TabBar({ t, active, onTab }: { t: Strings; active: Tab | undefin
       </button>
     </li>)}</ul>
   </nav>;
+}
+
+const DATA_PAGES = ['stats', 'recorded', 'data', 'storm'] as const;
+/** The four pages of numbers and saved readings, side by side behind the Stats tab. */
+export function DataTabs({ t, active, storm, onPick }: { t: Strings; storm: boolean; active: typeof DATA_PAGES[number]; onPick: (page: typeof DATA_PAGES[number]) => void }) {
+  return <div className="data-tabs-box"><nav className="travel-mode data-tabs" aria-label={t.dash.dataTabs.label}>
+    {DATA_PAGES.filter(page => storm || page !== 'storm').map(page => <button key={page} type="button" aria-pressed={active === page} onClick={() => onPick(page)}>{t.dash.dataTabs[page]}</button>)}
+  </nav></div>;
 }

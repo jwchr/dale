@@ -1,6 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 import { SAMPLE_AT, statsSample, trainStatsSample } from '../helpers/stats';
+import { dataStrings } from '../../src/ui/dataStrings';
 import { strings, type Lang } from '../../src/ui/i18n';
+import { stormStrings } from '../../src/ui/stormStrings';
 import { STATS_TRAINS_ACCEPT } from '../../src/domain/stats';
 
 const API = 'https://dale-live.test.workers.dev';
@@ -16,7 +18,7 @@ async function openHome(page: Page, lang: Lang, body: unknown, pinned = '2026-12
   await page.goto(`/?printed=1&now=${pinned}`);
   // Lay out with a wide font (Verdana on a Mac, DejaVu Sans on Linux CI), so a layout that only fits the narrow Mac font fails here too.
   await page.addStyleTag({ content: "body { font-family: Verdana, 'DejaVu Sans', sans-serif !important; }" });
-  const link = page.locator('footer.foot').getByRole('button', { name: t.stats.title, exact: true });
+  const link = page.getByRole('navigation', { name: t.dash.tabs.label }).getByRole('button', { name: t.dash.tabs.stats, exact: true });
   await expect(link).toBeVisible();
   expect(statsReads).toBe(0);
   return { link, stats: page.locator('main .stats'), reads: () => statsReads };
@@ -30,7 +32,8 @@ for (const lang of ['en', 'es'] as const) test(`opens Stats with one tap from th
   await expect(page.locator('main .stats')).toContainText(strings[lang].stats.nowTitle);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.getByRole('button', { name: strings[lang].back, exact: true }).click();
-  await expect(page.locator('footer.foot').getByRole('button', { name: strings[lang].stats.title, exact: true })).toBeVisible();
+  await expect(page.locator('.data-tabs')).toHaveCount(0);
+  await expect(link).not.toHaveAttribute('aria-current', 'page');
 });
 
 for (const lang of ['en', 'es'] as const) test(`shows live-shaped stats and source dates in ${lang} at 390 px`, async ({ page }, testInfo) => {
@@ -288,11 +291,11 @@ test('downloads Stats and the saved-data list only on opening, and a failed Stat
   expect(requested.length).toBeGreaterThan(0);
   expect(requested.filter(path => !/\/Stats-[^/]*\.js$/.test(path))).toEqual([]);
   await page.getByRole('button', { name: strings.en.back, exact: true }).click();
-  await page.locator('footer.foot').getByRole('button', { name: strings.en.aboutSources, exact: true }).click();
-  const data = page.getByRole('button', { name: strings.en.seeRecorded, exact: true });
+  await link.click();
+  const data = page.getByRole('button', { name: strings.en.dash.dataTabs.recorded, exact: true });
   await data.click();
   await expect.poll(() => requested.some(path => path.includes('/DataUsage-'))).toBe(true);
-  await expect(data).toHaveAttribute('aria-expanded', 'true');
+  await expect(data).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('before 5 AM the hour chart says when it starts instead of "Not available yet"', async ({ page }) => {
@@ -304,4 +307,27 @@ test('before 5 AM the hour chart says when it starts instead of "Not available y
   await link.click();
   await expect(stats.locator('.sm-section').filter({ hasText: 'Today by hour' })).toContainText('The hours start at 5 AM.');
   await expect(stats.locator('.sm-section').filter({ hasText: 'Today by hour' })).not.toContainText('Not available yet');
+});
+
+for (const lang of ['en', 'es'] as const) for (const [width, scale, rows] of [[320, 100, 2], [384, 100, 1], [390, 100, 1], [320, 200, 2], [390, 200, 2]] as const) test(`the four pages behind Stats stay easy to tap and their titles do not jump at ${width} px, ${scale}% text (${lang})`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 820 });
+  const { link } = await openHome(page, lang, statsSample());
+  await link.click();
+  await page.evaluate(s => { document.documentElement.style.fontSize = `${s}%`; }, scale);
+  const t = strings[lang], words = t.dash.dataTabs;
+  const pages = page.locator('.data-tabs button'), title = page.locator('main h1');
+  await expect(pages).toHaveText([words.stats, words.recorded, words.data, words.storm]);
+  const tops: number[] = [];
+  for (const [i, heading] of [t.stats.title, words.recordedTitle, dataStrings[lang].title, stormStrings[lang].title].entries()) {
+    await pages.nth(i).click();
+    await expect(pages.nth(i)).toHaveAttribute('aria-pressed', 'true');
+    await expect(title).toHaveText(heading);
+    tops.push((await title.boundingBox())!.y);
+    const nav = await page.locator('.data-tabs').evaluate(el => [el.scrollWidth, el.clientWidth]);
+    expect(nav[0], `${heading}: the page names fit`).toBeLessThanOrEqual(nav[1]!);
+  }
+  expect(Math.max(...tops) - Math.min(...tops), JSON.stringify(tops)).toBeLessThanOrEqual(1);
+  const boxes = await pages.evaluateAll(items => items.map(item => { const r = item.getBoundingClientRect(); return { top: Math.round(r.top), width: r.width, height: r.height, cut: item.scrollWidth > item.clientWidth }; }));
+  expect(new Set(boxes.map(box => box.top)).size).toBe(rows);
+  expect(boxes.every(box => box.width >= 44 && box.height >= 44 && !box.cut), JSON.stringify(boxes)).toBe(true);
 });

@@ -29,7 +29,7 @@ const body: LatestResponse = {
 test.use({ ...devices['Pixel 7'], viewport: { width: 390, height: 820 }, serviceWorkers: 'block' });
 
 for (const lang of ['en', 'es'] as const) {
-  test(`opens Storm center from home, reads and expands the reports in ${lang}`, async ({ page }) => {
+  test(`opens Storm center from the Stats tab, reads and expands the reports in ${lang}`, async ({ page }) => {
     const es = lang === 'es', title = es ? 'Centro de tormentas' : 'Storm center';
     let reads = 0;
     await page.addInitScript(lang => {
@@ -41,10 +41,10 @@ for (const lang of ['en', 'es'] as const) {
       return route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: body });
     });
     await page.goto(url);
-    const entry = page.getByRole('button', { name: title, exact: true });
+    await page.getByRole('navigation', { name: es ? 'Principal' : 'Main' }).getByRole('button', { name: es ? 'Datos' : 'Stats', exact: true }).click();
+    const entry = page.getByRole('button', { name: es ? 'Clima' : 'Storm', exact: true });
     await expect(entry).toBeVisible();
     expect(reads).toBe(0);
-    await expect(page.locator('footer.foot button').nth(1)).toHaveText(new RegExp('^' + title));
     expect((await entry.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     await entry.click();
 
@@ -86,7 +86,9 @@ for (const lang of ['en', 'es'] as const) {
     await expect(last).toBeHidden();
 
     await page.locator('header').getByRole('button', { name: strings[lang].back, exact: true }).click();
-    await expect(entry).toBeVisible();
+    // Back leaves all four pages at once: moving between them adds no steps.
+    await expect(page.locator('.data-tabs')).toHaveCount(0);
+    await expect(page.locator('.home-toolbar')).toBeVisible();
   });
 }
 
@@ -98,7 +100,8 @@ test('retries a failed request and identifies old readings without showing an al
     status, headers: { 'access-control-allow-origin': '*' }, json: status === 200 ? stale : { error: 'synthetic unavailable' },
   }));
   await page.goto(url);
-  await page.getByRole('button', { name: 'Storm center', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Stats', exact: true }).click();
+  await page.getByRole('button', { name: 'Storm', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Not available right now' })).toBeVisible();
   status = 200;
   await page.getByRole('button', { name: 'Retry', exact: true }).click();
