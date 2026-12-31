@@ -31,17 +31,18 @@ function join(name: string, mine: unknown[], came: unknown[]): unknown[] {
   return name === 'arriba.history.v1' ? [...added, ...mine] : [...mine, ...added];
 }
 
-/** Saves what the old address sent. True when all of it is safely here, and only then is the move done. */
-export function takeMoved(hash: string, store: Store): boolean {
+/** Saves what the old address sent. 'saved' when all of it is safely here, and only then is the move done; 'full' when the phone
+ * did not keep all of it; 'refused' when this is nothing Dale asked for. */
+export function takeMoved(hash: string, store: Store): 'saved' | 'full' | 'refused' {
   const move = readMove(store), dot = hash.indexOf('.');
-  if (move.done || !move.number || !hash.startsWith(MARK) || hash.slice(MARK.length, dot) !== move.number) return false;
+  if (move.done || !move.number || !hash.startsWith(MARK) || hash.slice(MARK.length, dot) !== move.number) return 'refused';
   let sent: Record<string, unknown>;
   try {
     const text = decodeURIComponent(hash.slice(dot + 1)), value: unknown = JSON.parse(text);
     // Twice the most it sends: writing the values as text adds a backslash to every quote.
-    if (text.length > 2 * MOST + 2000 || !value || typeof value !== 'object' || Array.isArray(value)) return false;
+    if (text.length > 2 * MOST + 2000 || !value || typeof value !== 'object' || Array.isArray(value)) return 'refused';
     sent = value as Record<string, unknown>;
-  } catch { return false; }
+  } catch { return 'refused'; }
   let safe = true;
   for (const name of LISTS) {
     const value = sent[name];
@@ -52,7 +53,7 @@ export function takeMoved(hash: string, store: Store): boolean {
     const value = sent[name];
     if (Object.hasOwn(sent, name) && typeof value === 'string' && store.getItem(name) === null && !keep(store, name, value)) safe = false;
   }
-  return safe && keep(store, STATE, '{"done":true}');
+  return safe && keep(store, STATE, '{"done":true}') ? 'saved' : 'full';
 }
 
 /** Whether a file at the other address answers well. A forward is no answer: with the old forward back on, the two would send a rider round in circles. */
@@ -78,11 +79,16 @@ export interface Page {
 export async function bringTrips(page: Page): Promise<boolean> {
   if (page.origin !== NEW || !page.store) return false;
   const { store } = page;
-  if (page.hash.startsWith(MARK)) { takeMoved(page.hash, store); page.clearHash(); return false; }
+  if (page.hash.startsWith(MARK)) {
+    // What the phone could not keep stays in the address, so the next load of this page tries once more.
+    if (takeMoved(page.hash, store) !== 'full') page.clearHash();
+    return false;
+  }
   const { done, tries = 0 } = readMove(store);
   if (done || tries >= TRIES || page.icon || page.hash) return false;
   await page.shown();
-  if (!(await page.answers(BRING, 4000))) return false;
+  // Another tab may have brought them in the meantime.
+  if (!(await page.answers(BRING, 4000)) || readMove(store).done) return false;
   const number = page.number();
   // Where nothing can be saved, nothing could be brought either, and it would ask for ever.
   if (!keep(store, STATE, JSON.stringify({ tries: tries + 1, number } satisfies Move))) return false;
@@ -93,9 +99,9 @@ export async function bringTrips(page: Page): Promise<boolean> {
 export async function moveOn(page: Page, untouched: () => boolean): Promise<void> {
   if (!page.sendOn || page.origin !== OLD || page.icon || page.hash || (page.search && page.search !== '?go=1')) return;
   await page.shown();
-  // A ride in progress stays where its lock and stop alerts are.
-  if ([LOCK_KEY, LIVE_LOCK_KEY].some(key => savedLockSessionId(page.store, Date.now(), key))) return;
-  if (await page.answers(`${NEW}/manifest.webmanifest`, 3000) && untouched()) page.go(`${NEW}/`);
+  // A ride in progress stays where its lock and stop alerts are, also one another tab starts while this one waits.
+  const riding = () => [LOCK_KEY, LIVE_LOCK_KEY].some(key => savedLockSessionId(page.store, Date.now(), key));
+  if (!riding() && await page.answers(`${NEW}/manifest.webmanifest`, 3000) && untouched() && !riding()) page.go(`${NEW}/`);
 }
 
 function thisPage(): Page {

@@ -33,7 +33,7 @@ describe('trips from the old address', () => {
     const saved = { [TRIPS]: text(trip('a', '50% & <b>é</b> "home" #1')), [SETTINGS]: '{"count":5}', 'arriba.backups.v1': text({ id: 'p1', plan: '167' }), [HISTORY]: text({ id: 'r1' }), 'dale.charge.v1': '{"limit":15}', 'arriba.penn-guide.v1': '{"walks":{"anderson":9}}' };
     const url = bring(saved), store = asked();
     expect(url.origin + url.pathname + url.search).toBe(`${NEW}/`);
-    expect(takeMoved(url.hash, store)).toBe(true);
+    expect(takeMoved(url.hash, store)).toBe('saved');
     expect(Object.fromEntries(store.items)).toEqual({ ...saved, [STATE]: '{"done":true}' });
   });
   it('leaves the sign-in, stop alerts, clock check, saved home and other apps behind', () => {
@@ -42,18 +42,18 @@ describe('trips from the old address', () => {
   });
   it('sends every trip and leaves a history too long behind', () => {
     const url = bring({ [HISTORY]: text('x'.repeat(200_000)), [TRIPS]: text(trip('a')) }), store = asked();
-    expect(takeMoved(url.hash, store)).toBe(true);
+    expect(takeMoved(url.hash, store)).toBe('saved');
     expect([...store.items.keys()].sort()).toEqual([TRIPS, STATE]);
   });
   it('takes the most the old address can send, quotes and all', () => {
     const long = text(trip('a', '"'.repeat(99_000))), store = asked();
     expect(long.length).toBeLessThan(200_000);
-    expect(takeMoved(bring({ [TRIPS]: long }).hash, store)).toBe(true);
+    expect(takeMoved(bring({ [TRIPS]: long }).hash, store)).toBe('saved');
     expect(store.getItem(TRIPS)).toBe(long);
   });
   it('join what was saved here between two tries, and change nothing of it', () => {
     const store = asked({ [TRIPS]: text(trip('b'), trip('c', 'mine')), [SETTINGS]: '{"count":3}', [HISTORY]: text({ id: 'new' }) });
-    expect(takeMoved(sent({ [TRIPS]: text(trip('a'), trip('c', 'old')), [SETTINGS]: '{"count":5}', [HISTORY]: text({ id: 'old' }, { session: 's', reportedAt: 1 }) }), store)).toBe(true);
+    expect(takeMoved(sent({ [TRIPS]: text(trip('a'), trip('c', 'old')), [SETTINGS]: '{"count":5}', [HISTORY]: text({ id: 'old' }, { session: 's', reportedAt: 1 }) }), store)).toBe('saved');
     expect(store.getItem(TRIPS)).toBe(text(trip('b'), trip('c', 'mine'), trip('a')));
     expect(store.getItem(SETTINGS)).toBe('{"count":3}');
     expect(store.getItem(HISTORY)).toBe(text({ id: 'old' }, { session: 's', reportedAt: 1 }, { id: 'new' }));
@@ -61,13 +61,13 @@ describe('trips from the old address', () => {
   it('replace nothing when the old address has none, or damaged ones', () => {
     for (const value of ['[]', '{"a":1}', 'null', '[broken']) {
       const store = asked({ [TRIPS]: text(trip('b')) });
-      expect(takeMoved(sent({ [TRIPS]: value }), store)).toBe(true);
+      expect(takeMoved(sent({ [TRIPS]: value }), store)).toBe('saved');
       expect(store.getItem(TRIPS)).toBe(text(trip('b')));
     }
   });
   it('replace a damaged list here', () => {
     const store = asked({ [TRIPS]: '{broken' });
-    expect(takeMoved(sent({ [TRIPS]: text(trip('a')) }), store)).toBe(true);
+    expect(takeMoved(sent({ [TRIPS]: text(trip('a')) }), store)).toBe('saved');
     expect(store.getItem(TRIPS)).toBe(text(trip('a')));
   });
   it.each([
@@ -77,25 +77,25 @@ describe('trips from the old address', () => {
     ['far too much', sent({ [TRIPS]: 'x'.repeat(500_000) })],
   ])('%s is ignored', (_, hash) => {
     const store = asked({ [TRIPS]: text(trip('b')) });
-    expect(takeMoved(hash, store)).toBe(false);
+    expect(takeMoved(hash, store)).toBe('refused');
     expect(store.getItem(TRIPS)).toBe(text(trip('b')));
     expect(done(store)).toBe(false);
   });
   it('are not taken when Dale never asked, or has them already', () => {
     for (const state of ['{}', '{"done":true}', 'broken', 'null']) {
       const store = memory({ [STATE]: state });
-      expect(takeMoved(sent({ [TRIPS]: text(trip('x')) }), store)).toBe(false);
+      expect(takeMoved(sent({ [TRIPS]: text(trip('x')) }), store)).toBe('refused');
       expect(store.getItem(TRIPS)).toBeNull();
     }
   });
   it('other names and values that are not text are left out', () => {
     const store = asked();
-    expect(takeMoved(sent({ 'dale.charge.key.v1': 'k', other: 'x', [SETTINGS]: 3, [TRIPS]: [trip('a')] }), store)).toBe(true);
+    expect(takeMoved(sent({ 'dale.charge.key.v1': 'k', other: 'x', [SETTINGS]: 3, [TRIPS]: [trip('a')] }), store)).toBe('saved');
     expect([...store.items.keys()]).toEqual([STATE]);
   });
   it('are asked for again when the phone would not keep one', () => {
     const items = asked(), store = { ...items, setItem: (name: string, value: string) => { if (name === TRIPS) throw new Error('full'); items.setItem(name, value); } };
-    expect(takeMoved(sent({ [TRIPS]: text(trip('a')) }), store)).toBe(false);
+    expect(takeMoved(sent({ [TRIPS]: text(trip('a')) }), store)).toBe('full');
     expect(done(items)).toBe(false);
   });
 });
@@ -136,6 +136,22 @@ describe('opening the new address', () => {
     expect(await bringTrips(one.page)).toBe(false);
     expect([one.went, one.cleared.mock.calls.length]).toEqual([[], 1]);
   });
+  it('keeps what came in the address while the phone cannot save it, for the next load', async () => {
+    let noRoom = true;
+    const store = asked(), tight = { ...store, setItem: (name: string, value: string) => { if (noRoom && name === TRIPS) throw new Error('full'); store.setItem(name, value); } };
+    const one = page({ store: tight, hash: sent({ [TRIPS]: text(trip('a')) }) });
+    await bringTrips(one.page);
+    expect(one.cleared).not.toHaveBeenCalled();
+    noRoom = false;
+    await bringTrips(one.page);
+    expect(one.cleared).toHaveBeenCalledOnce();
+    expect([store.getItem(TRIPS), done(store)]).toEqual([text(trip('a')), true]);
+  });
+  it('stays when another tab brought them while this one waited', async () => {
+    const store = memory(), one = page({ store, answers: async () => { store.setItem(STATE, '{"done":true}'); return true; } });
+    expect(await bringTrips(one.page)).toBe(false);
+    expect([one.went, done(store)]).toEqual([[], true]);
+  });
   it.each<[string, Partial<Page>]>([
     ['where nothing can be saved', { store: memory({}, () => true) }], ['with storage blocked', { store: undefined }], ['from an icon', { icon: true }],
     ['on the way back from the Charge sign-in', { hash: '#charge-code=x' }], ['at the old address', { origin: OLD }], ['on a laptop', { origin: 'http://localhost:5173' }],
@@ -160,6 +176,12 @@ describe('opening the old address', () => {
         expect(one.went.length).toBe(stays ? 0 : 1);
       }
     }
+  });
+  it('stays when another tab locks a ride while this one waits', async () => {
+    const store = memory(), ride = JSON.stringify({ v: 1, session: { id: 'r', phase: 'riding' }, dep: { arrivesEnd: Date.now() + 1_800_000 } });
+    const one = old({ store, answers: async () => { store.setItem('arriba.lock.v1', ride); return true; } });
+    await moveOn(one.page, () => true);
+    expect(one.went).toEqual([]);
   });
   it.each<[string, Partial<Page>, boolean]>([
     ['before the switch', { sendOn: false }, true], ['from an icon', { icon: true }, true], ['when the new address does not answer', { answers: async () => false }, true],
