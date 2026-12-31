@@ -7,6 +7,8 @@ import { readFileSync } from 'node:fs';
 import { beforeAll, expect, it } from 'vitest';
 // @ts-expect-error plain ESM script without type declarations
 import { buildRailSchedule, changedRailDates, readRailZip } from '../../scripts/build-rail-schedule.mjs';
+// @ts-expect-error plain ESM script without type declarations
+import { github, lookProblems, WORKFLOW } from '../../scripts/nightly-timetable.mjs';
 import { parseLiveGates } from '../../src/data/liveGates';
 import { confidenceKeyFor, confidenceQueryString } from '../../src/domain/arrivalConfidence';
 import { corridorLine, CORRIDOR_LINES } from '../../src/domain/corridor';
@@ -215,6 +217,12 @@ it('works out road times for "Get me to New York"', async () => {
   expect(stops[0]!.driveMeters).toBeGreaterThan(1_000);
   expect(stops[0]!.driveMeters).toBeLessThan(5_000);
   expect(stops[0]!.driveMin).toBeGreaterThan(0);
+});
+
+it('looked for a new bus timetable last night, and took it if there was one', async () => {
+  // GitHub gives anyone these runs, but few times an hour without a token.
+  const runs = await github({ token: process.env.GITHUB_TOKEN, repository: 'jwchr/dale' }).runs(WORKFLOW);
+  expect(lookProblems(runs, Date.now())).toEqual([]);
 });
 
 // One look of the server's 120 a day. TomTom draws its roads anew now and then, and a road it no longer reads as ours is left out.
