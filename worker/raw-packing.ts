@@ -127,9 +127,10 @@ export class RawPacking {
     if (this.packing) for (const row of this.sql.exec(`SELECT feed,quarter,COUNT(*) AS count,SUM(json_extract(manifest,'$.rawBytes')) AS rawBytes,
       SUM(json_extract(manifest,'$.gzipBytes')) AS gzipBytes,SUM(json_extract(manifest,'$.identical')) AS identical
       FROM dale_raw_packing WHERE piece=0 GROUP BY feed,quarter`).toArray()) {
-      const ledger = ledgers[rawHour(Number(row.quarter))];
-      if (ledger) sumRawCounts(ledger, String(row.feed) as RawFeed, { count: Number(row.count), rawBytes: Number(row.rawBytes),
-        gzipBytes: Number(row.gzipBytes), identical: Number(row.identical) });
+      const hour = rawHour(Number(row.quarter));
+      // A closed hour's counts are the saved ones, not a copy: never add to them.
+      if (this.mark(hour)?.closedAt == null) sumRawCounts(ledgers[hour]!, String(row.feed) as RawFeed, { count: Number(row.count),
+        rawBytes: Number(row.rawBytes), gzipBytes: Number(row.gzipBytes), identical: Number(row.identical) });
     }
     return Object.values(ledgers).sort((a, b) => a.hour < b.hour ? -1 : 1);
   }

@@ -2855,6 +2855,19 @@ describe('raw pack writer', () => {
     expect(h.raw.status().hoursUTC.map(({ hour }) => hour)).toEqual([rawHour(end)]);
   });
 
+  it('reads the list again and again without changing the finished hour, even with an answer still waiting for it', async () => {
+    const h = await harness({ packs: 'weather-poll' });
+    await h.raw.capture([weather(start)], start, []);
+    await h.raw.capture([], end + 2 * minute, []);
+    expect(h.packing!.mark(rawHour(start))?.closedAt).toBeTruthy();
+    const saved = structuredClone(h.state.lastHour);
+    expect(saved?.feeds['weather-poll']?.count).toBe(1);
+    h.db.prepare("INSERT INTO dale_raw_packing VALUES('weather-poll',?,?,'',0,x'00',?)")
+      .run(start - start % (15 * minute), start + 1, JSON.stringify({ rawBytes: 5, gzipBytes: 5 }));
+    for (let i = 0; i < 2; i++) expect(h.raw.status().hoursUTC).toEqual([saved]);
+    expect(h.state.lastHour).toEqual(saved);
+  });
+
   it.each([1, 2, 30])('restores %i written answers in DPK1 and the drill', async count => {
     const h = await harness({ packs: 'busdv-poll' });
     const answers = Array.from({ length: count }, (_, i) => bus(start + i * 1000, i));
