@@ -294,6 +294,10 @@ function parsedTripRefs(value: unknown, route = TRIP_STOPS_ROUTE): TripRef[] {
   return refs;
 }
 
+/** {"message":null,"DVTrip":null}: for a minute at 5:37 AM on Dec 31, 2026 every board came back like this. A terminal with no buses due has an empty list instead. */
+const noBoard = (parsed: unknown) => (Array.isArray(parsed) ? parsed : [parsed]).some(board => !!board && typeof board === 'object'
+  && Object.entries(board).some(([field, rows]) => /^dvtrip$/i.test(field) && rows === null));
+
 /** Read only successful getBusDV members of the bundle that is about to be archived. */
 const sightingKey = (row: BoardSighting) => JSON.stringify([row.stop, row.route, row.scheduledAt, row.bus]);
 type BoardEntry = Pick<Entry, 'method' | 'status' | 'stop' | 'receivedAt' | 'text'>;
@@ -318,6 +322,8 @@ function parsedBoardSightings<T extends BoardEntry>(entries: T[], parsedFor: (en
       let recognized = false;
       for (const [field, rows] of Object.entries(board)) {
         if (!/^dvtrip$/i.test(field)) continue;
+        // NJ Transit gave no board. That is its silence and not Dale's loss, so the terminal only goes on waiting for an answer.
+        if (rows === null) { recognized = true; complete = false; continue; }
         if (!Array.isArray(rows)) { gap(); continue; }
         recognized = true;
         count += rows.length;
@@ -706,6 +712,7 @@ export class BusDvArchive {
               entries.push(entry);
               if (r.method === 'getVehicleLocations' || (this.indexBoards && r.method === 'getBusDV')) parsedEntries.set(entry, parsed);
               if (r.method === 'getBusDV') this.queueTrips(parsedTripRefs(parsed), receivedAt);
+              if (r.method === 'getBusDV' && !plan.again?.includes(r.stop!) && r.stop !== 'PABT' && noBoard(parsed)) lost.push(r.stop!);
               if (r.method === 'getBusDV' && r.stop === 'PABT') {
                 const board = parsedPabtGateRows(parsed); if (board) this.pabtBoard = { at: receivedAt, ...board };
                 const rows = parsedBoardDvRows(parsed); if (rows) this.pabtDvRows = { at: receivedAt, rows };

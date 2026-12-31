@@ -1581,7 +1581,8 @@ describe('Ghost rollup round five', () => {
     expect([...available.keys()].some(key => key.includes('/busdv-poll/') && key.endsWith('.json.gz'))).toBe(true);
   });
 
-  it('one board with no answer is asked again and is not a gap in the count; the round goes on', async () => {
+  // The second is what NJ Transit sent for a minute at 5:37 AM on Dec 31, 2026.
+  it.each([['an error', () => new Response('', { status: 503 })], ['no board in it', () => Response.json({ message: null, DVTrip: null })]])('one board answered with %s is asked again and is not a gap in the count; the round goes on', async (_, silent) => {
     const ds = schedule(), { storage } = sqlite(), { bucket } = fakeR2(), busDv = newBusDvState(), nextStop = 'SYNTH_NEXT_BOARD';
     busDv.locations = [STOP, nextStop, 'SYNTH_LAST_BOARD'];
     busDv.pabtAskedAt = AT;
@@ -1594,7 +1595,7 @@ describe('Ghost rollup round five', () => {
     const fetchImpl = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
       if (String(url).endsWith('/getBusDV')) {
         boards.push(String((init?.body as FormData).get('stop')));
-        return boards.length === 1 ? new Response('', { status: 503 }) : Response.json({ DVTrip: [] });
+        return boards.length === 1 ? silent() : Response.json({ DVTrip: [] });
       }
       if (String(url).includes('/BUSDV2/')) return Response.json([]);
       const packet = bindings.transit_realtime.FeedMessage.encode({ header: { gtfsRealtimeVersion: '2.0', timestamp: now / 1000 } }).finish();
@@ -1604,12 +1605,13 @@ describe('Ghost rollup round five', () => {
     const feed = new Feed({ storage, blockConcurrencyWhile: fn => fn() }, { NJT_API_USERNAME: 'synthetic-user',
       NJT_API_PASSWORD: 'synthetic-password', HISTORY_COLLECTION: 'enabled', HISTORY_ARCHIVE: bucket, TRANSIT_TROUBLE: 'on',
       BUSDV_RAW: 'enabled', RAW_ARCHIVE: 'enabled', FEED: { idFromName: () => 'synthetic', get: () => feed } });
-    type SavedPoll = { busDv: BusDvState; ghostBoardHealth: { failures: [number, number][] }; feedFailures?: unknown };
+    type SavedPoll = { busDv: BusDvState; ghostBoardHealth: { failures: [number, number][]; ownAt?: number }; feedFailures?: unknown };
     await feed.alarm();
     const first = structuredClone((await storage.get<SavedPoll>('state-v1'))!);
     expect(boards).toEqual([STOP]);
     expect(first.busDv.boardsAgain).toEqual([STOP]);
     expect(first.ghostBoardHealth.failures).toEqual([]);
+    expect(first.ghostBoardHealth.ownAt).toBeUndefined();
     now += MINUTE;
     await feed.alarm();
     const second = (await storage.get<SavedPoll>('state-v1'))!;
@@ -1703,11 +1705,12 @@ describe('Ghost rollup round seven', () => {
     expect(h.available.has(rollupKey(rollupDate))).toBe(false);
   });
 
-  it('CR7-2 flags an unrecognized board envelope and accepts an explicitly empty board', () => {
-    for (const [body, gap] of [[{ status: 'ok' }, true], [{ DVTrip: null }, true], [{ DVTrip: [] }, false]] as const) {
-      const noteGap = vi.fn();
-      expect(busDvBoardSightings([{ method: 'getBusDV', status: 'ok', receivedAt: AT, stop: STOP, text: JSON.stringify(body) }], noteGap)).toEqual([]);
+  it('CR7-2 flags an unrecognized board envelope, accepts an explicitly empty board, and waits on when NJ Transit gives none', () => {
+    for (const [body, gap, answered] of [[{ status: 'ok' }, true, false], [{ DVTrip: 'x' }, true, false], [{ DVTrip: null }, false, false], [{ DVTrip: [] }, false, true]] as const) {
+      const noteGap = vi.fn(), sampled = vi.fn();
+      expect(busDvBoardSightings([{ method: 'getBusDV', status: 'ok', receivedAt: AT, stop: STOP, text: JSON.stringify(body) }], noteGap, sampled)).toEqual([]);
       expect(noteGap.mock.calls.length > 0).toBe(gap);
+      expect(sampled.mock.calls.length > 0).toBe(answered);
     }
   });
 
