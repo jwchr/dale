@@ -1,6 +1,6 @@
 import { layers, namedFlavor } from '@protomaps/basemaps';
 import type { Feature, FeatureCollection, Point, Polygon } from 'geojson';
-import { addProtocol, LngLat, Map as MapLibreMap, NavigationControl, type ExpressionSpecification, type GeoJSONSource, type LayerSpecification, type LngLatBoundsLike } from 'maplibre-gl';
+import { addProtocol, LngLat, Map as MapLibreMap, NavigationControl, type ExpressionSpecification, type GeoJSONSource, type LayerSpecification } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { liveNow } from '../data/appClock';
@@ -13,6 +13,7 @@ import { inkOn, railLineByCode } from '../domain/railLines';
 import { formatTime12 } from '../domain/time';
 import type { Dataset } from '../domain/types';
 import type { EarthScene } from '../earth/earthScene';
+import { AREA_LAYERS, areaFilter, areaView, BORDER_LAYERS, bordersSource, type Area } from './liveMapBorders';
 import type { Lang } from './i18n';
 import { liveMapStrings } from './liveMapStrings';
 import { BUILDINGS, BUILDINGS_UNDER_PHOTO, CLOSE_ZOOM, drawSign, enlarged, loadPhoto, photoAt, photoSource, REAL_SIZE, signImage, signLayer, withPhoto } from './liveMapUpClose';
@@ -29,12 +30,11 @@ import './liveMap.css';
 addProtocol('njphoto', (request, controller) => loadPhoto(request.url, controller.signal));
 
 const PITCH = 58;
-const BERGEN = { center: [-74.05, 40.89] as [number, number], zoom: 10.6, pitch: PITCH };
-const NORTH_NJ: LngLatBoundsLike = [[-75.22, 40.48], [-73.89, 41.38]];
-const ALL_NJ: LngLatBoundsLike = [[-75.57, 38.92], [-73.89, 41.37]];
 const FOLLOW_ZOOM = 19;
 const FOLLOW_PITCH = 60;
 const MAX_ZOOM = 19.5;
+/** Bergen County just fits a small phone's width here, and its buses should have their numbers. */
+const NUMBERS_ZOOM = 9;
 /** From this zoom in a vehicle is drawn on the map's nearest street or track: further out the difference is a few pixels. */
 const STREET_ZOOM = 15;
 const STREETS_EVERY_MS = 1000;
@@ -58,8 +58,7 @@ function vehicleColor(kind: FleetVehicle2['kind'], route: string) {
   if (kind === 'train') return railLineByCode(route)?.color ?? '#59616d';
   return kind === 'lightrail' ? RAIL_COLOR : routeColor(route);
 }
-const AREAS = ['bergen', 'north', 'nj'] as const;
-type Area = typeof AREAS[number];
+const AREAS = ['bergen', 'north', 'nj'] as const satisfies Area[];
 /** The phone's reduce-motion setting stills the camera's swings. The vehicles drive on: where a bus is now is what this map is for (D139). */
 const MOTION_QUERY = '(prefers-reduced-motion: reduce)';
 const DRAW_INTERVAL_MS = 50;
@@ -167,7 +166,7 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
     try {
       m = new MapLibreMap({
         container: mapElement.current,
-        ...BERGEN,
+        ...areaView('bergen', bottom.current?.offsetHeight),
         minZoom: 5, maxZoom: MAX_ZOOM, maxPitch: 78, dragRotate: false, touchPitch: false, renderWorldCopies: false,
         // Clamp the center, so even a wide, short window can show the whole state.
         transformConstrain: (center, zoom) => ({ center: new LngLat(
@@ -185,8 +184,9 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
             fleet: { type: 'geojson', data: vehicleData([]), maxzoom: 12 },
             boxes: { type: 'geojson', data: boxData([], new Map(), 0) },
             photo: photoSource,
+            borders: bordersSource,
           },
-          layers: [...overview, ...statewide, ...withPhoto(detail), STREETS_LAYER, {
+          layers: [...overview, ...statewide, ...withPhoto(detail), ...BORDER_LAYERS, STREETS_LAYER, {
             // Standing buildings in the map's own stone color (heights from the map file; none on record = one low storey).
             id: 'buildings-3d', type: 'fill-extrusion', source: 'protomaps', 'source-layer': 'buildings', minzoom: 12,
             paint: {
@@ -202,16 +202,16 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
             id: 'fleet-boxes', type: 'fill-extrusion', source: 'boxes', minzoom: CLOSE_ZOOM, filter: ['has', 'height'],
             paint: { 'fill-extrusion-color': ['get', 'color'], 'fill-extrusion-base': ['get', 'base'], 'fill-extrusion-height': ['get', 'height'] },
           }, {
-            // The route badge: a plain colored dot from far away, a numbered badge from the county view in, a sign over the vehicle up close.
+            // The route badge: a plain colored dot from far away, a numbered badge from the whole of Bergen in, a sign over the vehicle up close.
             id: 'fleet-dots', type: 'circle', source: 'fleet', maxzoom: CLOSE_ZOOM,
-            paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, 2.5, 9.5, 4,
-              10.4, ['case', trainBadge, 19, 10], 16, ['case', trainBadge, 24, 13]],
+            paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, 2.5, NUMBERS_ZOOM - 0.3, 4,
+              NUMBERS_ZOOM, ['case', trainBadge, 15, 8], 10.4, ['case', trainBadge, 19, 10], 16, ['case', trainBadge, 24, 13]],
               'circle-color': ['get', 'color'], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1.5 },
           }, {
-            id: 'fleet-routes', type: 'symbol', source: 'fleet', minzoom: 10.4, maxzoom: CLOSE_ZOOM,
+            id: 'fleet-routes', type: 'symbol', source: 'fleet', minzoom: NUMBERS_ZOOM, maxzoom: CLOSE_ZOOM,
             layout: { 'text-field': ['get', 'route'], 'text-font': ['Noto Sans Medium'], 'text-allow-overlap': true, 'text-ignore-placement': true,
               // A five-letter line code (MNBNP) is set smaller so it stays inside its badge.
-              'text-size': ['interpolate', ['linear'], ['zoom'], 10.4, ['case', ['>=', ['length', ['get', 'route']], 5], 8, 9], 16, ['case', ['>=', ['length', ['get', 'route']], 5], 10.5, 12]] },
+              'text-size': ['interpolate', ['linear'], ['zoom'], NUMBERS_ZOOM, ['case', ['>=', ['length', ['get', 'route']], 5], 7, 8], 10.4, ['case', ['>=', ['length', ['get', 'route']], 5], 8, 9], 16, ['case', ['>=', ['length', ['get', 'route']], 5], 10.5, 12]] },
             paint: { 'text-color': ['get', 'ink'] },
           }, signLayer],
         },
@@ -457,9 +457,9 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
     const duration = reduced ? 0 : 650;
     setPick(undefined);
     m.setPadding(NO_PADDING);
-    if (next === 'bergen') m.flyTo({ ...BERGEN, bearing: 0, duration });
-    // The top and bottom of the map lie under the logo and the buttons.
-    else m.fitBounds(next === 'north' ? NORTH_NJ : ALL_NJ, { padding: { top: 70, bottom: 130, left: 22, right: 22 }, duration, bearing: 0, pitch: next === 'north' ? 45 : 30 });
+    for (const layer of AREA_LAYERS) if (m.getLayer(layer)) m.setFilter(layer, areaFilter(layer, next));
+    const { bounds, fitBoundsOptions } = areaView(next, bottom.current?.offsetHeight);
+    m.fitBounds(bounds, { ...fitBoundsOptions, duration, bearing: 0 });
   }
 
   function stopFollowing() {
