@@ -1,5 +1,5 @@
-import { afterEach, expect, it, vi } from 'vitest';
-import { askChargers, drivesTo } from '../../src/charge/chargeData';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { askChargers, drivesTo, openRoads } from '../../src/charge/chargeData';
 import { costNow, easternClock, HACKENSACK, listed } from '../../src/charge/chargeList';
 import { backFromSignIn, takeCode } from '../../src/charge/backFromSignIn';
 import { beGuest, dropLeftover, finishSignIn, forgetKey, leftovers, readForm, sendChange, signInPage, signOut, typedPrice, who, type FormText, type Row } from '../../src/charge/yourPrices';
@@ -73,15 +73,73 @@ it('asks Dale for one place, and tells too often apart from no answer', async ()
 it('measures drives on the phone first and asks the server only for the rest, anywhere in the four states', async () => {
   const rows = [charger(1), charger(2, { lat: 41.76, lon: -72.67 }), charger(3, { lat: 42.89, lon: -78.88 })], hartford = { lat: 41.763, lon: -72.674 };
   const server = vi.fn(async () => ({ state: 'complete' as const, answer: { askedAt: 1, stops: [{ id: '0', driveMin: 9, driveMeters: 16093.44, driveMiles: 10, walkMin: null }] } }));
-  const drives = await drivesTo('https://dale.test', hartford, rows, signal, now, async () => [2.5, undefined, undefined], server);
+  const soFar = vi.fn(() => expect(server).not.toHaveBeenCalled());
+  const drives = await drivesTo('https://dale.test', hartford, rows, signal, now, async () => [2.5, undefined, undefined], soFar, server);
   expect([...drives]).toEqual([['made-up-1', 2.5], ['made-up-2', 10]]);
+  // The phone's own show before the server is asked, which takes it seconds.
+  expect(soFar.mock.calls).toEqual([[new Map([['made-up-1', 2.5]])]]);
   // Short ids, no walking times (they make the answer about 9 seconds slower), and nothing is kept on the phone.
   expect(server.mock.calls).toMatchObject([[{ origin: hartford, stops: [{ id: '0', lat: 41.76 }, { id: '1', lat: 42.89 }], home: false, walk: false, store: undefined }]]);
 });
 
 it('keeps the drives it has when the road service fails', async () => {
   const down = async () => { throw new Error('down'); };
-  expect([...await drivesTo('https://dale.test', HACKENSACK, [charger(1), charger(2)], signal, now, async () => [2.5], down)]).toEqual([['made-up-1', 2.5]]);
+  expect([...await drivesTo('https://dale.test', HACKENSACK, [charger(1), charger(2)], signal, now, async () => [2.5], undefined, down)]).toEqual([['made-up-1', 2.5]]);
+});
+
+it('says nothing early when the phone knows every drive', async () => {
+  const soFar = vi.fn(), server = vi.fn();
+  expect([...await drivesTo('https://dale.test', HACKENSACK, [charger(1)], signal, now, async () => [2.5], soFar, server)]).toEqual([['made-up-1', 2.5]]);
+  expect(soFar).not.toHaveBeenCalled(); expect(server).not.toHaveBeenCalled();
+});
+
+it('keeps a place by its price while its drive is measured, and only a known drive can be too long', () => {
+  const rows = [charger(1, { price: 0.1 }), charger(2, { price: 0.5 }), charger(3, { price: 0.4 })], drives = new Map([['made-up-2', 3], ['made-up-3', 16]]);
+  const seen = (order: 'cheapest' | 'nearest') => listed(rows, drives, { miles: 10, order }, now, {}, {}, false, true).map(({ row, miles }) => [row.id.slice(8), miles]);
+  expect(seen('cheapest')).toEqual([['1', undefined], ['2', 3]]);
+  expect(seen('nearest')).toEqual([['2', 3], ['1', undefined]]);
+});
+
+describe('the road map the tab keeps open', () => {
+  const pretend = () => ({ postMessage: vi.fn(), terminate: vi.fn(), onmessage: null as ((e: MessageEvent) => void) | null, onerror: null as (() => void) | null, onmessageerror: null });
+  const say = (worker: ReturnType<typeof pretend>, data: unknown) => worker.onmessage!({ data } as MessageEvent);
+  beforeEach(() => vi.stubGlobal('location', { href: 'https://example.test/dale/' }));
+  it('loads once, before any list is in, and answers list after list in miles', async () => {
+    const worker = pretend(), make = vi.fn(() => worker as never), roads = openRoads(make);
+    expect(worker.postMessage.mock.calls).toEqual([[{ type: 'load', url: expect.stringMatching(/\/data\/roads-wide\.dat\?v=/) }]]);
+    const first = roads.miles(HACKENSACK, [HACKENSACK, HACKENSACK], signal), second = roads.miles(HACKENSACK, [HACKENSACK], signal);
+    expect(worker.postMessage.mock.calls.slice(1).map(([{ type, id, opts }]) => [type, id, opts])).toEqual([['drive', 1, { reachM: 600, maxSeconds: 5400 }], ['drive', 2, { reachM: 600, maxSeconds: 5400 }]]);
+    say(worker, { type: 'drive', id: 2, result: { state: 'outside' } });
+    say(worker, { type: 'drive', id: 1, result: { state: 'ready', mapDate: '', drives: [{ seconds: 60, metres: 1609.344 }, undefined] } });
+    expect(await first).toEqual([1, undefined]); expect(await second).toEqual([]);
+    expect(make).toHaveBeenCalledTimes(1);
+    roads.close();
+    expect(worker.terminate).toHaveBeenCalledTimes(1);
+  });
+  it('gives nothing when the map fails, and asks for it again with the next list', async () => {
+    const made: ReturnType<typeof pretend>[] = [], roads = openRoads(() => { made.push(pretend()); return made.at(-1) as never; });
+    const first = roads.miles(HACKENSACK, [HACKENSACK], signal);
+    say(made[0]!, { type: 'failed' });
+    expect(await first).toEqual([]);
+    void roads.miles(HACKENSACK, [HACKENSACK], signal);
+    expect(made).toHaveLength(2);
+    expect(made[1]!.postMessage).toHaveBeenCalledTimes(2);
+    roads.close();
+    expect(await openRoads(() => { throw new Error('no workers'); }).miles(HACKENSACK, [HACKENSACK], AbortSignal.timeout(10))).toEqual([]);
+  });
+  it('stops waiting after five seconds, or when the tab closes, and a late map still serves the next list', async () => {
+    vi.useFakeTimers();
+    try {
+      const worker = pretend(), roads = openRoads(() => worker as never), stop = new AbortController();
+      const slow = roads.miles(HACKENSACK, [HACKENSACK], signal);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await slow).toEqual([]);
+      expect(worker.terminate).not.toHaveBeenCalled();
+      const left = roads.miles(HACKENSACK, [HACKENSACK], stop.signal);
+      stop.abort();
+      expect(await left).toEqual([]);
+    } finally { vi.useRealTimers(); }
+  });
 });
 
 const DAY = 86_400_000;

@@ -1,7 +1,7 @@
 import { gunzipSync } from 'node:zlib';
 import { expect, it } from 'vitest';
 // @ts-expect-error plain ESM script without type declarations
-import { buildRoads } from '../../scripts/build-roads.mjs';
+import { buildRoads, mainRoadsBeyond } from '../../scripts/build-roads.mjs';
 import { driveFrom, parseRoads } from '../../src/domain/roads';
 
 const osmBase = '2026-12-26T00:00:00Z';
@@ -156,4 +156,12 @@ it('refuses partial or unusable input', () => {
   expect(() => buildRoads({ ...osm(), remark: 'timed out' }, box)).toThrow('incomplete Overpass');
   expect(() => buildRoads(osm(node(1, 0), way(1, [1, 2])), box)).toThrow('missing a way node');
   expect(() => buildRoads(osm(node(1, 0), node(2, 300), way(1, [1, 2], { oneway: 'yes' })), box)).toThrow('No connected roads');
+});
+
+it('keeps every street inside the box and only through roads beyond it', () => {
+  const inside = [40.899, -74.001, 40.901, -73.999];
+  const kept = mainRoadsBeyond(osm(node(1, 0), node(2, 500), node(3, 1000), node(4, 1500), node(5, 2000),
+    way(1, [1, 2]), way(2, [2, 3]), way(3, [2, 4], { highway: 'tertiary' }), way(4, [4, 5], { highway: 'unclassified' }), relation(9, { restriction: 'no_left_turn' })), inside);
+  expect(kept.osm3s.timestamp_osm_base).toBe(osmBase);
+  expect(kept.elements.map(({ type, id }: { type: string; id: number }) => `${type} ${id}`)).toEqual(['node 1', 'node 2', 'node 4', 'way 1', 'way 3', 'relation 9']);
 });

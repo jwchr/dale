@@ -368,3 +368,28 @@ it('routes among a dozen public road points in the supplied file and prints Node
   }
   process.stdout.write(`Real roads: parse and index ${parseMs.toFixed(1)} ms, 12 one-to-many runs ${Math.min(...timings).toFixed(1)}–${Math.max(...timings).toFixed(1)} ms (150 ms target)\n`);
 });
+
+it('takes a place off the roads to the nearest one within reach, and counts the way to it', () => {
+  const roads = graph([[0, 0], [1000, 0]], [[[0, 1]]]);
+  const [near, far, beyond] = [point(500, 100), point(500, 390), point(500, 450)];
+  expect(driveFrom(roads, point(0, 0), [near])).toEqual([undefined]);
+  const drives = driveFrom(roads, point(0, 0), [near, far, beyond], { reachM: 400 });
+  metres(drives[0]?.metres, 500 + 130);
+  metres(drives[1]?.metres, 500 + 507);
+  expect(drives[2]).toBeUndefined();
+  // The same from a start in a lot; a place on a road is not changed.
+  metres(driveFrom(roads, near, [point(1000, 0)], { reachM: 400 })[0]?.metres, 130 + 500);
+  expect(driveFrom(roads, point(0, 0), [point(900, 0)], { reachM: 400 })).toEqual(driveFrom(roads, point(0, 0), [point(900, 0)]));
+});
+
+it('knows the drives of the Charge tab from town centers across North Jersey, in the wider file', () => {
+  const compressed = readFileSync(new URL('../../public/data/roads-wide.dat', import.meta.url)), roads = parseRoads(buffer(gunzipSync(compressed)));
+  expect(compressed.byteLength).toBeLessThanOrEqual(1_500_000);
+  expect(roads.header).toMatchObject({ v: 1, model: 1, box: [40.45, -74.8, 41.36, -73.9] });
+  expect(roads.header.counts.edges).toBeLessThan(150_000); // more takes an older phone too much memory
+  const [hackensack, wayne, mahwah, morristown] = [[40.8859, -74.0435], [40.9254, -74.2765], [41.0887, -74.1435], [40.7968, -74.4815]].map(([lat, lon]) => ({ lat: lat!, lon: lon! }));
+  const miles = (from: typeof hackensack, to: typeof hackensack) => driveFrom(roads, from!, [to], { reachM: 600, maxSeconds: 5400 })[0]!.metres / 1609.344;
+  // TomTom's fastest drives between the same town centers, Dec 30, 2026: 34.4 and 16.4 miles.
+  expect(Math.abs(miles(mahwah, morristown) - 34.4)).toBeLessThan(1);
+  expect(Math.abs(miles(hackensack, wayne) - 16.4)).toBeLessThan(1);
+});

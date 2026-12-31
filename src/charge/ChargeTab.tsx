@@ -5,7 +5,7 @@ import { formatTime12 } from '../domain/time';
 import type { Lang } from '../ui/i18n';
 import { usePhoneFix } from '../ui/usePhoneFix';
 import { hasCode, takeCode } from './backFromSignIn';
-import { askChargers, drivesTo } from './chargeData';
+import { askChargers, drivesTo, openRoads, type Roads } from './chargeData';
 import { easternClock, HACKENSACK, listed, type Listed, type Spot } from './chargeList';
 import { chargeStrings as s } from './chargeStrings';
 import { PriceForm } from './PriceForm';
@@ -14,6 +14,8 @@ import './charge.css';
 
 const KEPT = 'dale.charge.v1', LIMITS = [5, 10, 15, 25], PAGE = 20;
 const HOUR = 3_600_000, AWAY = 120_000, PATIENCE = 8_000;
+/** The list waits this long for its miles, so that it needn't move once shown; after that it shows, and they fill in. */
+const SOON = 700;
 /** Moving less than this on the way back to the page changes nothing; a tap on Use my location counts any real move. */
 const MOVED_M = 300, TAPPED_M = 30;
 
@@ -67,15 +69,16 @@ function useStart(now: number) {
 type Memory = { from: string; drives: Map<string, number>; answers: Map<string, Asked> };
 /** `asked` is when the question left, to tell whether a change made here is in the answer. */
 type Asked = { asked: number; answer: ChargerAnswer };
-type Found = Asked & { drives: ReadonlyMap<string, number> };
+type Found = Asked & { drives: ReadonlyMap<string, number>; /** Drives are still on their way. */ measuring: boolean };
 
-/** The stations for one question, with the drives. The last list stays, out of reach, until the next one is whole. */
+/** The stations for one question, with the drives. The last list stays, out of reach, until the next one is in. */
 function useChargers(api: string, start: Spot | undefined, { miles, noNyc, order }: Settings, now: number, key: string | undefined) {
   const [found, setFound] = useState<Found>(), [trouble, setTrouble] = useState<'failed' | 'busy'>(), [ready, setReady] = useState(''), [again, setAgain] = useState(0);
   const query = start && chargerQuery({ ...start, miles, leaveOutNyc: noNyc, order, key }), hour = Math.floor(now / HOUR);
   const question = query ? JSON.stringify([query, hour]) : '', latest = useRef({ query, now });
   latest.current = { query, now };
-  const saved = useRef<Memory>(undefined), lastAsked = useRef(0);
+  const saved = useRef<Memory>(undefined), lastAsked = useRef(0), roads = useRef<Roads>(undefined);
+  useEffect(() => { const open = roads.current = openRoads(); return () => { roads.current = undefined; open.close(); }; }, []);
   useEffect(() => {
     const { query, now } = latest.current;
     if (!query) return;
@@ -89,14 +92,19 @@ function useChargers(api: string, start: Spot | undefined, { miles, noNyc, order
       if (!got || got === 'busy') { setTrouble(got ?? 'failed'); setReady(question); return; }
       const known = 'answer' in got ? got : { asked, answer: got }, { answer } = known;
       // The key stopped working: its question comes back, so there is nothing to measure or keep.
-      if (query.key && !answer.signedIn) { setFound({ ...known, drives: new Map() }); setTrouble(undefined); setReady(question); return; }
+      if (query.key && !answer.signedIn) { setFound({ ...known, drives: new Map(), measuring: false }); setTrouble(undefined); setReady(question); return; }
       memory.answers.set(question, known);
       const missing = answer.rows.filter(row => !memory.drives.has(row.id));
-      if (missing.length) for (const [id, drive] of await drivesTo(api, { lat, lon }, missing, stop.signal, now)) memory.drives.set(id, drive);
-      if (stop.signal.aborted) return;
-      setFound({ ...known, drives: new Map(memory.drives) });
-      setTrouble(undefined);
-      setReady(question);
+      const show = (more: ReadonlyMap<string, number>, measuring: boolean) => {
+        clearTimeout(soon);
+        for (const [id, drive] of more) memory.drives.set(id, drive);
+        if (stop.signal.aborted) return;
+        setFound({ ...known, drives: new Map(memory.drives), measuring });
+        setTrouble(undefined);
+        setReady(question);
+      };
+      const soon = missing.length ? setTimeout(show, SOON, new Map(), true) : undefined;
+      show(missing.length ? await drivesTo(api, { lat, lon }, missing, stop.signal, now, roads.current?.miles ?? (async () => []), more => show(more, true)) : new Map(), false);
     })();
     return () => stop.abort();
   }, [api, question, again]);
@@ -121,7 +129,7 @@ function TakenOff({ place, back }: { place: string; back: () => Promise<string |
 }
 
 /** `edit` only for someone signed in. */
-function Station({ item: { row, cost, miles }, logo, edit }: { item: Listed; logo?: string; edit?: { yours?: SeenPrice; save: (price: Typed | undefined) => Promise<string | undefined>; takeOff: () => Promise<string | undefined> } }) {
+function Station({ item: { row, cost, miles }, measuring, logo, edit }: { item: Listed; measuring: boolean; logo?: string; edit?: { yours?: SeenPrice; save: (price: Typed | undefined) => Promise<string | undefined>; takeOff: () => Promise<string | undefined> } }) {
   const [said, setSaid] = useState('');
   const address = [row.street, row.city].filter(Boolean).join(', '), page = pricePage(row);
   const live = page && <a className="charge-pill" href={page} target="_blank" rel="noreferrer" aria-label={s.liveAt(row.company)}>{s.live}</a>;
@@ -135,7 +143,7 @@ function Station({ item: { row, cost, miles }, logo, edit }: { item: Listed; log
     <details>
       <summary>
         <span className="charge-cost"><strong data-none={cost.rank === Infinity && !cost.unit} data-old={cost.aged}>{cost.big}</strong>{cost.unit}</span>{' '}
-        {miles === undefined ? <span>{s.noMiles}</span> : <b>{miles.toFixed(1)} {s.roadMiles}</b>}{' '}
+        {miles === undefined ? measuring ? <span><span aria-hidden="true">{s.soon}</span><span className="sr-only">{s.soonSaid}</span></span> : <span>{s.noMiles}</span> : <b>{miles.toFixed(1)} {s.roadMiles}</b>}{' '}
         <span className="charge-open">{s.details}</span>{' '}
         <span className="charge-note">{[s.chargers(row.stalls), row.kw && s.power(row.kw)].filter(Boolean).join(' / ')}{cost.updated && ' / '}<span className="charge-updated" data-old={cost.aged}>{cost.updated}</span></span>
       </summary>
@@ -264,7 +272,7 @@ function Chargers({ api, now, memberKey, leave, ended }: { api: string; now: num
   // A price just saved changes its card and not the order, which follows with the next list.
   const placed = useMemo(() => ({ yours, off }), [found, miles, order]);
   // One just marked as not available leaves a line with Put back in its place until then.
-  const list = useMemo(() => found && listed(found.answer.rows.filter(({ id }) => !(off[id] && placed.off[id])), found.drives, { miles, order }, now, yours, placed.yours, account), [found, miles, order, clock, yours, off, placed, account]);
+  const list = useMemo(() => found && listed(found.answer.rows.filter(({ id }) => !(off[id] && placed.off[id])), found.drives, { miles, order }, now, yours, placed.yours, account, found.measuring), [found, miles, order, clock, yours, off, placed, account]);
   const left = list?.filter(({ row }) => !off[row.id]).length ?? 0;
   const status = !start ? s.finding : waiting ? s.measuring : trouble ? undefined : list && (left ? s.found(left) : s.none(miles, miles === LIMITS.at(-1), noNyc));
   return <>
@@ -293,10 +301,10 @@ function Chargers({ api, now, memberKey, leave, ended }: { api: string; now: num
     <p className={!status || (start && !waiting && list?.length) ? 'sr-only' : 'dash-panel charge-said'} role="status">{status}</p>
     {trouble && <div className="dash-panel charge-trouble" role="status"><p>{trouble === 'busy' ? s.busy : s.failed}</p><button type="button" onClick={retry}>{s.retry}</button></div>}
     {list && !trouble && <>
-      {!waiting && list.some(item => item.miles === undefined) && <div className="dash-panel charge-trouble" role="status"><p>{s.someMissing}</p><button type="button" onClick={retry}>{s.retry}</button></div>}
+      {!waiting && !found!.measuring && list.some(item => item.miles === undefined) && <div className="dash-panel charge-trouble" role="status"><p>{s.someMissing}</p><button type="button" onClick={retry}>{s.retry}</button></div>}
       <ul className="charge-list" role="list" inert={waiting}>{list.slice(0, shown).map(item => off[item.row.id]
         ? <TakenOff key={item.row.id} place={off[item.row.id]!} back={() => mark(item.row.id, undefined)} />
-        : <Station key={item.row.id} item={item} logo={logos.get(item.row.company)} edit={memberKey ? { yours: yours[item.row.id], save: price => save(item.row.id, price), takeOff: () => mark(item.row.id, nameOf(item.row)) } : undefined} />)}</ul>
+        : <Station key={item.row.id} item={item} measuring={found!.measuring} logo={logos.get(item.row.company)} edit={memberKey ? { yours: yours[item.row.id], save: price => save(item.row.id, price), takeOff: () => mark(item.row.id, nameOf(item.row)) } : undefined} />)}</ul>
       {list.length > shown && !waiting && <button type="button" className="charge-more" onClick={() => setShown(shown + PAGE)}>{s.more}</button>}
       <p className="dash-panel charge-credits">{s.about}{s.read(formatTime12(found!.answer.at, 'America/New_York'))}<a href="https://dcfctracker.com" target="_blank" rel="noreferrer">DCFC Tracker</a>. {s.drives}<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">{s.osm}</a>{s.by}<a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noreferrer">FOSSGIS</a>. <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noreferrer">{s.fix}</a>. {s.logos}</p>
     </>}

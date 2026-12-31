@@ -10,7 +10,7 @@ export const chargeStrings = {
   units: { kWh: '/kWh', hour: '/hour', min: '/min', flat: ' flat' }, unitNames: { kWh: 'kWh', hour: 'hour', min: 'minute', flat: 'flat' },
   updated: (day: string, typed = false) => `Updated ${day}${typed ? ' (manual)' : ''}`, freeOther: '; free other times',
   electricity: 'Electricity', connection: 'Connection fee', session: 'Session fee', other: 'Other', noneListed: 'None listed', noFee: 'None', timeFees: 'Time fees possible', mayApply: 'Not listed, may apply',
-  tesla: 'Price for Tesla owners', closed: 'Closed right now', roadMiles: 'mi', noMiles: 'No miles', someMissing: 'Some road miles didn’t load.', details: 'Details',
+  tesla: 'Price for Tesla owners', closed: 'Closed right now', roadMiles: 'mi', noMiles: 'No miles', soon: '… mi', soonSaid: 'Measuring the miles', someMissing: 'Some road miles didn’t load.', details: 'Details',
   chargers: (n: number) => `${n} ${n === 1 ? 'charger' : 'chargers'}`, power: (kw: number) => `${kw} kW max`,
   live: 'Check today’s price', liveAt: (company: string) => `Check today’s price at ${company}`, edit: 'Edit', editPrice: 'Edit the price', save: 'Save', cancel: 'Cancel', remove: 'Remove',
   price: (of: string) => `${of} price`, chargedPer: (of: string) => `${of} charged per`, from: 'from', to: 'to', noTimes: 'No times means all day. Free at other times.', addHours: '+ Add other hours', lessHours: 'Remove these hours', less: (of: string) => `Remove these hours: ${of}`,

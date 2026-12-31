@@ -18,8 +18,8 @@ export type DriveTargets = { key: string; points: readonly (RoadPoint | undefine
 export const driveTargetsKey = (trip: string, vehicleId: string | undefined, rows: readonly { index: number; stopId: string; point?: RoadPoint }[]) =>
   JSON.stringify([trip, vehicleId ?? null, ...rows.map(({ index, stopId, point }) => [index, stopId, point])]);
 
-export function roadFileUrl(base: string, page: string): string {
-  return new URL(`data/roads.dat?v=${DRIVING_MODEL.version}-${ROAD_FORMAT.version}`, new URL(base, page)).href;
+export function roadFileUrl(base: string, page: string, file: 'roads' | 'roads-wide' = 'roads'): string {
+  return new URL(`data/${file}.dat?v=${DRIVING_MODEL.version}-${ROAD_FORMAT.version}`, new URL(base, page)).href;
 }
 
 export function chaseFixProblem(fix: Fix, now: number) {
