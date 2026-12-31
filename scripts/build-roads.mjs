@@ -505,7 +505,7 @@ function encodeRoads(header, nodes, roads, turns) {
   return Buffer.concat([size, json, Uint8Array.from(writer.bytes)]);
 }
 
-/** The same roads without the local streets that lie wholly outside `box`. */
+/** The same roads without the local streets that have no mapped point inside `box`. */
 export function mainRoadsBeyond(osm, [south, west, north, east] = BOX) {
   const near = new Set(osm.elements.filter(({ type, lat, lon }) => type === 'node' && lat > south && lat < north && lon > west && lon < east).map(({ id }) => id));
   const elements = osm.elements.filter(({ type, tags, nodes }) => type !== 'way' || !LOCAL.has(tags?.highway) || nodes.some(id => near.has(id)));

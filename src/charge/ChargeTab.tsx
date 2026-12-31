@@ -269,8 +269,8 @@ function Chargers({ api, now, memberKey, leave, ended }: { api: string; now: num
   const removeRefused = () => { refused.forEach(dropLeftover); setRefused([]); setShareSaid(''); setWaitingHere(leftovers()); gear.current?.focus(); };
   const clock = easternClock(now), { miles, order, noNyc, account } = settings;
   // Prices change on the minute, so the list is worked out again then and not on every tick.
-  // A price just saved changes its card and not the order, which follows with the next list.
-  const placed = useMemo(() => ({ yours, off }), [found, miles, order]);
+  // A price just saved changes its card and not the order, which follows with the next list; drives still coming in are not one.
+  const placed = useMemo(() => ({ yours, off }), [found?.answer, miles, order]);
   // One just marked as not available leaves a line with Put back in its place until then.
   const list = useMemo(() => found && listed(found.answer.rows.filter(({ id }) => !(off[id] && placed.off[id])), found.drives, { miles, order }, now, yours, placed.yours, account, found.measuring), [found, miles, order, clock, yours, off, placed, account]);
   const left = list?.filter(({ row }) => !off[row.id]).length ?? 0;

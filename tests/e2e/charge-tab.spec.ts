@@ -183,10 +183,14 @@ test('shows the list while the drives are still being measured, and the miles fi
   await expect(page.locator('.charge-list')).not.toContainText(/\d mi\b/);
   await expect(page.locator('.charge-list[inert]')).toHaveCount(0); // ready to use already
   await expect(page.getByText(s.someMissing)).toHaveCount(0); // nothing has failed
+  await cards(page).nth(2).locator('summary').click();
+  await cards(page).nth(2).getByRole('button', { name: s.markOff }).click();
+  await expect(cards(page).nth(2)).toContainText('is off the list for everyone.');
   await cards(page).nth(1).locator('summary').click();
   arrive();
   await expect(cards(page).first()).toContainText(/\d\.\d mi/);
-  expect(await companies(page)).toEqual(before); // nothing moved under the thumb
+  await expect(cards(page).nth(2)).toContainText('is off the list for everyone.'); // and so is its Put back
+  expect(await companies(page)).toEqual(before.slice(0, 2)); // nothing moved under the thumb
   await expect(cards(page).nth(1).locator('details')).toHaveAttribute('open', '');
 });
 
