@@ -237,8 +237,8 @@ export function TabBar({ t, active, stats, onTab }: { t: Strings; active: Tab | 
 
 const DATA_PAGES = ['stats', 'recorded', 'data', 'storm'] as const;
 /** The four pages of numbers and saved readings, side by side behind the Stats tab. */
-export function DataTabs({ t, active, onPick }: { t: Strings; active: typeof DATA_PAGES[number]; onPick: (page: typeof DATA_PAGES[number]) => void }) {
+export function DataTabs({ t, active, storm, onPick }: { t: Strings; storm: boolean; active: typeof DATA_PAGES[number]; onPick: (page: typeof DATA_PAGES[number]) => void }) {
   return <nav className="travel-mode data-tabs" aria-label={t.dash.dataTabs.label}>
-    {DATA_PAGES.map(page => <button key={page} type="button" aria-pressed={active === page} onClick={() => onPick(page)}>{t.dash.dataTabs[page]}</button>)}
+    {DATA_PAGES.filter(page => storm || page !== 'storm').map(page => <button key={page} type="button" aria-pressed={active === page} onClick={() => onPick(page)}>{t.dash.dataTabs[page]}</button>)}
   </nav>;
 }

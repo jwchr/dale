@@ -183,7 +183,7 @@ html:has(.trip-selection .save-bar) { scroll-padding-block-end: calc(var(--tab-b
 .tab { position: relative; display: grid; justify-items: center; align-content: center; gap: 3px; inline-size: 100%; min-block-size: 56px; padding: 6px 2px 8px; margin: 0;
   border: 0; border-radius: 12px; background: none; color: var(--muted); font-size: .7em; min-inline-size: min(5.14em, 100%); padding-inline: 4px; font-weight: 600; line-height: 1.15; text-align: center; }
 /* Very large text on a narrow phone: labels wrap only between words, and once whole words no longer fit the
-   five tabs, the labels stop growing (icons and labels scale together, capped by the bar's width) so every tab stays on screen. */
+   tabs, the labels stop growing (icons and labels scale together, capped by the bar's width) so every tab stays on screen. */
 .tab-bar { container-type: inline-size; }
 .tab-bar ul { font-size: min(1rem, max(16px, 4.9cqi)); }
 .tab-bar li { min-inline-size: 0; }

@@ -21,7 +21,7 @@ const body: LatestResponse = {
 test.use({ ...devices['Pixel 7'], viewport: { width: 390, height: 820 }, serviceWorkers: 'block' });
 
 for (const lang of ['en', 'es'] as const) {
-  test(`opens Saved data from home and retries an unavailable feed in ${lang}`, async ({ page }) => {
+  test(`opens Saved data from the Stats tab and retries an unavailable feed in ${lang}`, async ({ page }) => {
     const es = lang === 'es', back = strings[lang].back;
     const title = es ? 'Datos guardados' : 'Saved data', crossing = es ? 'Tiempos de cruce' : 'Crossing times';
     const unavailable = es ? 'Los datos guardados no están disponibles ahora.' : 'Saved data is not available right now.';
@@ -36,11 +36,10 @@ for (const lang of ['en', 'es'] as const) {
         json: status === 200 ? body : { error: 'synthetic unavailable' } });
     });
     await page.goto('/?printed=1&now=2026-12-18T12:02');
-    const entry = page.getByRole('button', { name: title, exact: true });
+    await page.getByRole('navigation', { name: es ? 'Principal' : 'Main' }).getByRole('button', { name: es ? 'Datos' : 'Stats', exact: true }).click();
+    const entry = page.getByRole('button', { name: es ? 'Guardados' : 'Saved data', exact: true });
     await expect(entry).toBeVisible();
     expect(reads).toBe(0);
-    // The link is the last thing in the footer at the bottom of the main page (D108).
-    await expect(page.locator('footer.foot button').last()).toHaveText(new RegExp('^' + title));
     const bounds = await entry.boundingBox();
     expect(bounds!.height).toBeGreaterThanOrEqual(44);
     await entry.click();
@@ -82,7 +81,9 @@ for (const lang of ['en', 'es'] as const) {
     await expect(page.getByText(/Lincoln Tunnel .*12 min/)).toBeVisible();
     await backButton.click();
     await backButton.click();
-    await expect(entry).toBeVisible();
+    // Back leaves all four pages at once: moving between them adds no steps.
+    await expect(page.locator('.data-tabs')).toHaveCount(0);
+    await expect(page.locator('.home-toolbar')).toBeVisible();
   });
 
   test(`says items were left out instead of showing a quiet feed in ${lang} (Greptile, #482)`, async ({ page }) => {
@@ -93,7 +94,8 @@ for (const lang of ['en', 'es'] as const) {
     await page.route('**/*', route => new URL(route.request().url()).hostname === 'localhost' ? route.continue() : route.abort());
     await page.route(api + '/v1/latest', route => route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: body }));
     await page.goto('/?printed=1&now=2026-12-18T12:02');
-    await page.getByRole('button', { name: es ? 'Datos guardados' : 'Saved data', exact: true }).click();
+    await page.getByRole('navigation', { name: es ? 'Principal' : 'Main' }).getByRole('button', { name: es ? 'Datos' : 'Stats', exact: true }).click();
+    await page.getByRole('button', { name: es ? 'Guardados' : 'Saved data', exact: true }).click();
     const row = page.getByRole('button', { name: es ? /Todos los eventos viales de NJ/ : /All NJ road events/ });
     await expect(row).toContainText(es ? '3 elementos' : '3 items');
     await row.click();
@@ -109,6 +111,7 @@ test('shows a Port Authority alert at its Eastern time, on its Eastern day', asy
   await page.route('**/*', route => new URL(route.request().url()).hostname === 'localhost' ? route.continue() : route.abort());
   await page.route(api + '/v1/latest', route => route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: body }));
   await page.goto('/?printed=1&now=2026-12-18T21:02');
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Stats', exact: true }).click();
   await page.getByRole('button', { name: 'Saved data', exact: true }).click();
   await page.getByRole('button', { name: /^Crossing alerts/ }).click();
   await expect(page.getByRole('heading', { name: 'Sample notice' })).toBeVisible();

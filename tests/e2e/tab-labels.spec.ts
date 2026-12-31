@@ -49,7 +49,7 @@ for (const width of [320, 360, 390]) for (const lang of ['en', 'es'] as const) f
     const bar = await page.locator('.tab-bar li').evaluateAll(items => items.map(li => li.getBoundingClientRect()).map(r => [r.left, r.right]));
     expect(bar.every(([l, r]) => l >= 0 && r <= width), `every tab on screen: ${JSON.stringify(bar)}`).toBe(true);
     // Labels never get smaller than the normal size (0.68 of 16 px), and on a 360 px or wider phone they grow
-    // with the rider's text size; on a 320 px phone five whole-word labels only fit at the normal size.
+    // with the rider's text size; on a 320 px phone six whole-word labels only fit at the normal size.
     const px = await page.locator('.tab').first().evaluate(el => parseFloat(getComputedStyle(el).fontSize));
     expect(px).toBeGreaterThanOrEqual(10.8);
     if (scale > 100 && width >= 360) expect(px).toBeGreaterThan(11.2);

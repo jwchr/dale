@@ -105,9 +105,9 @@ test('every tab opens its screen, in English and Spanish', async ({ page }) => {
   await tab('Schedules').click();
   await expect(page.getByRole('heading', { name: 'Schedules', level: 1 })).toBeVisible();
   await expect(tab('Schedules')).toHaveAttribute('aria-current', 'page');
-  await tab('Routes & stops').click();
+  await tab('Stops').click();
   await expect(page.locator('#stop-search')).toBeVisible();
-  await tab('PABT gates').click();
+  await tab('Gates').click();
   await expect(page.getByRole('heading', { name: 'Port Authority departures', level: 1 })).toBeVisible();
   await expect(page.locator('.pabt-guide > summary')).toHaveText('First time at Port Authority?');
   await tab('Settings').click();
@@ -119,9 +119,9 @@ test('every tab opens its screen, in English and Spanish', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Próximas llegadas' })).toBeVisible();
   await tabEs('Horarios').click();
   await expect(page.getByRole('heading', { name: 'Horarios', level: 1 })).toBeVisible();
-  await tabEs('Rutas y paradas').click();
+  await tabEs('Paradas').click();
   await expect(page.locator('#stop-search')).toBeVisible();
-  await tabEs('Puertas PABT').click();
+  await tabEs('Puertas').click();
   await expect(page.getByRole('heading', { name: 'Salidas de Port Authority', level: 1 })).toBeVisible();
   await expect(page.locator('.pabt-guide > summary')).toHaveText('¿Primera vez en Port Authority?');
 });
@@ -281,7 +281,7 @@ for (const lang of ['en', 'es'] as const) test(`PABT gate guide: three steps, ho
   }, lang);
   await page.route(API + '/v1/pabt-gates', route => route.abort('failed'));
   await page.goto('/?printed=1&now=2026-11-04T17:00');
-  await page.getByRole('navigation', { name: lang === 'en' ? 'Main' : 'Principal' }).getByRole('button', { name: lang === 'en' ? 'PABT gates' : 'Puertas PABT', exact: true }).click();
+  await page.getByRole('navigation', { name: lang === 'en' ? 'Main' : 'Principal' }).getByRole('button', { name: lang === 'en' ? 'Gates' : 'Puertas', exact: true }).click();
   const t = strings[lang];
   const guide = page.locator('details.pabt-guide');
   await expect(guide).not.toHaveAttribute('open', '');

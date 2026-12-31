@@ -767,7 +767,7 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
       {ds.meta.transcribed && isNjtHoliday(localYmd(now, tz)) && <p className="status-line" data-level="warn" role="note">{t.holidayToday}</p>}
       <main className={screen.name === 'live-map' ? 'live-map-main' : undefined}><OpenLiveMap value={LIVE_API ? () => setScreen({ name: 'live-map' }) : undefined}>
         {(screen.name === 'home' || screen.name === 'car' || screen.name === 'charge' || (screen.name === 'penn' && screen.railOnly)) && toolbar}
-        {(screen.name === 'stats' || screen.name === 'recorded' || screen.name === 'data' || screen.name === 'storm') && LIVE_API && <DataTabs t={t} active={screen.name} onPick={name => updateTop({ name })} />}
+        {(screen.name === 'stats' || screen.name === 'recorded' || screen.name === 'data' || screen.name === 'storm') && LIVE_API && <DataTabs t={t} storm={!!stormApi} active={screen.name} onPick={name => updateTop({ name })} />}
         {resumable && !activeLock && <aside className="lock-return" role="note">
           <p>{t.busLock.resumePrompt(formatTime12(resumable.dep.departs, tz, settings.lang), routeLabel(resumable.dep.route.shortName, t.gateTurnpikeExpress), stopName(resumable.dep.pattern.stopIds[resumable.dep.stopIndex]!))}</p>
           <div className="row-between">
@@ -2068,7 +2068,8 @@ function AboutSources({ ds, t, lang, tz, now, historyCount, onClearHistory }: {
       <h2>{t.about}</h2>
       <p className="small version-line">{versionLine(t, lang, tz)}</p>
       <p className="small"><a className="link" href={`${import.meta.env.BASE_URL}licenses.txt`}>{t.licenses}</a></p>
-      {LIVE_API && <button className="ghost data-toggle" aria-expanded={showData} onClick={() => setShowData(v => !v)}>{t.seeRecorded}</button>}
+      {/* The Stats tab has this page; here it stays only for when no schedule loads and there are no tabs. */}
+      {!ds && LIVE_API && <button className="ghost data-toggle" aria-expanded={showData} onClick={() => setShowData(v => !v)}>{t.seeRecorded}</button>}
       {showData && LIVE_API && <LazyScreen t={t}><DataUsage api={LIVE_API} lang={lang} tz={tz} /></LazyScreen>}
     </section>
   );

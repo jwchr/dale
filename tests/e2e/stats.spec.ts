@@ -16,7 +16,7 @@ async function openHome(page: Page, lang: Lang, body: unknown, pinned = '2026-12
   await page.goto(`/?printed=1&now=${pinned}`);
   // Lay out with a wide font (Verdana on a Mac, DejaVu Sans on Linux CI), so a layout that only fits the narrow Mac font fails here too.
   await page.addStyleTag({ content: "body { font-family: Verdana, 'DejaVu Sans', sans-serif !important; }" });
-  const link = page.locator('footer.foot').getByRole('button', { name: t.stats.title, exact: true });
+  const link = page.getByRole('navigation', { name: t.dash.tabs.label }).getByRole('button', { name: t.dash.tabs.stats, exact: true });
   await expect(link).toBeVisible();
   expect(statsReads).toBe(0);
   return { link, stats: page.locator('main .stats'), reads: () => statsReads };
@@ -30,7 +30,8 @@ for (const lang of ['en', 'es'] as const) test(`opens Stats with one tap from th
   await expect(page.locator('main .stats')).toContainText(strings[lang].stats.nowTitle);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.getByRole('button', { name: strings[lang].back, exact: true }).click();
-  await expect(page.locator('footer.foot').getByRole('button', { name: strings[lang].stats.title, exact: true })).toBeVisible();
+  await expect(page.locator('.data-tabs')).toHaveCount(0);
+  await expect(link).not.toHaveAttribute('aria-current', 'page');
 });
 
 for (const lang of ['en', 'es'] as const) test(`shows live-shaped stats and source dates in ${lang} at 390 px`, async ({ page }, testInfo) => {
@@ -288,11 +289,11 @@ test('downloads Stats and the saved-data list only on opening, and a failed Stat
   expect(requested.length).toBeGreaterThan(0);
   expect(requested.filter(path => !/\/Stats-[^/]*\.js$/.test(path))).toEqual([]);
   await page.getByRole('button', { name: strings.en.back, exact: true }).click();
-  await page.locator('footer.foot').getByRole('button', { name: strings.en.aboutSources, exact: true }).click();
-  const data = page.getByRole('button', { name: strings.en.seeRecorded, exact: true });
+  await link.click();
+  const data = page.getByRole('button', { name: strings.en.dash.dataTabs.recorded, exact: true });
   await data.click();
   await expect.poll(() => requested.some(path => path.includes('/DataUsage-'))).toBe(true);
-  await expect(data).toHaveAttribute('aria-expanded', 'true');
+  await expect(data).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('before 5 AM the hour chart says when it starts instead of "Not available yet"', async ({ page }) => {
