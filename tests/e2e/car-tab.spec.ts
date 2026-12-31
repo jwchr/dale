@@ -31,11 +31,11 @@ const legs = (side: RoadSide, mph: number): RoadLeg[] => stretchMeters(side).map
 const traffic = (local: number, express: number): RoadAheadAnswer => ({ v: 1, at: now, local: legs('local', local), express: legs('express', express) });
 test.use({ ...devices['Pixel 7'], viewport: { width: 390, height: 820 }, serviceWorkers: 'block' });
 
-async function openCar(page: Page, { lang = 'en' as Lang, at = '2026-11-04T07:50', guess = 200, times = 200, speeds = 200 } = {}) {
+async function openCar(page: Page, { lang = 'en' as Lang, at = '2026-11-04T07:50', guess = 200, times = 200, speeds = 200, holidays = undefined as ForecastResponse['holidays'] } = {}) {
   await page.addInitScript(lang => localStorage.setItem('arriba.settings.v1', JSON.stringify({ skin: 'household', lang, theme: 'light' })), lang);
   await page.route(api + '/**', route => route.fulfill({ status: 503, headers: cors, json: {} }));
   await page.route(api + '/v1/latest', route => route.fulfill({ status: times, headers: cors, json: latest() }));
-  await page.route(api + '/v2/crossing-forecast', route => route.fulfill({ status: guess, headers: cors, json: forecast() }));
+  await page.route(api + '/v2/crossing-forecast', route => route.fulfill({ status: guess, headers: cors, json: { ...forecast(), holidays } }));
   await page.route(api + ROAD_AHEAD_PATH, route => route.fulfill({ status: speeds, headers: cors, json: traffic(30, 15) }));
   await page.goto(`/?printed=1&now=${at}`);
   await page.getByRole('navigation', { name: strings[lang].journey.compare }).getByRole('button', { name: strings[lang].journey.carMode, exact: true }).click();
@@ -242,24 +242,16 @@ test('another day shows its usual hours, and a day with nothing saved says so', 
 });
 
 test('a day around a holiday shows the holiday days instead of an ordinary one, and the other days stay usual', async ({ page }) => {
-  const day = (guess: Guess) => Array<Guess>(288).fill(guess), keys = Object.keys(forecast().crossings) as CrossingKey[];
-  await openCar(page);
-  await page.unroute(api + '/v2/crossing-forecast');
-  // Friday is like the five holiday days so far; Saturday has too few to say how much they differ.
-  await page.route(api + '/v2/crossing-forecast', route => route.fulfill({ headers: cors, json: { ...forecast(), holidays: {
-    20261106: { from: '20260907', dates: 5, crossings: Object.fromEntries(keys.map(key => [key, day([7, 22, 43])])) },
-    20261107: { from: '20260912', dates: 2, crossings: Object.fromEntries(keys.map(key => [key, day([39, 39, 39])])) },
-  } } }));
-  await page.reload();
-  await page.getByRole('navigation', { name: strings.en.journey.compare }).getByRole('button', { name: strings.en.journey.carMode, exact: true }).click();
+  const day = (guess: Guess) => Object.fromEntries(Object.keys(forecast().crossings).map(key => [key, Array<Guess>(288).fill(guess)]));
+  // New Year's Eve, a Thursday: five days like it so far, and two like the holiday itself, too few to say how much they differ. The live times are too old to lean on.
+  await openCar(page, { at: '2026-12-31T07:50', holidays: { around: { from: '20261127', dates: 5, crossings: day([7, 22, 43]) }, off: { from: '20261126', dates: 2, crossings: day([39, 39, 39]) } } });
   const panel = page.locator('section[aria-labelledby="car-ahead"]');
-  await panel.getByRole('button', { name: 'Friday', exact: true }).click();
   await expect(minutes(page)).toContainText('22 min');
   await expect(minutes(page)).toContainText(carStrings.en.holidayBetween(7, 43));
-  await expect(panel).toContainText(carStrings.en.holidayNote(5, 'Sep 7'));
+  await expect(panel).toContainText(carStrings.en.holidayNote(5, 'Nov 27'));
   await expect(panel).toContainText(carStrings.en.holidayRange);
   await expect(panel).not.toContainText('Holidays and odd days are left out');
-  await panel.getByRole('button', { name: 'Saturday', exact: true }).click();
+  await panel.getByRole('button', { name: 'Friday', exact: true }).click();
   await expect(minutes(page)).toContainText('39 min');
   await expect(minutes(page)).not.toContainText('Could be');
   await expect(panel).toContainText(carStrings.en.aheadPlain);

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { dayGuesses, FORECAST_PATH, isHolidayTime, SLOT_MINUTES, SLOTS, type CrossingId, type CrossingKey, type DriveDirection, type ForecastResponse } from '../domain/crossingForecast';
+import { dayGuesses, FORECAST_PATH, holidayKind, isHolidayTime, SLOT_MINUTES, SLOTS, type CrossingId, type CrossingKey, type DriveDirection, type ForecastResponse } from '../domain/crossingForecast';
 import type { Crossing } from '../domain/driving';
 import { addDays, localYmd, parseYmd, tzOffsetMinutes, weekdayIndex } from '../domain/time';
 import { carStrings } from './carStrings';
@@ -40,7 +40,7 @@ export function CrossingForecast({ api, lang, now, direction, live }: { api: str
   const date = addDays(today, ahead), weekday = weekdayIndex(date);
   const first = ahead ? FIRST_SLOT : Math.floor(minuteOfDay / SLOT_MINUTES);
   // Around a holiday the days like it say more than an ordinary week does.
-  const holiday = data.holidays?.[date];
+  const kind = holidayKind(date), holiday = kind && data.holidays?.[kind];
   const lines = PAIRS[pair].map(id => {
     // A crossing that is shut right now has no time today, so today's graph leaves it out and says Closed; another day keeps its usual hours.
     // One that Port Authority says opens again today keeps its usual hours from then on.
