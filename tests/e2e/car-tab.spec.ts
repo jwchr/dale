@@ -160,6 +160,22 @@ test('with the lower level closed the pick and its lanes are the upper level, an
   await expect(road.locator('[data-pick="true"], .road-lanes')).toHaveCount(0);
 });
 
+test('a level known to be closed stays closed when nothing is known about the other', async ({ page }) => {
+  await openCar(page);
+  const s = carStrings.en, road = page.locator('.road-ahead'), half = latest();
+  half.sources = half.sources.filter(({ name }) => name !== 'crossingAlerts');
+  const items = half.sources.find(({ name }) => name === 'crossingTimes')!.items;
+  half.sources.find(({ name }) => name === 'crossingTimes')!.items = items.filter(item => !(item.travelDirection === 'ToNY' && item.facilityModifier === 'Upper'))
+    .map(item => item.travelDirection === 'ToNY' && item.facilityModifier === 'Lower' ? { ...item, isCrossingClosed: true } : item);
+  await page.unroute(api + '/v1/latest');
+  await page.route(api + '/v1/latest', route => route.fulfill({ headers: cors, json: half }));
+  await page.locator('.car-refresh').click();
+  await expect(road.locator('.road-sides > div').first()).toContainText(s.closed);
+  await expect(road.locator('.road-photo svg g')).toHaveCount(1);
+  await expect(road.getByText(s.road.noClosures)).toBeVisible();
+  await expect(road.locator('[data-pick="true"], .road-lanes, .road-verdict')).toHaveCount(0);
+});
+
 test('without the live traffic the photo, the reports and the lanes stay', async ({ page }) => {
   await openCar(page, { speeds: 503 });
   const s = carStrings.en, road = page.locator('.road-ahead');

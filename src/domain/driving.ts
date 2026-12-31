@@ -118,7 +118,7 @@ function roadReports(data: LatestResponse, direction: DriveDirection, now: numbe
 }
 
 /** "The GWB Lower to NY is closed until 5am for roadwork." Never "will be closed", nor "closed to trucks". */
-const IS_CLOSED = /\b(?:(?:GWB|George Washington Bridge)(?: (Upper|Lower)(?: (?:and|&) (?:Upper|Lower))?)?|(Upper|Lower))(?: Levels?)? (?:in)?to (NY|NJ|New York|New Jersey) (?:is|are) closed\b(?! to (?!all\b))/gi;
+const IS_CLOSED = /\b(?:(?:GWB|George Washington Bridge)(?: (Upper|Lower)(?: (?:and|&) (?:Upper|Lower))?)?|(Upper|Lower))(?: Levels?)? (?:in)?to (NY|NJ|New York|New Jersey) (?:is|are) closed\b(?! to (?!all (?:traffic|vehicles)\b))/gi;
 
 /** The levels one message closes this way over the bridge: it can name both levels, or each way over, in one go. */
 function closedLevels(text: string, direction: DriveDirection): ('upper' | 'lower')[] {

@@ -114,6 +114,7 @@ describe('reports on the way', () => {
       expect(read({ times, alerts: [{ ...lower, ...more }] }).lower.closed).toBe(false);
     // Closed to trucks is open to a car, and the bridge's whole name counts too.
     expect(read({ times, alerts: [{ ...lower, SentMessage: 'The GWB Lower to NY is closed to trucks.' }] }).lower.closed).toBe(false);
+    expect(read({ times, alerts: [{ ...lower, SentMessage: 'The GWB Lower to NY is closed to all trucks.' }] }).lower.closed).toBe(false);
     for (const SentMessage of ['The George Washington Bridge Lower Level to New York is closed to all traffic.', 'GWB Lower Level to NY is closed due to an accident.'])
       expect(read({ times, alerts: [{ ...lower, SentMessage }] }).lower).toMatchObject({ closed: true, until: undefined });
     // A message left up for hours loses to cars that are timed across; one from the last hour does not.

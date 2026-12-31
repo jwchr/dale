@@ -1,6 +1,6 @@
 import type { DriveDirection } from '../domain/crossingForecast';
 import { drivingNow, type Crossing, type DriveReport } from '../domain/driving';
-import { insidePhoto, isRoadAhead, ROAD_AHEAD_PATH, type RoadSide } from '../domain/roadAhead';
+import { insidePhoto, isRoadAhead, ROAD_AHEAD_PATH } from '../domain/roadAhead';
 import { addDays, formatTime12, localYmd, tzOffsetMinutes } from '../domain/time';
 import { carStrings } from './carStrings';
 import { CrossingForecast } from './CrossingForecast';
@@ -102,7 +102,7 @@ export function CarTab({ api, lang, now, direction, onDirection }: { api: string
   // Also there when the minutes are not: that is when a look at the bridge helps most.
   const cameras = <a className="car-cameras" href={BRIDGE_CAMERAS} target="_blank" rel="noreferrer">
     <strong>{s.cameras}</strong><span className="car-usual">{s.camerasNote}<span aria-hidden="true"> ›</span></span><span className="sr-only"> ({s.camerasTab})</span></a>;
-  const ahead = (closures?: Record<RoadSide, boolean>) => <RoadAhead data={traffic} looking={looking === 'reading'} lang={lang} now={now} closures={closures} pins={pins}>{onTheWay('h3')}</RoadAhead>;
+  const ahead = <RoadAhead data={traffic} looking={looking === 'reading'} lang={lang} now={now} shut={road ? { local: road.lower.closed, express: road.upper.closed } : undefined} known={!!road && road.closuresKnown} pins={pins}>{onTheWay('h3')}</RoadAhead>;
   return <div className="car-tab">
     <h1 className="sr-only">{s.title}</h1>
     <div className="dash-panel dash-direction"><div className="dash-direction-buttons" role="group" aria-label={s.directions}>
@@ -114,7 +114,7 @@ export function CarTab({ api, lang, now, direction, onDirection }: { api: string
       {data === null && <button type="button" onClick={refresh}>{s.retry}</button>}
       {cameras}
     </section>
-      {data === null && traffic && ahead()}
+      {data === null && traffic && ahead}
     </> : <>
       <section className="dash-panel" aria-labelledby="car-now">
         <div className="car-head"><h2 id="car-now" className="dash-title">{s.rightNow}</h2>
@@ -136,7 +136,7 @@ export function CarTab({ api, lang, now, direction, onDirection }: { api: string
           <span className="car-road">{backup.road}</span> {headline(backup, s)}<span aria-hidden="true"> ›</span></button>}
         {cameras}
       </section>
-      {direction === 'ToNY' && ahead(road.closuresKnown ? { local: road.lower.closed, express: road.upper.closed } : undefined)}
+      {direction === 'ToNY' && ahead}
       <CrossingForecast api={api} lang={lang} now={now} direction={direction} live={{ upper: road.upper, lower: road.lower, lincoln: road.lincoln, holland: road.holland }} />
       {direction === 'ToNJ' && <section className="dash-panel" aria-labelledby="car-way">{onTheWay('h2')}</section>}
       <section className="dash-panel" aria-labelledby="car-door">
