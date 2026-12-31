@@ -16,12 +16,13 @@ const at = (ymd, hour, minute) => zonedWallTime(+ymd.slice(0, 4), +ymd.slice(4, 
 
 /**
  * Which night a start at this moment works for, or nothing. GitHub starts timed runs 3 to 8 hours late here, so one that
- * starts from 10 PM on waits for 2 AM, and one after 3:30 AM is too late to finish by 4.
+ * starts from 10 PM on waits for 2 AM, and one after 3:20 AM is too late to finish by 4. The
+ * last switch begins at 3:35: a deploy takes under seven minutes here (Dec 30, 2026), and may take 20.
  */
 export function nightOf(now) {
   const today = localYmd(now, EASTERN);
   for (const night of [today, addDays(today, 1)]) {
-    const opens = at(night, 2, 0), closes = at(night, 3, 30);
+    const opens = at(night, 2, 0), closes = at(night, 3, 20);
     if (now >= opens - LONGEST_WAIT && now <= closes) return { night, opens, closes, lastSwitch: closes + 15 * MINUTE };
   }
 }
@@ -35,12 +36,13 @@ export function lookOf(run) {
 /** Until its first nights are over, a missing look is no problem. */
 const LOOKS_DUE = '20270104';
 
-/** What the daily check (tests/real) says about the nights: the last one failed, or none finished in three days. */
+/** What the daily check (tests/real) says about the nights that are over at 4 AM: the last one failed, or none finished in the last three. A night still going may yet be tried again. */
 export function lookProblems(runs, now) {
-  const today = localYmd(now, EASTERN), looks = runs.map((run) => ({ night: lookOf(run), good: run.conclusion === 'success' })).filter(({ night }) => night);
+  const today = localYmd(now, EASTERN), over = now > at(today, 4, 0) ? today : addDays(today, -1);
+  const looks = runs.map((run) => ({ night: lookOf(run), good: run.conclusion === 'success' })).filter(({ night }) => night && night <= over);
   const last = looks.map(({ night }) => night).sort().at(-1), goodSince = (day) => looks.some(({ night, good }) => good && night >= day);
   if (last && !goodSince(last)) return ['The last look for NJ Transit\'s new bus timetable failed, so riders may have the old one. Read the newest red "Bus timetable" run.'];
-  return today >= LOOKS_DUE && !goodSince(addDays(today, -3)) ? ['Nobody has looked for a new NJ Transit bus timetable in three nights ("Bus timetable" runs).'] : [];
+  return over >= LOOKS_DUE && !goodSince(addDays(over, -2)) ? ['Nobody has looked for a new NJ Transit bus timetable in three nights ("Bus timetable" runs).'] : [];
 }
 
 /** GitHub's own requests, for one repository. `request` is `fetch`, or a made-up one in tests. */
@@ -124,7 +126,7 @@ export async function takeNewTimetable({ gh, runId, clock = Date.now, sleep = (m
   if (!CONTEXT.test(pins?.canonicalContext) || !VERSION.test(pins?.versionId)) throw new Error('the server\'s version could not be read');
   if (pins.canonicalContext !== check.deployedContext) throw new Error('the timetable changed while it was being checked');
   if (check.sameSourceFile) { say('Riders already have NJ Transit\'s newest timetable, and the server is well.'); return false; }
-  // The switch takes about five minutes and must not slide into the morning, however slow the checks were. A hand start only looks by day.
+  // The switch must not slide into the morning, however slow the checks were. A hand start only looks by day.
   if (!turn || clock() < turn.opens || clock() > turn.lastSwitch) {
     if (byHand) { say('NJ Transit has a new timetable. It goes in tonight.'); return false; }
     throw new Error('too late tonight to switch by 4 AM');

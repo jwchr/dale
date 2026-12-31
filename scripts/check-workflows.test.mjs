@@ -101,7 +101,7 @@ test('every publish takes the newest train timetable, and only a changed one sta
   assert.deepEqual(publish.steps.map(step => step.run ?? step.uses), ['gh workflow run ci.yml --ref main']);
 });
 
-test('the night switch of the bus timetable can start runs on main and nothing more', () => {
+test('the night switch of the bus timetable can start runs on main and nothing more', t => {
   const night = workflow('bus-timetable.yml'), { take } = night.jobs;
   assert.deepEqual(Object.keys(night.jobs), ['take']);
   assert.deepEqual(night.permissions, { contents: 'read' });
@@ -109,6 +109,11 @@ test('the night switch of the bus timetable can start runs on main and nothing m
   assert.equal(take.if, "github.ref == 'refs/heads/main' && github.repository == 'jwchr/dale'");
   // One at a time, and a waiting one is never cut off by the next.
   assert.deepEqual(night.concurrency, { group: 'dale-bus-timetable', 'cancel-in-progress': false });
+  // It loads in plain Node with nothing installed.
+  const bare = fixture(t);
+  for (const file of ['scripts/nightly-timetable.mjs', 'src/domain/time.ts']) { mkdirSync(join(bare, dirname(file)), { recursive: true }); copyFileSync(file, join(bare, file)); }
+  const loads = spawnSync(process.execPath, ['--input-type=module', '-e', "await import('./scripts/nightly-timetable.mjs')"], { cwd: bare, encoding: 'utf8' });
+  assert.equal(loads.status, 0, loads.stderr);
   // No package and no other command runs beside the token, and no secret is handed over.
   assert.deepEqual(take.steps.flatMap(step => step.run ?? []), ['node scripts/nightly-timetable.mjs']);
   assert.deepEqual(take.steps.at(-1).env, { GITHUB_TOKEN: '${{ github.token }}' });

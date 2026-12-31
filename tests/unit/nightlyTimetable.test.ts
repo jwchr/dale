@@ -33,8 +33,8 @@ function harness({ created, now = created, event = 'schedule', earlier = [] as R
 }
 
 describe('the night hours', () => {
-  it('work for the coming night from 10 PM, and for tonight until 3:30 AM', () => {
-    expect([['2027-01-04T21:59'], ['2027-01-04T22:00'], ['2027-01-05T00:10'], ['2027-01-05T03:30'], ['2027-01-05T03:31'], ['2027-01-05T14:00']].map(([clock]) => nightOf(est(clock!))?.night))
+  it('work for the coming night from 10 PM, and for tonight until 3:20 AM', () => {
+    expect([['2027-01-04T21:59'], ['2027-01-04T22:00'], ['2027-01-05T00:10'], ['2027-01-05T03:20'], ['2027-01-05T03:21'], ['2027-01-05T14:00']].map(([clock]) => nightOf(est(clock!))?.night))
       .toEqual([undefined, '20270105', '20270105', '20270105', undefined, undefined]);
   });
   it('never ask for a longer wait than a job may last when the clocks change', () => {
@@ -89,7 +89,7 @@ describe('taking a new timetable', () => {
     expect(enough.modes()).toEqual([]);
   });
   it('does not begin late when it had to queue behind another run', async () => {
-    const h = harness({ created: est('2027-01-05T00:30'), now: est('2027-01-05T03:31') });
+    const h = harness({ created: est('2027-01-05T00:30'), now: est('2027-01-05T03:21') });
     await expect(h.take()).rejects.toThrow('too late');
     expect(h.modes()).toEqual([]);
   });
@@ -98,8 +98,8 @@ describe('taking a new timetable', () => {
     await expect(h.take()).rejects.toThrow(`${step} ended with failure`);
     expect(h.modes().at(-1)).toBe(step);
   });
-  it('does not switch after 3:45 AM when the checks were slow, or behind a deploy somebody started', async () => {
-    const slow = harness({ created: est('2027-01-05T03:29'), slow: 9 }), quick = harness({ created: est('2027-01-05T03:29'), slow: 7 });
+  it('does not switch after 3:35 AM when the checks were slow, or behind a deploy somebody started', async () => {
+    const slow = harness({ created: est('2027-01-05T03:19'), slow: 9 }), quick = harness({ created: est('2027-01-05T03:19'), slow: 7 });
     await expect(slow.take()).rejects.toThrow('too late');
     expect(slow.modes()).toEqual(['schedule-check', 'qualify-enabled']);
     expect(await quick.take()).toBe(true);
@@ -129,9 +129,17 @@ describe('what the daily check says', () => {
   });
   it('names a failed last night, and three nights without a look', () => {
     expect(lookProblems([night('08', 'failure'), night('07', 'success')], morning)).toEqual([expect.stringContaining('failed')]);
-    expect(lookProblems([night('04', 'success'), run(6, est('2027-01-07T14:00'))], morning)).toEqual([expect.stringContaining('three nights')]);
+    expect(lookProblems([night('06', 'success')], morning)).toEqual([]);
+    expect(lookProblems([night('05', 'success'), run(6, est('2027-01-07T14:00'))], morning)).toEqual([expect.stringContaining('three nights')]);
     expect(lookProblems([], morning)).toHaveLength(1);
     expect(lookProblems([], est('2027-01-02T08:00'))).toEqual([]);
+  });
+  it('waits for the night to be over before calling it failed', () => {
+    const tonight = [night('08', 'failure'), run(6, est('2027-01-08T02:30'), null), night('07', 'success')];
+    expect(lookProblems(tonight, est('2027-01-08T02:10'))).toEqual([]);
+    expect(lookProblems(tonight, est('2027-01-08T04:01'))).toHaveLength(1);
+    // Before tonight's look has come, two nights without one are not three.
+    expect(lookProblems([night('05', 'success')], est('2027-01-08T00:25'))).toEqual([]);
   });
   it('does not take a daytime run for a look', () => {
     expect(lookOf(run(1, est('2027-01-08T14:00')))).toBeUndefined();
