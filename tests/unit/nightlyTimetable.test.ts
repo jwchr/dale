@@ -57,7 +57,7 @@ describe('taking a new timetable', () => {
   it('goes at once inside the hours, and changes nothing when riders have the newest file', async () => {
     const h = harness({ created: est('2027-01-05T02:40'), same: true });
     expect(await h.take()).toBe(false);
-    expect(h.started).toMatchObject([{ mode: 'schedule-check', at: est('2027-01-05T02:40') }]);
+    expect(h.started).toMatchObject([{ mode: 'schedule-check', at: est('2027-01-05T02:40') }, { mode: 'qualify-enabled' }]);
   });
   it('starts nothing by day, but does when a person starts it', async () => {
     const created = est('2027-01-05T14:00');
@@ -65,7 +65,7 @@ describe('taking a new timetable', () => {
     expect(await timed.take()).toBe(false);
     expect(timed.modes()).toEqual([]);
     await byHand.take();
-    expect(byHand.modes()).toEqual(['schedule-check']);
+    expect(byHand.modes()).toEqual(['schedule-check', 'qualify-enabled']);
     // By day it finds the new file and leaves the switch to the night.
     const found = harness({ created, event: 'workflow_dispatch' }), late = harness({ created: est('2027-01-04T23:00'), event: 'workflow_dispatch' }), atNight = harness({ created: est('2027-01-05T02:20'), event: 'workflow_dispatch' });
     expect([await found.take(), await late.take(), await atNight.take()]).toEqual([false, false, true]);
@@ -79,11 +79,8 @@ describe('taking a new timetable', () => {
     // Cancelled runs, a start by hand and last night's look do not count.
     const again = harness({ created, earlier: [before(0, 'failure'), before(1, 'cancelled'), before(2, 'success', 'workflow_dispatch'), run(9, est('2027-01-04T02:10'))] });
     expect(await again.take()).toBe(true);
-    // The switch can go in and then fail its proof: the next look is green only when the server is well.
-    const after = { created, same: true, earlier: [before(0, 'failure')] }, well = harness(after), sick = harness({ ...after, ends: { 'qualify-enabled': 'failure' } });
-    expect(await well.take()).toBe(false);
-    expect(well.modes()).toEqual(['schedule-check', 'qualify-enabled']);
-    await expect(sick.take()).rejects.toThrow('qualify-enabled ended with failure');
+    // The switch can go in and then fail its proof: no later look, that night or the next, is green until the server is well.
+    await expect(harness({ created, same: true, ends: { 'qualify-enabled': 'failure' } }).take()).rejects.toThrow('qualify-enabled ended with failure');
     const enough = harness({ created, earlier: [before(0, 'failure'), before(1, 'failure'), before(2, 'timed_out')] });
     await expect(enough.take()).rejects.toThrow('3 looks failed');
     expect(enough.modes()).toEqual([]);

@@ -107,7 +107,6 @@ async function answer(gh, id, label, sleep) {
 export async function takeNewTimetable({ gh, runId, clock = Date.now, sleep = (ms) => new Promise((done) => setTimeout(done, ms)), say = console.log }) {
   const mine = await patiently(() => gh.run(runId), sleep), byHand = mine.event === 'workflow_dispatch';
   const turn = nightOf(Date.parse(mine.created_at));
-  let failedBefore = false;
   if (!byHand) {
     if (!turn) { say('Outside the night hours: nothing to do.'); return false; }
     while (clock() < turn.opens) await sleep(Math.min(turn.opens - clock(), 10 * MINUTE));
@@ -115,13 +114,11 @@ export async function takeNewTimetable({ gh, runId, clock = Date.now, sleep = (m
     if (looks.some(({ conclusion }) => conclusion === 'success')) { say('Already looked tonight.'); return false; }
     if (looks.length >= TRIES) throw new Error(`${TRIES} looks failed tonight`);
     if (clock() > turn.closes) throw new Error('too late tonight to finish by 4 AM');
-    failedBefore = looks.length > 0;
   }
   const steps = { sleep, clock, say, own: new Set() };
   const check = await answer(gh, await deploy(gh, 'schedule-check', {}, steps), 'Schedule check (aggregate counts and dates only)', sleep);
   if (typeof check.sameSourceFile !== 'boolean' || !CONTEXT.test(check.deployedContext)) throw new Error('the check gave no readable answer');
-  // After a failed look the file can be in while its switch went wrong, so the server is asked too: this run is red unless it is well.
-  if (check.sameSourceFile && !failedBefore) { say('Riders already have NJ Transit\'s newest timetable.'); return false; }
+  // The file can be in while its switch went wrong, tonight or on an earlier night, so every look asks the server too and is red unless it is well.
   const { pins } = await answer(gh, await deploy(gh, 'qualify-enabled', {}, steps), 'Enabled qualification observation', sleep);
   if (!CONTEXT.test(pins?.canonicalContext) || !VERSION.test(pins?.versionId)) throw new Error('the server\'s version could not be read');
   if (pins.canonicalContext !== check.deployedContext) throw new Error('the timetable changed while it was being checked');
