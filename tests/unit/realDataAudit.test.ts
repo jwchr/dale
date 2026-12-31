@@ -370,6 +370,10 @@ it('says when road time limits could not be read', () => {
   expect(earth({ month: 799, day: 25 })).toEqual([]);
   expect(earth({ month: 800, day: 26 })).toEqual(['800 of Google’s 1,000 free 3D openings were used in 31 days; at the limit the map shows free photos instead.', '26 of Dale’s 32 Google 3D openings a day were used in the last 24 hours.']);
   expect(earth({ unavailable: true })).toEqual(['Dale could not read how many of Google’s free 3D openings are used.']);
+  const looks = (used: object) => limitProblems({ ...healthy(), limits: { roadAhead: used } }, NOW);
+  expect(looks({ day: 95 })).toEqual([]);
+  expect(looks({ day: 96 })).toEqual([expect.stringContaining('96 of Dale’s 120 looks a day')]);
+  expect(looks({ unavailable: true })).toEqual(['Dale could not read how many looks at the live traffic are used today.']);
 });
 
 it('says how many saved days of trains are not counted yet, and calls it a problem once they are due', () => {

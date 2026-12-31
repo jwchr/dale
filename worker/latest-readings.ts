@@ -118,6 +118,9 @@ function measure(value: unknown, unit: string): number | undefined {
 function parseRss(text: string): LatestItem[] | undefined {
   return rssItems(text)?.map(row => {
     const item = select(row, RSS_FIELDS);
+    // Where 511NJ puts the event on its own map: "40.85 -73.96".
+    const point = /^\s*(-?\d{1,2}\.\d+)\s+(-?\d{1,3}\.\d+)\s*$/.exec(row['georss:point'] ?? '');
+    if (point) item.point = `${Number(point[1]).toFixed(5)} ${Number(point[2]).toFixed(5)}`;
     const link = row.link && agencyRssLink(decodeEntities(row.link).trim());
     // Omit a URL containing an address even if the address was percent-encoded.
     if (link) {

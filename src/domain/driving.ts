@@ -30,11 +30,15 @@ export interface DriveReport {
   /** The bridge approach runs as two roads: "local" feeds the lower level, "express" the upper. */
   lanes?: 'local' | 'express';
   posted?: number;
+  /** Where 511NJ puts it on the map. */
+  spot?: [lat: number, lon: number];
 }
 
 const REPORT_AGE_MS = 15 * 60_000;
 const DAY_MS = 24 * 60 * 60_000;
 const ALERT_AGE_MS = 3 * 60 * 60_000;
+/** Port Authority says once, in the evening, that a level is closed until 5 AM, and its crossing times then only stop: they never say closed (seen Dec 29 to 31, 2026). */
+const CLOSED_AGE_MS = 12 * 60 * 60_000;
 /** I-80 crosses the whole state; west of Exit 52 a backup is another trip's. */
 const FIRST_I80_EXIT = 52;
 /** I-95 between I-80 and the bridge. Everything south of I-80 is on the way to somewhere else. */
@@ -75,13 +79,18 @@ const tidy = (text: string) => text.replace(/\s+/g, ' ').trim();
 const backupStretch = (words: string) =>
   /^Delays on .*?\b(?:north|south|east|west)bound,? (?:from )?(.+? to .+?),? all lanes open(?: to traffic)?(?: [\d/ ]+ mile delay)?(?: due to volume)?\.?$/i.exec(words)?.[1];
 
+const spotOf = (point: LatestItem[string] | undefined): DriveReport['spot'] => {
+  const [lat, lon] = typeof point === 'string' ? point.split(' ').map(Number) : [];
+  return Number.isFinite(lat) && Number.isFinite(lon) ? [lat!, lon!] : undefined;
+};
+
 /** `timed` holds the crossings with a live time, which is newer than a posted delay there. */
 function roadReports(data: LatestResponse, direction: DriveDirection, now: number, timed: ReadonlySet<DriveRoad>) {
   const feeds = ['activeIncidents', 'activeCongestion', 'activeConstruction'].map(name => sourceReading(data, name, now, REPORT_AGE_MS));
   const reports: DriveReport[] = [], seen = new Set<string>();
   for (const feed of feeds) {
     if (feed.state !== 'current') continue;
-    for (const { title, description, pubDate } of feed.source?.items ?? []) {
+    for (const { title, description, pubDate, point } of feed.source?.items ?? []) {
       if (typeof title !== 'string' || typeof description !== 'string' || otherStateAgency.test(description) && /^\s*Conn/i.test(description)) continue;
       const [heading = '', kind = ''] = tidy(title).split(/ ?: /, 2);
       const road = ROADS.find(({ name }) => name.test(heading));
@@ -97,11 +106,14 @@ function roadReports(data: LatestResponse, direction: DriveDirection, now: numbe
       if (seen.has(words)) continue;
       seen.add(words);
       const lanes = /\b(local|express) lanes\b/i.exec(words)?.[1]?.toLowerCase() as DriveReport['lanes'];
-      reports.push({ id: words, source: '511NJ', road: road.road, text: backupStretch(words) ?? words, kind, miles: /(\d+(?: \d\/\d)?|\d\/\d) mile (?:delay|backup)/i.exec(words)?.[1], lanes, posted });
+      reports.push({ id: words, source: '511NJ', road: road.road, text: backupStretch(words) ?? words, kind, miles: /(\d+(?: \d\/\d)?|\d\/\d) mile (?:delay|backup)/i.exec(words)?.[1], lanes, posted, spot: spotOf(point) });
     }
   }
   return { reports, unavailable: feeds.some(feed => feed.state !== 'current'), cut: feeds.some(cut) };
 }
+
+/** "The GWB Lower to NY is closed until 5am for roadwork." Never "will be closed". */
+const IS_CLOSED = /\bGWB(?: (Upper|Lower))?(?: Level)? to N[YJ] is closed\b/i;
 
 /** Port Authority's open messages for the bridge that say more than "heavy traffic": the live minutes already say that. */
 function bridgeAlerts(data: LatestResponse, direction: DriveDirection, now: number): DriveReport[] | undefined {
@@ -113,7 +125,7 @@ function bridgeAlerts(data: LatestResponse, direction: DriveDirection, now: numb
     if (state !== 'Open' || typeof SentMessage !== 'string' || !/\b(?:GWB|George Washington Bridge)\b/i.test(SentMessage) || !way.test(SentMessage)) return [];
     if (/heavy (?:traffic )?volumes?|heavy traffic|congestion/i.test(SentMessage) && !/clos|block|crash|accident|incident|disabled|stalled|construction|restrict|suspend|detour/i.test(SentMessage)) return [];
     const posted = alertPostedAt(item);
-    if (posted === undefined || now - posted > ALERT_AGE_MS) return [];
+    if (posted === undefined || now - posted > (IS_CLOSED.test(SentMessage) ? CLOSED_AGE_MS : ALERT_AGE_MS)) return [];
     return [{ id: tidy(SentMessage), source: 'Port Authority' as const, road: 'GW Bridge' as const, text: tidy(SentMessage).replace(/ ?Updates are posted when situations change\.?$/i, ''), kind: '', posted }];
   });
 }
@@ -123,11 +135,14 @@ export function drivingNow(data: LatestResponse, direction: DriveDirection, now:
   const reading = sourceReading(data, 'crossingTimes', now, TUNNEL_MAX_AGE_MS);
   const rows = crossingRows(reading, now, minuteOfDay).filter(row => row.direction === direction);
   const at = (id: CrossingId) => crossing(id, rows.find(row => row.id === id)?.item);
-  const upper = at('upper'), lower = at('lower'), lincoln = at('lincoln');
+  const alerts = bridgeAlerts(data, direction, now);
+  const shut = (alerts ?? []).flatMap(({ text }) => { const match = IS_CLOSED.exec(text); return match ? [match[1]?.toLowerCase() ?? 'both'] : []; });
+  const level = (id: 'upper' | 'lower') => shut.includes(id) || shut.includes('both') ? { id, closed: true, at: at(id).at } : at(id);
+  const upper = level('upper'), lower = level('lower'), lincoln = at('lincoln');
   const roads = roadReports(data, direction, now, new Set<DriveRoad>([
     ...(upper.minutes !== undefined && lower.minutes !== undefined ? ['GW Bridge' as const] : []), ...(lincoln.minutes !== undefined ? ['Lincoln Tunnel' as const] : [])]));
   const order: DriveRoad[] = direction === 'ToNY' ? ['I-80', 'I-95', 'GW Bridge', 'Henry Hudson', 'Harlem River Dr', 'FDR'] : ['FDR', 'Harlem River Dr', 'Henry Hudson', 'GW Bridge', 'I-95', 'I-80'];
-  const alerts = bridgeAlerts(data, direction, now), all = [...alerts ?? [], ...roads.reports];
+  const all = [...alerts ?? [], ...roads.reports];
   /** A difference of a minute is noise, so neither level is called faster. */
   const faster = upper.minutes !== undefined && lower.minutes !== undefined && Math.abs(upper.minutes - lower.minutes) >= 2
     ? upper.minutes < lower.minutes ? 'upper' as const : 'lower' as const : undefined;

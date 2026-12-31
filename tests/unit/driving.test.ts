@@ -104,4 +104,18 @@ describe('reports on the way', () => {
     expect(read({ alerts: [crash, alert('GWB to NY: 40 minute delays due to heavy traffic volume'), alert('GWB to NJ: 1 lane blocked'), { ...crash, state: 'Closed' }, { ...crash, SentTime: '18:00:00' }] }).reports)
       .toEqual([{ id: tidyCrash, source: 'Port Authority', road: 'GW Bridge', kind: '', text: 'GWB upper level to NY: 1 lane blocked due to an accident.', posted: Date.parse('2026-12-27T17:03:46-05:00') }]);
   });
+  // Port Authority's own words and times, Dec 29 to 31, 2026: one message about 10 PM, and crossing times that only stop.
+  it('keeps a level closed all night on one evening message, and never on a plan to close it', () => {
+    const lower: LatestItem = { SentMessage: 'The GWB Lower to NY is closed until 5am for roadwork. Use the Upper level.', SentDate: '12/27/2026', SentTime: '12:40:00', state: 'Open' };
+    const times = [bridge('Upper', 'ToNY', 12), bridge('Lower', 'ToNY', 0, { isDataAvailable: false })];
+    expect(read({ times, alerts: [lower] })).toMatchObject({ lower: { closed: true }, upper: { closed: false, minutes: 12 }, faster: undefined, reports: [{ source: 'Port Authority' }] });
+    expect(read({ times, alerts: [{ ...lower, SentTime: '10:39:00' }] })).toMatchObject({ lower: { closed: false }, reports: [] });
+    for (const more of ([{ state: 'Closed' }, { SentMessage: 'The GWB Lower to NY will be closed from 10pm until 5am for roadwork.' }, { SentMessage: 'The GWB Lower to NJ is closed until 5am.' }] as LatestItem[]))
+      expect(read({ times, alerts: [{ ...lower, ...more }] }).lower.closed).toBe(false);
+    expect(read({ times, alerts: [{ ...lower, SentMessage: 'The GWB to NY is closed.' }] })).toMatchObject({ lower: { closed: true }, upper: { closed: true } });
+  });
+  it('knows where 511NJ puts a report, and only from a whole place', () => {
+    const spots = ['40.85123 -73.95123', '', '40.85123', 'north -73.9'].map(point => read({ incidents: [{ ...i80, point }] }).reports[0]!.spot);
+    expect(spots).toEqual([[40.85123, -73.95123], undefined, undefined, undefined]);
+  });
 });

@@ -53,6 +53,7 @@ import { parseConfidenceQuery } from '../src/domain/arrivalConfidence';
 import { checkedWeather } from '../src/domain/comparableDays';
 import { chargerRoutes, type ChargersEnv } from './chargers';
 import { createEarthTiles, EARTH_ROOT, EARTH_TILES, earthHealth, earthRoot, type EarthEnv } from './earth';
+import { ROAD_AHEAD_PATH, roadAhead, roadAheadHealth, type RoadAheadEnv } from './road-ahead';
 import { createRoadTimesHandler, ROAD_PATH, roadTimesHealth, type RoutingEnv } from './road-times';
 import { STATS_PATH, STATS_TRAINS_ACCEPT, STATS_ZONE } from '../src/domain/stats';
 import { localHour } from '../src/domain/time';
@@ -75,7 +76,7 @@ interface Storage extends Partial<HistoryStorage> {
   getAlarm?(): Promise<number | null>; setAlarm?(at: number): Promise<void>; deleteAlarm?(): Promise<void>;
 }
 interface State { storage: Storage; blockConcurrencyWhile<T>(fn: () => Promise<T>): Promise<T>; waitUntil?(work: Promise<unknown>): void }
-interface Env extends Credentials, RideEnv, RoutingEnv, ChargersEnv, EarthEnv { PUBLIC_READS?: RateLimiter; LIVE_GATES?: string; RAW_ARCHIVE?: string; RAW_OVERFLOW?: string; RAW_PACKS?: string; RAIL_GTFSRT_RAW?: string; RAILDATA_RAW?: string; BUSDV_RAW?: string; SECOND_FEED_GPS?: string; TRAFFIC_RAW?: string; WEATHER_RAW?: string; HISTORY_COLLECTION?: string; HISTORY_CADENCE_TEST_UNTIL?: string; ARRIVAL_BACKFILL?: string; ARRIVAL_CONFIDENCE?: string; EARLIER_BUSES?: string; TRANSIT_TROUBLE?: string; OWNER_HISTORY_SECRET?: string; HISTORY_ARCHIVE?: HistoryBucket; FEED: { idFromName(name: string): unknown; get(id: unknown): { fetch(request: Request): Promise<Response> } } }
+interface Env extends Credentials, RideEnv, RoutingEnv, ChargersEnv, EarthEnv, RoadAheadEnv { PUBLIC_READS?: RateLimiter; LIVE_GATES?: string; RAW_ARCHIVE?: string; RAW_OVERFLOW?: string; RAW_PACKS?: string; RAIL_GTFSRT_RAW?: string; RAILDATA_RAW?: string; BUSDV_RAW?: string; SECOND_FEED_GPS?: string; TRAFFIC_RAW?: string; WEATHER_RAW?: string; HISTORY_COLLECTION?: string; HISTORY_CADENCE_TEST_UNTIL?: string; ARRIVAL_BACKFILL?: string; ARRIVAL_CONFIDENCE?: string; EARLIER_BUSES?: string; TRANSIT_TROUBLE?: string; OWNER_HISTORY_SECRET?: string; HISTORY_ARCHIVE?: HistoryBucket; FEED: { idFromName(name: string): unknown; get(id: unknown): { fetch(request: Request): Promise<Response> } } }
 const OWNER_OVERFLOW_PROBE_PATH = '/v1/owner/raw-overflow-probe';
 /** Internal only: the five-minute backup timer asks the feed object to restart a stopped alarm. The public router refuses it.
  * A Stats address with a query, because for five minutes after a deploy the feed object still runs the previous code:
@@ -266,6 +267,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         droppedBatches: { count: dropped?.count ?? 0, lastAt: dropped?.lastAt ?? null },
         roadTimes: await roadTimesHealth(this.env),
         ...(this.env.GOOGLE_TILES_KEY && { earth: await earthHealth(this.env) }),
+        ...(this.env.TOMTOM_KEY && { roadAhead: await roadAheadHealth(this.env) }),
         lastLimit: lastLimit ? { job: lastLimit.job, reason: lastLimit.reason, at: lastLimit.at } : null,
       };
     }
@@ -1446,6 +1448,11 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
       }
       if (url.pathname === EARTH_ROOT) {
         const response = await earthRoot(request, env);
+        headers.set('content-type', 'application/json');
+        return new Response(response.body, { status: response.status, headers });
+      }
+      if (url.pathname === ROAD_AHEAD_PATH) {
+        const response = await roadAhead(request, env);
         headers.set('content-type', 'application/json');
         return new Response(response.body, { status: response.status, headers });
       }
