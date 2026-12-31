@@ -7,8 +7,8 @@ export type Area = keyof typeof NJ_BORDERS;
 export const AREA_LAYERS = ['area-shade', 'area-edge', 'area-line'] as const;
 export const areaFilter = (layer: typeof AREA_LAYERS[number], area: Area) => only(layer === 'area-shade' ? `around-${area}` : area);
 
-/** Well past every place the map can be moved to. */
-const AROUND = [[-88, 32], [-62, 32], [-62, 48], [-88, 48], [-88, 32]];
+/** The whole world: a wide window zoomed all the way out shows far more than the places the map can be moved to. */
+const AROUND = [[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]];
 /** New Jersey's line, a line for each area a button zooms to, and everything that is not New Jersey. */
 export const bordersSource: GeoJSONSourceSpecification = { type: 'geojson', data: { type: 'FeatureCollection', features: [
   ...(['nj', 'north', 'bergen'] as const).flatMap(area => [

@@ -11,8 +11,8 @@ import { readDbf, readShp } from './shapefile-lib.mjs';
 
 const { values } = parseArgs({ options: { zip: { type: 'string' }, out: { type: 'string', default: 'src/data/njBorders.ts' } } });
 const URL_500K = 'https://www2.census.gov/geo/tiger/GENZ2024/shp/cb_2024_us_county_500k.zip';
-/** The same eight counties Stats calls North Jersey. */
-const NORTH = ['Bergen', 'Essex', 'Hudson', 'Morris', 'Passaic', 'Sussex', 'Union', 'Warren'];
+/** Jeff's four (D142): "the others are too rural". */
+const NORTH = ['Bergen', 'Essex', 'Hudson', 'Passaic'];
 /** About 11 meters: finer than the source. */
 const DIGITS = 4;
 /** Smaller islands (about 0.1 square mile) would be specks on a map of the state. */

@@ -14,6 +14,9 @@ describe('the live map\'s borders', () => {
     ['Mahwah', -74.1435, 41.0887, true, true, true],
     ['Paterson', -74.1718, 40.9168, false, true, true],
     ['Newark', -74.1724, 40.7357, false, true, true],
+    ['Elizabeth', -74.2107, 40.664, false, false, true],
+    ['Morristown', -74.4815, 40.7968, false, false, true],
+    ['Newton', -74.7527, 41.058, false, false, true],
     ['Trenton', -74.7429, 40.2171, false, false, true],
     ['Cape May', -74.906, 38.94, false, false, true],
     ['Port Authority Bus Terminal', -73.9903, 40.7569, false, false, false],
@@ -45,5 +48,8 @@ describe('the live map\'s borders', () => {
   it('cuts New Jersey out of what is dimmed', () => {
     const data = bordersSource.data as unknown as { features: { properties: { area: string }; geometry: { coordinates: unknown[] } }[] };
     expect(data.features.find(({ properties }) => properties.area === 'around-nj')!.geometry.coordinates.slice(1)).toEqual(NJ_BORDERS.nj);
+    // To the edges of the world, so a wide window zoomed all the way out shows no end to the shade.
+    for (const { geometry } of data.features.filter(({ properties }) => properties.area.startsWith('around-')))
+      expect(geometry.coordinates[0]).toEqual(expect.arrayContaining([[-180, -85], [180, 85]]));
   });
 });
