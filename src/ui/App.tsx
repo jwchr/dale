@@ -304,9 +304,8 @@ function keepSavedData() {
 /** Shared appearance/language preferences also apply before schedule data is available. */
 function useSettings() {
   const [settings, setSettings] = useState<Settings>(readSettings);
-  // Settings adopted from another tab are shown but never written back: that tab already
-  // saved them, and it may have saved something newer since. Only this tab's own changes persist.
-  const adopted = useRef(new WeakSet<Settings>());
+  // Only a rider's own change is saved (`change`): never the defaults of a first start, which would keep out the ones
+  // brought from Dale's old address (D147), and never another tab's, which has saved them.
   // Settings this tab changed but could not save yet; they are kept until a save succeeds.
   const pending = useRef(new Set<keyof Settings>());
   const withPending = (base: Settings, from: Settings): Settings => {
@@ -320,9 +319,7 @@ function useSettings() {
       if (event.key !== 'arriba.settings.v1') return;
       setSettings((prev) => {
         // This tab's changes that this browser refused to save stay on screen.
-        const next = withPending(readSettings(), prev);
-        adopted.current.add(next);
-        return next;
+        return withPending(readSettings(), prev);
       });
     };
     window.addEventListener('storage', sync);
@@ -338,14 +335,9 @@ function useSettings() {
     for (const k of changed) pending.current.add(k);
     const merged = withPending(base, next);
     try { setItemNoted(() => store, 'arriba.settings.v1', JSON.stringify(merged)); pending.current.clear(); } catch { /* not saved: kept as pending */ }
-    adopted.current.add(merged);
     setSettings(merged);
   }, [settings]);
   useEffect(() => {
-    if (!adopted.current.has(settings)) try {
-      const value = JSON.stringify(settings);
-      if (store?.getItem('arriba.settings.v1') !== value) store?.setItem('arriba.settings.v1', value);
-    } catch { /* ignore */ }
     document.documentElement.lang = settings.lang;
     document.documentElement.dataset.skin = settings.skin;
     document.documentElement.dataset.look = settings.skin;

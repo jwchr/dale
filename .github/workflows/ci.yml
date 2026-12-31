@@ -100,7 +100,9 @@ jobs:
         continue-on-error: true
       - run: npm run build
         env:
-          BASE: /dale/
+          # Relative, so one build works at jwchr.github.io/dale/ and at dale.jeffchristman.com (D147).
+          BASE: ./
+          VITE_OWN_ADDRESS: ${{ vars.VITE_OWN_ADDRESS }}
           VITE_LIVE_API_URL: ${{ vars.DALE_LIVE_API_URL }}
           VITE_NY_NOW: ${{ vars.VITE_NY_NOW }}
           VITE_HOUR_POOL: ${{ vars.VITE_HOUR_POOL }}

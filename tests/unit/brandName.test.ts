@@ -4,7 +4,7 @@ import { expect, test } from 'vitest';
 // Jeff, Dec 29, 2026: "Dale should have an exclamation mark after every time we see it. It's part of the brand." (D140)
 test('the name is written "Dale!" wherever a rider can read it', () => {
   const files = [...readdirSync('src', { recursive: true, encoding: 'utf8' }).filter(name => /\.tsx?$/.test(name)).map(name => `src/${name}`),
-    'index.html', 'public/manifest.webmanifest', 'public/owner-keys.html', 'public/sw.js'];
+    'index.html', 'public/manifest.webmanifest', 'public/owner-keys.html', 'public/bring.html', 'public/sw.js'];
   expect(files.length).toBeGreaterThan(100);
   const plain = files.flatMap(file => readFileSync(file, 'utf8')
     // Comments may say Dale. A "//" inside a web address is not a comment.

@@ -1,3 +1,4 @@
+import { isDaleOrigin } from './origins';
 import { ROAD_AHEAD_PATH, ROAD_SIDES, roadLines, stretchMeters, type RoadAheadAnswer, type RoadAnswer, type RoadLeg, type RoadSide } from '../src/domain/roadAhead';
 import { readCapped } from './bounded-body';
 import { tooManyRequests, type RateLimiter } from './read-limit';
@@ -63,7 +64,7 @@ async function askSide(side: RoadSide, key: string, fetchImpl: typeof fetch, sig
 
 export async function roadAhead(request: Request, env: RoadAheadEnv, fetchImpl: typeof fetch = fetch, clock: Clock = Date.now): Promise<Response> {
   if (request.method !== 'GET') return error(405, 'road_ahead_method');
-  if (request.headers.get('origin') !== 'https://jwchr.github.io') return error(403, 'road_ahead_origin');
+  if (!isDaleOrigin(request.headers.get('origin'))) return error(403, 'road_ahead_origin');
   if (await tooManyRequests(request, env.PUBLIC_READS, { name: 'road-ahead', delta: 30 })) return error(429, 'road_ahead_limit');
   const key = env.TOMTOM_KEY?.trim(), counter = gate(env);
   if (!key || !counter) return error(503, 'road_ahead_off');

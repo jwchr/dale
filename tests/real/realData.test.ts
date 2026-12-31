@@ -2,6 +2,7 @@
 // you can't keep making all these mistakes"). Reads Dale's public endpoints and site, and NJ Transit's public train timetable file,
 // and asks NJ Transit's live feeds for nothing.
 // Saves nothing, and prints only counts, lines and dates; never the server's address, a trip, a vehicle or a position.
+import { entryScript } from '../../src/data/appUpdate';
 import { unpackSchedule } from '../../src/domain/packedSchedule';
 import { readFileSync } from 'node:fs';
 import { beforeAll, expect, it } from 'vitest';
@@ -134,7 +135,7 @@ it('shows every gate NJ Transit has posted', async () => {
 
 // On Dec 27, 2026 a web address set up for something else took over Dale's pages, and the server refused the page riders
 // landed on, so the app said "Couldn't load the schedule" while every other check here passed.
-// The second is the short address people remember; it only forwards to the first (D128).
+// The second is Dale's own address (D147). Until the move it forwards to the first; from then on Dale's server shows the same files there.
 it.each(['https://jwchr.github.io/dale/', 'http://dale.jeffchristman.com/'])('opens from %s at an address its own server answers', async (typed) => {
   const page = await fetch(typed, { signal: AbortSignal.timeout(45_000) });
   expect(page.status).toBe(200);
@@ -145,6 +146,20 @@ it.each(['https://jwchr.github.io/dale/', 'http://dale.jeffchristman.com/'])('op
     .catch(() => { throw new Error('Dale\'s server did not answer'); });
   expect([answer.status, answer.headers.get('access-control-allow-origin')], 'The app cannot load anything from this address').toEqual([200, origin]);
 });
+
+it('is the same Dale at both addresses', async () => {
+  const script = async (address: string) => {
+    const page = await fetch(address, { signal: AbortSignal.timeout(45_000), cache: 'no-store' });
+    return entryScript(await page.text());
+  };
+  // In the minute a new version is published the two can differ.
+  for (let left = 3; ; left--) {
+    const [old, own] = await Promise.all([script('https://jwchr.github.io/dale/'), script('https://dale.jeffchristman.com/')]);
+    if (old && old === own) return;
+    if (!left) throw new Error('dale.jeffchristman.com does not show the version published on GitHub');
+    await new Promise(resolve => setTimeout(resolve, 30_000));
+  }
+}, 240_000);
 
 it('is still saving buses and finishing Stats days', async () => {
   const health = { ...await get('/v1/collection') as JobHealth, running: (await get('/v1/transit-trouble') as JobHealth).running };

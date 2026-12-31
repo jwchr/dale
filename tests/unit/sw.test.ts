@@ -448,6 +448,15 @@ describe('service worker', () => {
       expect(saved.has(NEW_JS)).toBe(true);
     });
 
+    // A phone that has not opened Dale since before the move still hands its trips over (D147).
+    it('fetches the page that hands trips to the new address, although an older Dale is saved', async () => {
+      saved.set(`${ORIGIN}/dale/`, new Response('<script src="/dale/assets/old.js"></script>'));
+      net = async () => new Response(readFileSync(join(__dirname, '../../public/bring.html'), 'utf8'));
+      const { res, kept } = handle(get('/dale/bring.html', 'navigate'));
+      expect(await (await res!).text()).toContain('#dale-move=');
+      await Promise.allSettled(kept);
+      expect([...saved.keys()]).toEqual([`${ORIGIN}/dale/`]);
+    });
     it('keeps the saved page when the new script fails', async () => {
       await deployed(async () => new Response('busy', { status: 503 }));
       const { res, kept } = handle(get('/dale/', 'navigate'));
