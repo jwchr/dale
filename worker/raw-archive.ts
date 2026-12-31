@@ -72,6 +72,8 @@ export interface RawArchiveState {
   v: 1; credit: { bytes: number; a: number; b: number; writes: number; day: string };
   /** Keyed by feed, or feed:label for BUSDV2 modes. */
   last: Partial<Record<string, string>>; lastAt: Partial<Record<string, number>>; ledgers: Record<string, Ledger>;
+  /** The newest finished hour, kept for the status page after its ledger is in R2 (absent in older checkpoints). */
+  lastHour?: Ledger;
   /** failures counts only our own save errors (R2, checksum, ledger). A source that timed out or answered with an
    *  error is a sourceError instead: nothing was lost on our side (Jeff, Nov 30, 2026: "why do we have 47 errors?").
    *  sourceErrors is absent in older checkpoints, whose failures still include source errors from before this split. */
@@ -482,7 +484,7 @@ export class RawArchive {
       heldSaved: this.state.heldSaved ?? 0, heldNow: this.held.size + (this.durable?.count() ?? 0), errors: this.state.errors ?? {},
       overflowNow: this.durable?.overflowCount() ?? 0, overflowSaved: this.state.overflowSaved ?? 0,
       packingNow: this.packing?.count() ?? 0, packedOpen: this.packing?.packedCount() ?? 0,
-      hoursUTC: this.packing?.visibleLedgers(this.state.ledgers) ?? Object.values(this.state.ledgers), records: this.state.records ?? {} };
+      hoursUTC: this.packing?.visibleLedgers(this.state) ?? Object.values({ ...(this.state.lastHour && { [this.state.lastHour.hour]: this.state.lastHour }), ...this.state.ledgers }), records: this.state.records ?? {} };
   }
   /** Fixed codes only, never upstream error text. Oversized streams have no saved/truncated original. */
   recordFailure(feed: RawFeed, code: string, at: number, checks?: RawCheckPoll, stream: string = feed, emptyBody?: true) {
@@ -1004,6 +1006,7 @@ export class RawArchive {
       const ledger = this.state.ledgers[h]!;
       try {
         await this.put(r2, ops, ledgerKey(ledger), encode(JSON.stringify(ledger)), 'application/json');
+        if (h >= (this.state.lastHour?.hour ?? '')) this.state.lastHour = ledger;
         delete this.state.ledgers[h];
       } catch (error) {
         if (error === R2_NOT_STARTED) {

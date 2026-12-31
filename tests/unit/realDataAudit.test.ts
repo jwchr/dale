@@ -171,7 +171,7 @@ it('catches a job that stopped without an error', () => {
 const NOW = Date.parse('2026-12-25T12:00:00Z');
 const healthy = () => ({
     gates: { enabled: true, routes: [{ state: 'ready' }] },
-    collection: { dataChecks: { flags: [] as string[] }, reason: 'collecting', bytes: 104, byteLimit: 400, databaseBytes: 262, databaseByteLimit: 2000, reservedWrites: 68, dailyWriteReservationLimit: 1000, rawArchive: { reason: 'ready', missing: 110, stuck: 0 },
+    collection: { dataChecks: { flags: [] as string[] }, reason: 'collecting', bytes: 104, byteLimit: 400, databaseBytes: 262, databaseByteLimit: 2000, reservedWrites: 68, dailyWriteReservationLimit: 1000, rawArchive: { hoursUTC: [{}], reason: 'ready', missing: 110, stuck: 0 },
       archive: { reason: 'ready', reservedBytes: 75, rawByteLimit: 498, classAReserved32Days: 1_812, rawClassALimit32Days: 2_850,
         classBReserved32Days: 3_014, rawClassBLimit32Days: 8_850 } },
     arrivalConfidence: { reason: 'ready', bytes: 134, byteLimit: 400, refusedRowLimit: 0, possibleGaps: 1, failures: 0 },
@@ -204,6 +204,8 @@ it('says when a limit is nearly used up or has already dropped something', () =>
   expect(savedAt(NOW - 9 * 60_000)).toEqual([]);
   expect(savedAt(NOW - 10 * 60_000)).toEqual(['The raw archive saved nothing in the last 10 minutes.']);
   expect(savedAt(null)).toEqual(['The raw archive saved nothing in the last 10 minutes.']);
+  for (const hoursUTC of [[], undefined]) expect(with_((h) => { Object.assign(h.collection.rawArchive, { hoursUTC }); }))
+    .toEqual(['The list of saved hours is empty, so Settings cannot show what Dale records.']);
   expect(with_((h) => { h.collection.rawArchive.stuck = 3; })).toEqual(['3 raw answers are stuck and not archived.']);
   expect(with_((h) => { h.arrivalConfidence.refusedRowLimit = 4; })).toEqual(['4 arrival history updates were refused for space.']);
   const days = (d: object) => with_((h) => { Object.assign(h.arrivalConfidence, { days: { refusedRowLimit: 0, unreadableRows: 0, incompleteDates: 0, noteFailures: 0, ...d } }); });
@@ -263,7 +265,7 @@ it('says when a limit is nearly used up or has already dropped something', () =>
   // Too old to act on.
   expect(skipped('2026-12-16', 'archive-timeout')).toEqual([]);
   // An answer without these fields is a problem of its own, never a pass.
-  expect(limitProblems({}, NOW)).toHaveLength(21);
+  expect(limitProblems({}, NOW)).toHaveLength(22);
 });
 
 it('names no-answer and unreadable feeds and ignores agency quality warnings', () => {

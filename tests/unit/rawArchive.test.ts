@@ -806,7 +806,7 @@ describe('raw archive outage recovery', () => {
     h.calls.length = 0;
     await drive(h.raw.capture([], NOW, []));
     expect(h.raw.status()).toMatchObject({ pending: 0, failures, missing: 0 });
-    if (kind === 'ledger') expect(h.raw.status().hoursUTC).toEqual([]);
+    if (kind === 'ledger') expect(h.state.ledgers).toEqual({});
     else expect(h.raw.status().hoursUTC[0]?.feeds.getVehiclePositions?.count).toBe(1);
     expect(h.calls.filter(call => call.slice(4) === key)).toEqual(['put:' + key, 'get:' + key]);
     expect(Date.now()).toBe(NOW + 16_000);
@@ -881,11 +881,11 @@ describe('raw archive outage recovery', () => {
     if (kind === 'ledger') {
       const key = firstCall.slice(4), written = h.objects.get(key);
       expect(written).toBeDefined();
-      expect(h.raw.status().hoursUTC).toHaveLength(1);
+      expect(Object.keys(h.state.ledgers)).toHaveLength(1);
       await h.raw.capture([], clock, []);
       expect(h.calls).toEqual([firstCall, firstCall, 'get:' + key]);
       expect(h.objects.get(key)).toBe(written);
-      expect(h.raw.status().hoursUTC).toEqual([]);
+      expect(h.state.ledgers).toEqual({});
     }
   });
 
@@ -1221,7 +1221,7 @@ describe('private as-received raw archives', () => {
     const key = 'raw/v1/2026-11-01/ledgers/05.json';
     const ledger = JSON.parse(new TextDecoder().decode(h.objects.get(key)));
     expect(ledger.hour).toBe('2026-11-01T05'); expect(ledger.feeds.getVehiclePositions.count).toBe(1);
-    expect(h.raw.status().hoursUTC[0]!.hour).toBe('2026-11-01T06');
+    expect(h.raw.status().hoursUTC.map(({ hour }) => hour)).toEqual(['2026-11-01T05', '2026-11-01T06']);
   });
   it('uses block reservations rather than SQL writes per file and keeps capacity for the normal corridor day', async () => {
     const h = await harness();
@@ -1241,7 +1241,9 @@ describe('private as-received raw archives', () => {
     h.restart(); await h.raw.capture([], NOW + 3600_000, []); h.finish();
     expect(h.objects.get(key)).toEqual(bytes);
     expect(JSON.parse(new TextDecoder().decode(bytes)).feeds.getVehiclePositions.count).toBe(1);
-    expect(h.raw.status().hoursUTC).toHaveLength(0);
+    expect(h.state.ledgers).toEqual({});
+    // The status page keeps the finished hour.
+    expect(h.raw.status().hoursUTC).toEqual([JSON.parse(new TextDecoder().decode(bytes))]);
   });
   it('preserves a conflicting existing object and never acknowledges corrupted readback', async () => {
     const h = await harness(), key = `raw/v1/${new Date(NOW).toISOString().slice(0, 10)}/getVehiclePositions/${NOW}-${sha(original())}.pb.gz`;
@@ -1340,7 +1342,7 @@ describe('private as-received raw archives', () => {
     await h.raw.capture([input(NOW + 3600_000)], NOW + 3600_000, []);
     expect(h.raw.status().reason).toBe('free-storage-budget');
     expect([...h.objects.keys()].filter(k => k.includes('/ledgers/'))).toHaveLength(1);
-    expect(h.raw.status().hoursUTC).toHaveLength(0); expect(h.state.pending).toHaveLength(0);
+    expect(h.state.ledgers).toEqual({}); expect(h.state.pending).toHaveLength(0);
     expect([...h.objects.keys()].filter(k => k.endsWith('.pb.gz'))).toHaveLength(1);
     expect(h.raw.status().missing).toBe(missing + 1);
   });
@@ -2492,7 +2494,7 @@ describe('raw collection through the bus Worker', () => {
     h.time(NOW + 3600_000); await h.poll();
     expect(rawKeys()).toBe(saved); expect(h.railCalls).toBe(railCalls);
     expect([...h.objects.keys()].filter(key => key.startsWith('raw/') && key.includes('ledger'))).toHaveLength(1);
-    expect((await h.health()).rawArchive).toMatchObject({ saving: false, pending: 0, hoursUTC: [] });
+    expect((await h.health()).rawArchive).toMatchObject({ saving: false, pending: 0, hoursUTC: [{ hour: new Date(NOW).toISOString().slice(0, 13) }] });
     h.restart(); h.time(NOW + 3630_000); await h.poll();
     expect((await h.health()).rawArchive).toBeUndefined(); expect(rawKeys()).toBe(saved);
   });
@@ -2815,6 +2817,58 @@ describe('raw pack writer', () => {
     expect(packed(direct)).toHaveLength(0);
     expect(packed(combined)).toHaveLength(1);
     expect(ledger(combined)).toEqual(ledger(direct));
+  });
+
+  it('lists the last finished hour and the current one from its first answer, with every feed in packs', async () => {
+    const h = await harness({ packs: 'weather-poll,busdv-poll' }), hours = () => h.raw.status().hoursUTC;
+    const counts = () => hours().map(({ hour, feeds }) => [hour.slice(11), feeds['weather-poll']?.count, feeds['busdv-poll']?.count]);
+    await h.raw.capture([weather(start), bus(start)], start, []); h.finish();
+    expect(counts()).toEqual([['23', 1, 1]]);
+    // One packed quarter, one answer still waiting, and a source error that opens the hour's saved ledger.
+    h.raw.recordFailure('weather-poll', 'empty-response', start + 16 * minute);
+    await h.raw.capture([weather(start + 17 * minute)], start + 17 * minute, []); h.finish();
+    expect(h.raw.status()).toMatchObject({ packingNow: 1, packedOpen: 2 });
+    expect(counts()).toEqual([['23', 2, 1]]);
+    const before = hours()[0]!.feeds;
+    await h.raw.capture([bus(end)], end, []); h.finish();
+    expect(counts()).toEqual([['23', 2, 1], ['00', undefined, 1]]);
+    await h.raw.capture([], end + 2 * minute, []); h.finish(); h.restart();
+    expect(h.packing!.mark(rawHour(start))?.closedAt).toBeTruthy();
+    expect(counts()).toEqual([['23', 2, 1], ['00', undefined, 1]]);
+    expect(hours()[0]).toEqual(ledger(h));
+    expect(hours()[0]!.feeds).toEqual(before);
+    // The next hour takes its place, and nothing older stays.
+    await h.raw.capture([weather(end + 60 * minute)], end + 62 * minute, []); h.finish(); h.restart();
+    expect(counts()).toEqual([['00', undefined, 1], ['01', 1, undefined]]);
+  });
+
+  it('never counts an hour twice while its seal waits, and a late older hour does not take the list back', async () => {
+    const h = await harness({ packs: 'weather-poll' }), now = end + 2 * minute;
+    await h.raw.capture([weather(start)], start, []);
+    vi.spyOn(h.packing!, 'seal').mockReturnValueOnce(false);
+    await h.raw.capture([], now, []);
+    expect(h.packing!.mark(rawHour(start))).toBeUndefined();
+    expect(h.raw.status().hoursUTC.map(({ feeds }) => feeds['weather-poll']?.count)).toEqual([1]);
+    h.state.lastHour = { hour: rawHour(end), feeds: {} };
+    await h.raw.capture([], now + minute, []);
+    expect(h.packing!.mark(rawHour(start))?.closedAt).toBeTruthy();
+    expect(h.raw.status().hoursUTC.map(({ hour }) => hour)).toEqual([rawHour(end)]);
+  });
+
+  it('reads the list again and again without changing the finished hour, even with an answer still waiting for it', async () => {
+    const h = await harness({ packs: 'weather-poll' });
+    await h.raw.capture([weather(start)], start, []);
+    await h.raw.capture([], end + 2 * minute, []);
+    expect(h.packing!.mark(rawHour(start))?.closedAt).toBeTruthy();
+    const saved = structuredClone(h.state.lastHour);
+    expect(saved?.feeds['weather-poll']?.count).toBe(1);
+    h.db.prepare("INSERT INTO dale_raw_packing VALUES('weather-poll',?,?,'',0,x'00',?)")
+      .run(start - start % (15 * minute), start + 1, JSON.stringify({ rawBytes: 5, gzipBytes: 5 }));
+    for (let i = 0; i < 2; i++) expect(h.raw.status().hoursUTC).toEqual([saved]);
+    expect(h.state.lastHour).toEqual(saved);
+    // A restart between the close and its cleanup leaves the hour's own part of the counts behind.
+    h.state.ledgers[rawHour(start)] = { hour: rawHour(start), feeds: { getAlerts: { count: 1, rawBytes: 1, gzipBytes: 1, identical: 0 } } };
+    expect(h.raw.status().hoursUTC).toEqual([saved]);
   });
 
   it.each([1, 2, 30])('restores %i written answers in DPK1 and the drill', async count => {
