@@ -2,6 +2,7 @@ import type { DriveDirection } from '../domain/crossingForecast';
 import { drivingNow, type Crossing, type DriveReport } from '../domain/driving';
 import { addDays, formatTime12, localYmd, tzOffsetMinutes } from '../domain/time';
 import { carStrings } from './carStrings';
+import { RoadAhead } from './CrossingAerial';
 import { CrossingForecast } from './CrossingForecast';
 import { readingTime } from './dataFormat';
 import type { Lang } from './i18n';
@@ -117,6 +118,7 @@ export function CarTab({ api, lang, now, direction, onDirection }: { api: string
           <span className="car-road">{backup.road}</span> {headline(backup, s)}<span aria-hidden="true"> ›</span></button>}
         {cameras}
       </section>
+      {direction === 'ToNY' && <RoadAhead api={api} clock={at => formatTime12(at, EASTERN, lang)} />}
       <CrossingForecast api={api} lang={lang} now={now} direction={direction} live={{ upper: road.upper, lower: road.lower, lincoln: road.lincoln, holland: road.holland }} />
       <section className="dash-panel" aria-labelledby="car-way">
         <div className="car-head"><h2 id="car-way" className="car-title">{s.onTheWay}</h2><span className="small muted">{[...new Set(road.reports.length ? road.reports.map(report => report.source) : ['511NJ'])].join(', ')}</span></div>

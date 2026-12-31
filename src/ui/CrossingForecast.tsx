@@ -3,7 +3,6 @@ import { dayGuesses, FORECAST_PATH, isHolidayTime, SLOT_MINUTES, SLOTS, type Cro
 import type { Crossing } from '../domain/driving';
 import { addDays, localYmd, parseYmd, tzOffsetMinutes, weekdayIndex } from '../domain/time';
 import { carStrings } from './carStrings';
-import { CrossingAerial } from './CrossingAerial';
 import { DayGraph } from './DayGraph';
 import type { Lang } from './i18n';
 
@@ -67,7 +66,6 @@ export function CrossingForecast({ api, lang, now, direction, live }: { api: str
       {high - low >= 3 && <p className="car-best"><span>{s.quickest(...when(low))} </span><span>{s.slowest(...when(high))}</span></p>}
       <DayGraph lines={lines} first={first} start={ahead ? MORNING_SLOT : first} clock={clock} words={{ min: s.min, pick: s.aheadPick, earlier: s.earlier, later: s.later, between: s.between, none: s.noGuess, closed: s.closed }} />
       <p className="small muted">{lines.some(({ slots }) => slots.slice(first).some(slot => slot && slot[0] < slot[2])) ? s.aheadRange : s.aheadPlain}</p>
-      {pair === 'bridge' && <CrossingAerial api={api} direction={direction} clock={at => clock(Math.floor(at / 60_000 + tzOffsetMinutes(at, EASTERN)) % 1440)} />}
       <p className="small muted">{s.aheadNote(monthDay(data.from))}{isHolidayTime(date) && ` ${s.holiday}`}</p>
     </>}
   </section>;
