@@ -11,8 +11,8 @@ import type { TrainFleet } from './train-fleet';
 import { CLOCK_SKEW_MS } from './normalize';
 import { placesBefore, servedPlaces } from './vehicle-trail';
 
-/** Jeff's four counties (D142). */
-const NORTH = new Set(['bergen', 'passaic', 'hudson', 'essex']);
+/** Jeff's five counties (D142). */
+const NORTH = new Set(['bergen', 'passaic', 'hudson', 'essex', 'union']);
 // Poll-time jitter of about 15 s on a 30 s step can inflate highway speeds; real teleports are far above 100 mph.
 const MIN_FIX_GAP = 10_000, MAX_FIX_GAP = 180_000, MAX_MPH = 100;
 /** How far a place on the list can trail its answer: NJ Transit's buses report about every 30 seconds. */
