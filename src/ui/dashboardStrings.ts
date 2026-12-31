@@ -97,7 +97,7 @@ export const dashboardStrings = {
     closeTrip: 'Cerrar',
     otherTrips: 'Otros viajes guardados',
     tabs: { label: 'Principal', dashboard: 'Inicio', schedules: 'Horarios', routes: 'Paradas', gates: 'Puertas', stats: 'Datos', household: 'Ajustes' },
-    dataTabs: { label: 'Estadísticas y datos guardados', stats: 'Cifras', recorded: 'Registro', recordedTitle: 'Todo lo que guardamos', data: 'Guardados', storm: 'Tormenta' },
+    dataTabs: { label: 'Estadísticas y datos guardados', stats: 'Cifras', recorded: 'Registro', recordedTitle: 'Todo lo que guardamos', data: 'Guardados', storm: 'Clima' },
     schedulesTitle: 'Horarios',
     schedulesIntro: 'Horarios de autobús de todo el día para tus viajes guardados, en ambos sentidos. Los horarios de tren están en Tren.',
     schedulesNone: 'Primero guarda un viaje; luego su horario de todo el día aparece aquí.',

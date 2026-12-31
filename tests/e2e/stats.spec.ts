@@ -1,6 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 import { SAMPLE_AT, statsSample, trainStatsSample } from '../helpers/stats';
+import { dataStrings } from '../../src/ui/dataStrings';
 import { strings, type Lang } from '../../src/ui/i18n';
+import { stormStrings } from '../../src/ui/stormStrings';
 import { STATS_TRAINS_ACCEPT } from '../../src/domain/stats';
 
 const API = 'https://dale-live.test.workers.dev';
@@ -307,20 +309,22 @@ test('before 5 AM the hour chart says when it starts instead of "Not available y
   await expect(stats.locator('.sm-section').filter({ hasText: 'Today by hour' })).not.toContainText('Not available yet');
 });
 
-for (const [width, scale, rows] of [[320, 100, 2], [390, 100, 1], [390, 200, 2]] as const) test(`the four pages behind Stats stay easy to tap and their titles do not jump at ${width} px, ${scale}% text`, async ({ page }) => {
+for (const lang of ['en', 'es'] as const) for (const [width, scale, rows] of [[320, 100, 2], [384, 100, 1], [390, 100, 1], [320, 200, 2], [390, 200, 2]] as const) test(`the four pages behind Stats stay easy to tap and their titles do not jump at ${width} px, ${scale}% text (${lang})`, async ({ page }) => {
   await page.setViewportSize({ width, height: 820 });
-  const { link } = await openHome(page, 'en', statsSample());
+  const { link } = await openHome(page, lang, statsSample());
   await link.click();
   await page.evaluate(s => { document.documentElement.style.fontSize = `${s}%`; }, scale);
+  const t = strings[lang], words = t.dash.dataTabs;
   const pages = page.locator('.data-tabs button'), title = page.locator('main h1');
-  await expect(pages).toHaveText(['Stats', 'Recorded', 'Saved data', 'Storm']);
+  await expect(pages).toHaveText([words.stats, words.recorded, words.data, words.storm]);
   const tops: number[] = [];
-  for (const name of ['Stats', 'Recorded', 'Saved data', 'Storm']) {
-    await pages.filter({ hasText: name }).click();
-    await expect(pages.filter({ hasText: name })).toHaveAttribute('aria-pressed', 'true');
-    await expect(title).toHaveText(new RegExp({ Stats: 'Stats', Recorded: 'Everything we record', 'Saved data': 'Saved data', Storm: 'Storm center' }[name]!));
+  for (const [i, heading] of [t.stats.title, words.recordedTitle, dataStrings[lang].title, stormStrings[lang].title].entries()) {
+    await pages.nth(i).click();
+    await expect(pages.nth(i)).toHaveAttribute('aria-pressed', 'true');
+    await expect(title).toHaveText(heading);
     tops.push((await title.boundingBox())!.y);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${name} fits`).toBe(true);
+    const nav = await page.locator('.data-tabs').evaluate(el => [el.scrollWidth, el.clientWidth]);
+    expect(nav[0], `${heading}: the page names fit`).toBeLessThanOrEqual(nav[1]!);
   }
   expect(Math.max(...tops) - Math.min(...tops), JSON.stringify(tops)).toBeLessThanOrEqual(1);
   const boxes = await pages.evaluateAll(items => items.map(item => { const r = item.getBoundingClientRect(); return { top: Math.round(r.top), width: r.width, height: r.height, cut: item.scrollWidth > item.clientWidth }; }));

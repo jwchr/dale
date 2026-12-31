@@ -42,7 +42,7 @@ for (const lang of ['en', 'es'] as const) {
     });
     await page.goto(url);
     await page.getByRole('navigation', { name: es ? 'Principal' : 'Main' }).getByRole('button', { name: es ? 'Datos' : 'Stats', exact: true }).click();
-    const entry = page.getByRole('button', { name: es ? 'Tormenta' : 'Storm', exact: true });
+    const entry = page.getByRole('button', { name: es ? 'Clima' : 'Storm', exact: true });
     await expect(entry).toBeVisible();
     expect(reads).toBe(0);
     expect((await entry.boundingBox())!.height).toBeGreaterThanOrEqual(44);
