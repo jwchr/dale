@@ -117,11 +117,11 @@ function roadReports(data: LatestResponse, direction: DriveDirection, now: numbe
   return { reports, unavailable: feeds.some(feed => feed.state !== 'current'), cut: feeds.some(cut) };
 }
 
-/** "The GWB Lower to NY is closed until 5am for roadwork." Never "will be closed", nor closed to some: "to trucks". */
-const IS_CLOSED = /\b(?:(?:GWB|George Washington Bridge)(?: (Upper|Lower)(?: (?:and|&) (?:Upper|Lower))?)?|(Upper|Lower))(?: Levels?)? (?:in)?to (NY|NJ|New York|New Jersey) (?:is|are) closed\b(?! to (?!(?:all )?(?:traffic|vehicles)\b))/gi;
+/** "The GWB Lower to NY is closed until 5am for roadwork." Never "will be closed". */
+const IS_CLOSED = /\b(?:(?:GWB|George Washington Bridge)(?: (Upper|Lower)(?: (?:and|&) (?:Upper|Lower))?)?|(Upper|Lower))(?: Levels?)? (?:in)?to (NY|NJ|New York|New Jersey) (?:is|are) closed\b/gi;
 
-/** Who a closure is for, when it is not for cars: "to all vehicles over 10 tons", never the "disabled truck" that caused it. */
-const NOT_CARS = /(?<!\bdue )\b(?:to|for) (?:all |any )?(?:(?:large |heavy )?(?:tractor[- ])?(?:trucks|trailers)|commercial|oversized?|over-?(?:size|width|height|weight)|wide|vehicles (?:weighing )?(?:over|above|more than|wider|taller|higher|longer|heavier))\b|\bexcept (?:for )?(?:passenger )?(?:cars|vehicles|autos)\b/i;
+/** Who a closure is for, read right after "closed", when it is not for cars: "to buses", "to all vehicles over 10 tons", never the "disabled truck" that caused it. */
+const NOT_CARS = /^ to (?!(?:all )?(?:traffic|vehicles)\b)|(?<!\bdue )\b(?:to|for) (?:all |any )?(?:(?:large |heavy )?(?:tractor[- ])?(?:trucks|trailers)|commercial|oversized?|over-?(?:size|width|height|weight)|wide|vehicles (?:weighing )?(?:over|above|more than|wider|taller|higher|longer|heavier))\b|\bexcept (?:for )?(?:passenger )?(?:cars|vehicles|autos)\b/i;
 const DAY_NEXT = /^,? ?(?:on|next|the next|tomorrow|(?:sun|mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?)(?:day)?|\d\S*)\b/i;
 
 /** The levels one message closes this way over the bridge: it can name both levels, or each way over, in one go. */
