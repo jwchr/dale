@@ -2,13 +2,16 @@ import type { CrossingId, DriveDirection } from './crossingForecast';
 import { alertPostedAt, type LatestItem, type LatestResponse } from './latestReadings';
 import { agencyTime, crossingRows, cut, otherStateAgency, sourceReading } from './stormCenter';
 import { TUNNEL_MAX_AGE_MS } from './tripNotices';
+import { localYmd, parseYmd, zonedWallTime } from './time';
+
+const EASTERN = 'America/New_York';
 
 export type Pace = 'jammed' | 'slow' | 'moving';
 export interface Crossing {
   id: CrossingId;
   closed: boolean;
-  /** Closed by a message Port Authority posted, which ends within hours, and not by its crossing times. */
-  posted?: boolean;
+  /** When a closed level opens again, if Port Authority's message says ("until 5am"). */
+  until?: number;
   /** Port Authority's minutes for the whole stretch; undefined without a current reading. */
   minutes?: number;
   usual?: number;
@@ -115,7 +118,23 @@ function roadReports(data: LatestResponse, direction: DriveDirection, now: numbe
 }
 
 /** "The GWB Lower to NY is closed until 5am for roadwork." Never "will be closed", nor "closed to trucks". */
-const IS_CLOSED = /\b(?:GWB|George Washington Bridge)(?: (Upper|Lower))?(?: Level)? (?:in)?to (?:NY|NJ|New York|New Jersey) is closed\b(?! to (?!all\b))/i;
+const IS_CLOSED = /\b(?:(?:GWB|George Washington Bridge)(?: (Upper|Lower)(?: (?:and|&) (?:Upper|Lower))?)?|(Upper|Lower))(?: Levels?)? (?:in)?to (NY|NJ|New York|New Jersey) (?:is|are) closed\b(?! to (?!all\b))/gi;
+
+/** The levels one message closes this way over the bridge: it can name both levels, or each way over, in one go. */
+function closedLevels(text: string, direction: DriveDirection): ('upper' | 'lower')[] {
+  return [...text.matchAll(IS_CLOSED)].filter(([, , , to]) => /^n(?:y|ew york)$/i.test(to!) === (direction === 'ToNY')).flatMap(([words, bridge, level]) => {
+    const one = (bridge ?? level)?.toLowerCase() as 'upper' | 'lower' | undefined;
+    return !one || / (?:and|&) /i.test(words) ? ['upper' as const, 'lower' as const] : [one];
+  });
+}
+
+/** The next time after the message that the clock in New York reads its "until 5am". One with a day beside it, or two of them, is not guessed at. */
+function closedUntil(text: string, posted: number): number | undefined {
+  const [end, another] = [...text.matchAll(/\buntil (\d{1,2})(?::(\d{2}))? ?([ap])\.?m\b\.?(?!,? (?:on |next |tomorrow|(?:sun|mon|tues?|wed|thu|fri|sat)|\d))/gi)];
+  if (!end || another || +end[1]! < 1 || +end[1]! > 12 || +(end[2] ?? 0) > 59) return;
+  const [y, m, d] = parseYmd(localYmd(posted, EASTERN));
+  return [0, 1].map(more => zonedWallTime(y, m, d + more, +end[1]! % 12 + (end[3]!.toLowerCase() === 'p' ? 12 : 0), +(end[2] ?? 0), EASTERN)).find(at => at > posted);
+}
 
 /** Port Authority's open messages for the bridge that say more than "heavy traffic": the live minutes already say that. */
 function bridgeAlerts(data: LatestResponse, direction: DriveDirection, now: number): DriveReport[] | undefined {
@@ -127,7 +146,7 @@ function bridgeAlerts(data: LatestResponse, direction: DriveDirection, now: numb
     if (state !== 'Open' || typeof SentMessage !== 'string' || !/\b(?:GWB|George Washington Bridge)\b/i.test(SentMessage) || !way.test(SentMessage)) return [];
     if (/heavy (?:traffic )?volumes?|heavy traffic|congestion/i.test(SentMessage) && !/clos|block|crash|accident|incident|disabled|stalled|construction|restrict|suspend|detour/i.test(SentMessage)) return [];
     const posted = alertPostedAt(item);
-    if (posted === undefined || now - posted > (IS_CLOSED.test(SentMessage) ? CLOSED_AGE_MS : ALERT_AGE_MS)) return [];
+    if (posted === undefined || now - posted > (closedLevels(SentMessage, direction).length ? CLOSED_AGE_MS : ALERT_AGE_MS)) return [];
     return [{ id: tidy(SentMessage), source: 'Port Authority' as const, road: 'GW Bridge' as const, text: tidy(SentMessage).replace(/ ?Updates are posted when situations change\.?$/i, ''), kind: '', posted }];
   });
 }
@@ -139,9 +158,9 @@ export function drivingNow(data: LatestResponse, direction: DriveDirection, now:
   const at = (id: CrossingId) => crossing(id, rows.find(row => row.id === id)?.item);
   const alerts = bridgeAlerts(data, direction, now);
   const level = (id: 'upper' | 'lower'): Crossing => {
-    const live = at(id), posted = (alerts ?? []).flatMap(({ text, posted }) => { const match = IS_CLOSED.exec(text); return match && (match[1]?.toLowerCase() ?? id) === id ? [posted!] : []; });
+    const live = at(id), message = (alerts ?? []).filter(({ text }) => closedLevels(text, direction).includes(id)).sort((a, b) => b.posted! - a.posted!)[0];
     // Cars that are timed across an hour later say it has opened again, whatever message was left up.
-    return posted.length && (live.minutes === undefined || now - Math.max(...posted) < 60 * 60_000) ? { id, closed: true, posted: !live.closed, at: live.at } : live;
+    return message && (live.minutes === undefined || now - message.posted! < 60 * 60_000) ? { id, closed: true, until: closedUntil(message.text, message.posted!), at: live.at } : live;
   };
   const upper = level('upper'), lower = level('lower'), lincoln = at('lincoln');
   const roads = roadReports(data, direction, now, new Set<DriveRoad>([
@@ -153,6 +172,8 @@ export function drivingNow(data: LatestResponse, direction: DriveDirection, now:
     ? upper.minutes < lower.minutes ? 'upper' as const : 'lower' as const : undefined;
   return {
     upper, lower, faster, lincoln, holland: at('holland'),
+    /** With no messages and no minutes, nothing says whether a level is open. */
+    closuresKnown: !!alerts || [upper, lower].every(({ closed, minutes }) => closed || minutes !== undefined),
     /** In the order the car meets them. */
     reports: order.flatMap(road => all.filter(report => report.road === road)),
     lincolnReports: all.filter(report => report.road === 'Route 495' || report.road === 'Lincoln Tunnel'),

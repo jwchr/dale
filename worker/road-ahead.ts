@@ -64,11 +64,13 @@ export async function roadAhead(request: Request, env: RoadAheadEnv, fetchImpl: 
   if (await tooManyRequests(request, env.PUBLIC_READS, { name: 'road-ahead', delta: 30 })) return error(429, 'road_ahead_limit');
   const key = env.TOMTOM_KEY?.trim(), counter = gate(env);
   if (!key || !counter) return error(503, 'road_ahead_off');
+  // One clock for the whole look, the counter included. A look counted too late stays counted.
+  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(DEADLINE)]);
   try {
-    const taken = await counter.fetch(new Request(TAKE, { method: 'POST' }));
+    signal.throwIfAborted();
+    const taken = await Promise.race([new Promise<never>((_, late) => signal.addEventListener('abort', () => late(signal.reason), { once: true })), counter.fetch(new Request(TAKE, { method: 'POST' }))]);
     if (!taken.ok) return error(taken.status, taken.status === 429 ? 'road_ahead_day' : 'road_ahead_unavailable');
   } catch { return error(503, 'road_ahead_unavailable'); }
-  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(DEADLINE)]);
   const [local, express] = await Promise.all([askSide('local', key, fetchImpl, signal), askSide('express', key, fetchImpl, signal)]);
   if (!local && !express) return error(502, 'road_ahead_unavailable');
   return Response.json({ v: 1, at: clock(), local: local ?? null, express: express ?? null } satisfies RoadAheadAnswer);

@@ -136,9 +136,9 @@ test('a bad day says to stay home, with what is in the way numbered on the photo
 test('with the lower level closed the pick and its lanes are the upper level, and both closed is the end of it', async ({ page }) => {
   await openCar(page, { at: '2026-11-04T07:50' });
   const s = carStrings.en, road = page.locator('.road-ahead'), sides = road.locator('.road-sides > div');
-  const close = async (what: string) => {
+  const close = async (what: string, until = '10am') => {
     const night = latest();
-    night.sources.find(({ name }) => name === 'crossingAlerts')!.items = [{ SentMessage: `The GWB${what} to NY is closed until 10am for roadwork.`, SentDate: '11/04/2026', SentTime: '12:30:00', state: 'Open' }];
+    night.sources.find(({ name }) => name === 'crossingAlerts')!.items = [{ SentMessage: `The GWB${what} to NY is closed until ${until} for roadwork.`, SentDate: '11/04/2026', SentTime: '12:30:00', state: 'Open' }];
     await page.unroute(api + '/v1/latest');
     await page.route(api + '/v1/latest', route => route.fulfill({ headers: cors, json: night }));
     await page.locator('.car-refresh').click();
@@ -151,6 +151,9 @@ test('with the lower level closed the pick and its lanes are the upper level, an
   await expect(sides.nth(1)).toHaveAttribute('data-pick', 'true');
   await expect(road.locator('.road-photo svg g')).toHaveCount(1);
   await expect(road.locator('.road-first')).toContainText(s.road.picks.express[0]![1]);
+  // Until 5 AM is tomorrow, so nothing of today's graph is left for it.
+  await close(' Lower', '5am');
+  await expect(page.locator('.car-plot [data-line="1"] path')).toHaveCount(0);
   await close('');
   await expect(road.locator('.road-shut')).toHaveText(s.road.shut.both);
   await expect(road.locator('.road-verdict')).toHaveCount(0);
@@ -309,6 +312,11 @@ test('the bridge cameras are there when the times are not', async ({ page }) => 
   const s = carStrings.en, cameras = page.getByRole('link', { name: s.cameras });
   await expect(page.getByText(s.failed)).toBeVisible();
   await expect(cameras).toHaveCount(1);
+  // The traffic still shows, with no pick: a closed level would not be known.
+  const road = page.locator('.road-ahead');
+  await expect(road.getByText(s.road.noClosures)).toBeVisible();
+  await expect(road.locator('.road-photo svg g')).toHaveCount(2);
+  await expect(road.locator('[data-pick="true"], .road-lanes, .road-verdict')).toHaveCount(0);
   expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([]);
   await page.unroute(api + '/v1/latest');
   await page.route(api + '/v1/latest', route => route.fulfill({ headers: cors, json: latest() }));

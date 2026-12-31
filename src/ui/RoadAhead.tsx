@@ -12,17 +12,19 @@ const NAMES: [RoadPlace, 'below' | 'above' | 'left'][] = [['parkway', 'below'], 
 /**
  * The drive into the city from the air (Jeff, Dec 31, 2026): how both roadways move, against the usual, what is in the way and which lane to be in.
  * The local is the pick ("you never want to be on the Express. That's where all the tractor trailers go"), unless its level is closed.
+ * With no word on closures it shows the traffic and picks nothing.
  */
-export function RoadAhead({ data, looking, lang, now, shut, pins, children }: { data: RoadAheadAnswer | null | undefined; looking: boolean; lang: Lang; now: number; shut: Record<RoadSide, boolean>; pins: DriveReport[]; children: ReactNode }) {
+export function RoadAhead({ data, looking, lang, now, closures, pins, children }: { data: RoadAheadAnswer | null | undefined; looking: boolean; lang: Lang; now: number; closures?: Record<RoadSide, boolean>; pins: DriveReport[]; children?: ReactNode }) {
   const c = carStrings[lang], s = c.road, live = data && now - data.at < ROAD_AHEAD_MAX_AGE_MS ? data : undefined;
-  const pick: RoadSide = shut.local ? 'express' : 'local', open = !shut[pick];
+  const shut = closures ?? { local: false, express: false }, pick: RoadSide = shut.local ? 'express' : 'local', open = !!closures && !shut[pick];
   const minutes = { local: live?.local && !shut.local ? minutesOf(live.local) : undefined, express: live?.express && !shut.express ? minutesOf(live.express) : undefined };
-  const verdict = minutes[pick] && roadVerdict(minutes[pick]);
+  const verdict = closures && minutes[pick] && roadVerdict(minutes[pick]);
   const shown = ROAD_SIDES.filter(side => minutes[side]);
   const slow = live?.[pick] && minutes[pick] ? slowestSpot(pick, live[pick]) : undefined;
   return <section className="dash-panel road-ahead" data-verdict={verdict} aria-labelledby="car-road">
     <h2 id="car-road" className="car-title">{s.title}</h2>
     {shut.local && shut.express ? <p className="road-shut">{s.shut.both}</p> : ROAD_SIDES.map(side => shut[side] && <p key={side} className="road-shut">{s.shut[side]}</p>)}
+    {!closures && <p>{s.noClosures}</p>}
     {verdict && <p className="road-verdict" data-verdict={verdict}>{s.verdict[verdict]}</p>}
     <p className="small muted">{s.stretch}</p>
     {!live && <p>{looking ? s.loading : s.failed}</p>}

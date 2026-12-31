@@ -45,6 +45,15 @@ it('passes one look straight on, unsaved by any browser or by Dale, with only th
   expect([...objects.get('tomtom')!.saved.values()]).toEqual([{ day: expect.any(String), count: 1 }]);
 });
 
+it('gives up on a counter that never answers, without asking TomTom', async () => {
+  const { env } = setup(), late = new AbortController();
+  env.ROUTING_GATE = { idFromName: (name: string) => name, get: () => ({ fetch: () => { late.abort(); return new Promise(() => {}); } }) } as never;
+  vi.spyOn(AbortSignal, 'timeout').mockReturnValue(late.signal);
+  const response = await createRouter(nyDataset()).fetch(new Request('https://worker.example.test' + ROAD_AHEAD_PATH, { headers: { origin } }), env);
+  expect(response.status).toBe(503);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 it('refuses another site before anything is counted or asked', async () => {
   const { objects, send } = setup();
   expect((await send('https://example.test')).status).toBe(403);

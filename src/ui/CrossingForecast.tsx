@@ -41,9 +41,11 @@ export function CrossingForecast({ api, lang, now, direction, live }: { api: str
   const first = ahead ? FIRST_SLOT : Math.floor(minuteOfDay / SLOT_MINUTES);
   const lines = PAIRS[pair].map(id => {
     // A crossing that is shut right now has no time today, so today's graph leaves it out and says Closed; another day keeps its usual hours.
-    // A closure Port Authority only wrote about ends within hours, so its usual times stay.
-    const { minutes } = live[id], closed = !ahead && live[id].closed && !live[id].posted;
-    return { id, name: s[id], closed, slots: dayGuesses(closed ? undefined : data.crossings[`${id}-${direction}` as CrossingKey]?.[weekday], ahead || minutes === undefined ? undefined : { minuteOfDay: first * SLOT_MINUTES, minutes }) };
+    // One that Port Authority says opens again today keeps its usual hours from then on.
+    const { minutes, until } = live[id], opens = !ahead && live[id].closed && until !== undefined && localYmd(until, EASTERN) === today ? Math.floor(until / 60_000 + tzOffsetMinutes(until, EASTERN)) % 1440 : undefined;
+    const closed = !ahead && live[id].closed && opens === undefined;
+    const slots = dayGuesses(closed ? undefined : data.crossings[`${id}-${direction}` as CrossingKey]?.[weekday], ahead || minutes === undefined ? undefined : { minuteOfDay: first * SLOT_MINUTES, minutes });
+    return { id, name: s[id], closed, slots: opens === undefined ? slots : slots.map((slot, i) => i * SLOT_MINUTES < opens ? null : slot) };
   });
   const dayName = (offset: number, weekdayStyle: 'short' | 'long') => {
     const [y, m, d] = parseYmd(addDays(today, offset));
