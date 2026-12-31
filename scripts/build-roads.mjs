@@ -10,6 +10,7 @@
 // out tags qt;
 // rel["type"="restriction"](40.74,-74.27,41.01,-73.93);
 // out body qt;
+// The Charge tab's wider map (public/data/roads-wide.dat) comes from the same query over WIDE instead, and --wide.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -18,6 +19,9 @@ import { distanceM } from '../src/domain/direction.ts';
 import { DRIVING_MODEL, ROAD_FORMAT } from '../src/domain/roads.ts';
 
 const BOX = [40.74, -74.27, 41.01, -73.93];
+/** Chargers up to 25 miles away: every street inside BOX, and beyond it only the roads that go somewhere. All of its streets would take a phone
+ *  345 MB of memory; this takes about as much as BOX alone, and gave miles within 0.4 of all streets' for 9 of 10 drives (Dec 30, 2026). */
+const WIDE = [40.45, -74.8, 41.36, -73.9], LOCAL = new Set(['residential', 'living_street', 'unclassified']);
 const MAX_BYTES = 1_500_000;
 const METRES_PER_DEGREE = Math.PI * 6_371_000 / 180;
 const SCALE = ROAD_FORMAT.coordinateScale;
@@ -501,6 +505,17 @@ function encodeRoads(header, nodes, roads, turns) {
   return Buffer.concat([size, json, Uint8Array.from(writer.bytes)]);
 }
 
+/** The same roads without the local streets that have no mapped point inside `box`. A street in the middle of an only-turn stays: without it nobody
+ *  could tell at which end of the road before it the rule holds. */
+export function mainRoadsBeyond(osm, [south, west, north, east] = BOX) {
+  const near = new Set(osm.elements.filter(({ type, lat, lon }) => type === 'node' && lat > south && lat < north && lon > west && lon < east).map(({ id }) => id));
+  const middle = new Set(osm.elements.filter(({ type, tags }) => type === 'relation' && Object.values(tags ?? {}).some(value => value.startsWith('only_')))
+    .flatMap(({ members = [] }) => members.filter(({ type, role }) => type === 'way' && role === 'via').map(({ ref }) => ref)));
+  const elements = osm.elements.filter(({ type, id, tags, nodes }) => type !== 'way' || !LOCAL.has(tags?.highway) || middle.has(id) || nodes.some(node => near.has(node)));
+  const used = new Set(elements.flatMap(({ type, nodes }) => type === 'way' ? nodes : []));
+  return { ...osm, elements: elements.filter(({ type, id }) => type !== 'node' || used.has(id)) };
+}
+
 export function buildRoads(osm, box = BOX) {
   const stats = {
     waysSkipped: { accessOrClass: 0, reversible: 0, conditionalClosure: 0 },
@@ -543,9 +558,10 @@ export function buildRoads(osm, box = BOX) {
 
 function main() {
   const started = performance.now();
-  const { values: { osm, out } } = parseArgs({ options: { osm: { type: 'string' }, out: { type: 'string' } } });
-  if (!osm || !out) throw new Error('Usage: node scripts/build-roads.mjs --osm <overpass.json> --out public/data/roads.dat');
-  const { header, stats, bytes, gzip } = buildRoads(JSON.parse(readFileSync(osm, 'utf8')));
+  const { values: { osm, out, wide } } = parseArgs({ options: { osm: { type: 'string' }, out: { type: 'string' }, wide: { type: 'boolean' } } });
+  if (!osm || !out) throw new Error('Usage: node scripts/build-roads.mjs --osm <overpass.json> --out public/data/roads.dat, or --wide --out public/data/roads-wide.dat');
+  const roads = JSON.parse(readFileSync(osm, 'utf8'));
+  const { header, stats, bytes, gzip } = wide ? buildRoads(mainRoadsBeyond(roads), WIDE) : buildRoads(roads);
   writeFileSync(out, gzip);
   console.log(JSON.stringify({ ...header, ...stats, rawBytes: bytes.length, gzipBytes: gzip.length,
     seconds: Number(((performance.now() - started) / 1000).toFixed(3)) }, null, 2));
