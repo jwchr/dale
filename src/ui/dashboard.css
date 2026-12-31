@@ -179,7 +179,7 @@ html:has(.trip-selection .save-bar) { scroll-padding-block-end: calc(var(--tab-b
 .tab-bar { position: fixed; inset-inline: 0; inset-block-end: 0; z-index: 30; padding: 4px max(6px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
   background: var(--glass-strong); border-block-start: 1px solid var(--glass-edge); box-shadow: 0 -6px 20px rgba(0, 0, 0, .12); }
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { .tab-bar { -webkit-backdrop-filter: blur(16px) saturate(1.2); backdrop-filter: blur(16px) saturate(1.2); } }
-.tab-bar ul { display: grid; grid-template-columns: repeat(5, minmax(min-content, auto)); justify-content: space-between; gap: 4px; max-inline-size: 560px; margin: 0 auto; padding: 0; list-style: none; }
+.tab-bar ul { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(min-content, auto); justify-content: space-between; gap: 4px; max-inline-size: 560px; margin: 0 auto; padding: 0; list-style: none; }
 .tab { position: relative; display: grid; justify-items: center; align-content: center; gap: 3px; inline-size: 100%; min-block-size: 56px; padding: 6px 2px 8px; margin: 0;
   border: 0; border-radius: 12px; background: none; color: var(--muted); font-size: .7em; min-inline-size: min(5.14em, 100%); padding-inline: 4px; font-weight: 600; line-height: 1.15; text-align: center; }
 /* Very large text on a narrow phone: labels wrap only between words, and once whole words no longer fit the
@@ -253,3 +253,7 @@ body:has(.sim-gps) { padding-block-start: 2rem; }
   .fav-dashboard:has(.dash-arrivals) > .dash-col { display: flex; flex-direction: column; gap: 12px; min-inline-size: 0; }
   main:has(.dash-arrivals) > .fav-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; align-items: start; }
 }
+
+/* The four pages behind the Stats tab. */
+.data-tabs { inline-size: 100%; }
+.data-tabs button { flex: 1 1 auto; min-width: max-content; padding: 7px 6px; font-weight: 700; }

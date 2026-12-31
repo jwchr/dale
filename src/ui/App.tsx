@@ -61,7 +61,7 @@ import { StopSign } from './StopSign';
 import { TourGuide } from './TourGuide';
 import { NearMe } from './NearMe';
 import { OpenLiveMap } from './openLiveMap';
-import { ArrowRight, BetaPill, GpsSign, BusIcon, RescueIcon, DirectionPanel, FilterIcon, Pin, MinutesTile, StatusPill, TabBar, type DirectionChoice, type Tab } from './Dashboard';
+import { ArrowRight, BetaPill, GpsSign, BusIcon, RescueIcon, DirectionPanel, FilterIcon, Pin, MinutesTile, StatusPill, DataTabs, TabBar, type DirectionChoice, type Tab } from './Dashboard';
 import { HomeConnection } from './HomeConnection';
 import { stopLabel } from './StripMap';
 import type { VehicleObservation } from '../domain/lock';
@@ -135,6 +135,7 @@ type Screen =
   | { name: 'live-map' }
   | { name: 'data' }
   | { name: 'stats' }
+  | { name: 'recorded' }
   | { name: 'storm' }
   | { name: 'car' }
   | { name: 'charge' }
@@ -512,7 +513,7 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
     if (s.name === 'home') return [s];
     const top = st[st.length - 1]!;
     // Tapping Settings (or search, or the guide) again while already there does not stack copies.
-    if (top.name === s.name && ['settings', 'about', 'data', 'stats', 'storm', 'search', 'guide', 'penn', 'car', 'charge', 'live-map', 'schedules', 'gates'].includes(s.name)) return st;
+    if (top.name === s.name && ['settings', 'about', 'data', 'stats', 'recorded', 'storm', 'search', 'guide', 'penn', 'car', 'charge', 'live-map', 'schedules', 'gates'].includes(s.name)) return st;
     // Keep the history short, but never drop home at the bottom: Back must always lead home.
     return st.length >= 20 ? [st[0]!, ...st.slice(2), s] : [...st, s];
   };
@@ -521,10 +522,11 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
   // so Back still returns to the screen the rider came from (Dashboard always starts over at home).
   const activeTab: Tab | undefined = screen.name === 'home' ? 'dashboard'
     : screen.name === 'schedules' || screen.name === 'timetable' || (screen.name === 'penn' && screen.railOnly) ? 'schedules'
-    : screen.name === 'search' || screen.name === 'commute' ? 'routes' : screen.name === 'gates' ? 'gates' : screen.name === 'settings' ? 'household' : undefined;
+    : screen.name === 'search' || screen.name === 'commute' ? 'routes' : screen.name === 'gates' ? 'gates'
+    : ['stats', 'recorded', 'data', 'data-feed', 'storm'].includes(screen.name) ? 'stats' : screen.name === 'settings' ? 'household' : undefined;
   const openTab = (tab: Tab) => {
     if (tab === 'dashboard') { setScreen({ name: 'home' }); return; }
-    const next: Screen = tab === 'schedules' ? { name: 'schedules' } : tab === 'routes' ? { name: 'search' } : tab === 'gates' ? { name: 'gates' } : { name: 'settings' };
+    const next: Screen = tab === 'schedules' ? { name: 'schedules' } : tab === 'routes' ? { name: 'search' } : tab === 'gates' ? { name: 'gates' } : tab === 'stats' ? { name: 'stats' } : { name: 'settings' };
     setScreen(next);
   };
   /** Update the current screen's entry (for example the timetable's chosen day) without adding history. */
@@ -765,6 +767,7 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
       {ds.meta.transcribed && isNjtHoliday(localYmd(now, tz)) && <p className="status-line" data-level="warn" role="note">{t.holidayToday}</p>}
       <main className={screen.name === 'live-map' ? 'live-map-main' : undefined}><OpenLiveMap value={LIVE_API ? () => setScreen({ name: 'live-map' }) : undefined}>
         {(screen.name === 'home' || screen.name === 'car' || screen.name === 'charge' || (screen.name === 'penn' && screen.railOnly)) && toolbar}
+        {(screen.name === 'stats' || screen.name === 'recorded' || screen.name === 'data' || screen.name === 'storm') && LIVE_API && <DataTabs t={t} active={screen.name} onPick={name => updateTop({ name })} />}
         {resumable && !activeLock && <aside className="lock-return" role="note">
           <p>{t.busLock.resumePrompt(formatTime12(resumable.dep.departs, tz, settings.lang), routeLabel(resumable.dep.route.shortName, t.gateTurnpikeExpress), stopName(resumable.dep.pattern.stopIds[resumable.dep.stopIndex]!))}</p>
           <div className="row-between">
@@ -881,6 +884,7 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
           <SavedData api={LIVE_API} lang={settings.lang} name={screen.name === 'data-feed' ? screen.source : undefined}
             now={now} onOpen={source => setScreen({ name: 'data-feed', source })} />
         </LazyScreen>}
+        {screen.name === 'recorded' && LIVE_API && <section className="card"><h1>{t.dash.dataTabs.recordedTitle}</h1><LazyScreen t={t}><DataUsage api={LIVE_API} lang={settings.lang} tz={tz} /></LazyScreen></section>}
         {screen.name === 'stats' && LIVE_API && <section className="card"><LazyScreen t={t}><Stats page api={LIVE_API} lang={settings.lang} now={now} /></LazyScreen></section>}
         {screen.name === 'car' && stormApi && <LazyScreen t={t}><CarTab api={stormApi} lang={settings.lang} now={now} direction={carDirection} onDirection={setCarDirection} /></LazyScreen>}
         {screen.name === 'charge' && stormApi && <LazyScreen t={t}><ChargeTab api={stormApi} lang={settings.lang} now={now} /></LazyScreen>}
@@ -901,11 +905,8 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
         )}
       </OpenLiveMap></main>
       {screen.name !== 'about' && screen.name !== 'live-map' && activeTab !== 'household' && <SourceFooter t={t} demo={ds.meta.demo} onAbout={() => setScreen({ name: 'about' })}
-        note={screen.name === 'storm' ? stormStrings[settings.lang].footer : screen.name === 'car' ? carStrings[settings.lang].footer : screen.name === 'charge' ? t.footerCharge : undefined}
-        links={screen.name === 'home' ? [...(stormApi ? [[stormStrings[settings.lang].title, () => setScreen({ name: 'storm' })] as const] : []),
-          ...(LIVE_API ? [[t.stats.title, () => setScreen({ name: 'stats' })] as const] : []),
-          [dataStrings[settings.lang].title, () => setScreen({ name: 'data' })]] : []} />}
-      <TabBar t={t} active={activeTab} onTab={openTab} />
+        note={screen.name === 'storm' ? stormStrings[settings.lang].footer : screen.name === 'car' ? carStrings[settings.lang].footer : screen.name === 'charge' ? t.footerCharge : undefined} />}
+      <TabBar t={t} stats={!!LIVE_API} active={activeTab} onTab={openTab} />
     </div></BilingualButtons>
   );
 }
@@ -2006,12 +2007,10 @@ function SettingsScreen({ t, settings, setSettings, onGuide, onAbout }: {
   );
 }
 
-function SourceFooter({ t, demo, note, onAbout, links = [] }: { t: Strings; demo?: boolean; note?: string; onAbout: () => void; links?: (readonly [string, () => void])[] }) {
-  // Data links sit in the footer so they share its readable background (D108).
+function SourceFooter({ t, demo, note, onAbout }: { t: Strings; demo?: boolean; note?: string; onAbout: () => void }) {
   return <footer className="foot">
     <span>{note ?? (demo ? t.footerDemo : t.footerData)}</span>{' '}
     <button type="button" className="link" onClick={onAbout}>{t.aboutSources} <span aria-hidden="true">›</span></button>
-    {links.map(([label, open]) => <Fragment key={label}>{' '}<button type="button" className="link" onClick={open}>{label} <span aria-hidden="true">›</span></button></Fragment>)}
   </footer>;
 }
 
