@@ -3,10 +3,11 @@ import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { readActiveWorkerIdentity, workerContentIdentity, workerProofError, workerContentComparison } from './worker-content-identity.mjs';
 // The uploaded Worker must carry exactly the reviewed raw switches. The pack writer is off, or holds
-// the one small feed of step 3 or the feeds of step 4 in docs/plans/2026-12-25-raw-packs.md (every polled one but busdv-poll).
+// every polled feed (step 4 in docs/plans/2026-12-25-raw-packs.md), or, until this is live, all of them but busdv-poll.
 export const RAW_SWITCHES = ['RAW_ARCHIVE', 'RAW_OVERFLOW', 'RAIL_GTFSRT_RAW', 'RAILDATA_RAW', 'BUSDV_RAW', 'TRAFFIC_RAW', 'WEATHER_RAW', 'RAW_PACKS'];
-export const RAW_PACK_FEEDS = 'weather-poll,traffic-poll,getVehiclePositions,getTripUpdates,getAlerts,rail-getVehiclePositions,rail-getTripUpdates,rail-getAlerts,raildata-poll';
-export const rawSwitchValueOk = (name, value) => name === 'RAW_PACKS' ? ['', 'weather-poll', RAW_PACK_FEEDS].includes(value)
+const RAW_PACKS_BEFORE = 'weather-poll,traffic-poll,getVehiclePositions,getTripUpdates,getAlerts,rail-getVehiclePositions,rail-getTripUpdates,rail-getAlerts,raildata-poll';
+export const RAW_PACK_FEEDS = `${RAW_PACKS_BEFORE},busdv-poll`;
+export const rawSwitchValueOk = (name, value) => name === 'RAW_PACKS' ? ['', RAW_PACKS_BEFORE, RAW_PACK_FEEDS].includes(value)
   : value === 'enabled' || (name === 'RAW_OVERFLOW' && value === 'off');
 export const rawSwitchesOk = (bindings, vars) => RAW_SWITCHES.every(name => {
   const found = bindings.filter(b => b.name === name);

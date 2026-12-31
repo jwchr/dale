@@ -206,8 +206,11 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
    *  report, so that one is left to age: the list repeats a silent vehicle for hours. */
   function followOnList(id: string, before: Fix | undefined, { lat, lon, route }: { lat: number; lon: number; route?: string }, at: number) {
     const held = owns.get(id);
-    if (!held || !before || (held.at !== before.at && at - held.at < OWN_QUIET_MS)) return;
-    if ([before, held].some(was => round5(was.lat) === round5(lat) && round5(was.lon) === round5(lon))) return;
+    if (!held || !before) return;
+    const same = (a: { lat: number; lon: number }, b: { lat: number; lon: number }) => round5(a.lat) === round5(b.lat) && round5(a.lon) === round5(b.lon);
+    // The last place is the main feed's, or one already followed, only when both the time and the spot agree: the two feeds can answer at the same millisecond.
+    if (!(held.at === before.at && same(held, before)) && at - held.at < OWN_QUIET_MS) return;
+    if ([before, held].some(was => same(was, { lat, lon }))) return;
     owns.set(id, { lat: round5(lat), lon: round5(lon), at, route: route ?? held.route, was: placesBefore(held, at) });
   }
 
