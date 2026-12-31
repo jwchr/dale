@@ -85,3 +85,26 @@
 .car-dot { position: absolute; inline-size: 14px; block-size: 14px; margin: -7px; border: 2px solid var(--surface); border-radius: 50%; background: var(--line-color); pointer-events: none; }
 @media (forced-colors: active) { .car-key i, .car-dot { forced-color-adjust: none; } }
 @media (forced-colors: active) { .car-sign, .car-pace, .car-road, .car-links a, .car-faster { border: 1px solid CanvasText; box-shadow: none; } }
+
+.car-air { margin: 6px 0 10px; }
+.car-air figcaption { display: grid; gap: 2px; margin-block-end: 8px; }
+.car-air figcaption span { font-size: .92rem; line-height: 1.4; }
+.car-air-box { position: relative; overflow: hidden; border-radius: 12px; }
+.car-air-box img { display: block; inline-size: 100%; block-size: auto; filter: brightness(.72) saturate(.75); }
+.car-air-box svg { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; }
+.car-air-box path { fill: none; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.car-air-edge { stroke: #fff; stroke-width: 9; }
+.car-air-road { stroke-width: 6; }
+.car-air-road[data-pace='moving'], .car-air-key [data-pace='moving'] { --pace: #1fae5b; }
+.car-air-road[data-pace='slow'], .car-air-key [data-pace='slow'] { --pace: #ff9a1f; }
+.car-air-road[data-pace='jammed'], .car-air-key [data-pace='jammed'] { --pace: #d3261b; }
+.car-air-road { stroke: var(--pace); }
+.car-air-dot { position: absolute; inline-size: 16px; block-size: 16px; margin: -8px; border-radius: 50%; background: #fff; border: 4px solid #111; }
+.car-air-tag, .car-air-name { position: absolute; white-space: nowrap; font-size: .8rem; font-weight: 750; line-height: 1.2; }
+.car-air-tag { padding: 3px 7px; border-radius: 7px; background: #111; color: #fff; }
+.car-air-tag[data-side='under-right'] { transform: translate(-10px, 14px); }
+.car-air-tag[data-side='under-left'] { transform: translate(calc(-100% + 12px), 14px); }
+.car-air-name { transform: translate(-50%, -50%); color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000, 0 1px 4px #000; }
+.car-tab .car-air-key { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-block: 8px 4px; font-size: .85rem; font-weight: 650; }
+.car-air-key span { display: inline-flex; align-items: center; gap: 6px; }
+.car-air-key span::before { content: ''; inline-size: 18px; block-size: 6px; border-radius: 3px; background: var(--pace); }
