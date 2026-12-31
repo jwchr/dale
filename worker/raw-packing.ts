@@ -121,8 +121,9 @@ export class RawPacking {
   /** The last finished hour and every open one, oldest first, with the answers still waiting for their pack: an hour's
    *  first pack comes about 17 minutes in, and until then the list would be empty. */
   visibleLedgers(state: Pick<RawArchiveState, 'ledgers' | 'lastHour'>) {
-    const ledgers: Record<string, Ledger> = { ...(state.lastHour && { [state.lastHour.hour]: state.lastHour }), ...state.ledgers };
-    for (const hour of this.hours())
+    // A closed hour's own ledger in the state is only its part outside the packs, until cleanup: the finished hour wins.
+    const ledgers: Record<string, Ledger> = { ...state.ledgers, ...(state.lastHour && { [state.lastHour.hour]: state.lastHour }) };
+    for (const hour of new Set([...this.hours(), ...Object.keys(state.ledgers)]))
       if (this.mark(hour)?.closedAt == null) ledgers[hour] = this.ledger(hour, state.ledgers[hour]);
     if (this.packing) for (const row of this.sql.exec(`SELECT feed,quarter,COUNT(*) AS count,SUM(json_extract(manifest,'$.rawBytes')) AS rawBytes,
       SUM(json_extract(manifest,'$.gzipBytes')) AS gzipBytes,SUM(json_extract(manifest,'$.identical')) AS identical

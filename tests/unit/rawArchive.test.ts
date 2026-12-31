@@ -2866,6 +2866,9 @@ describe('raw pack writer', () => {
       .run(start - start % (15 * minute), start + 1, JSON.stringify({ rawBytes: 5, gzipBytes: 5 }));
     for (let i = 0; i < 2; i++) expect(h.raw.status().hoursUTC).toEqual([saved]);
     expect(h.state.lastHour).toEqual(saved);
+    // A restart between the close and its cleanup leaves the hour's own part of the counts behind.
+    h.state.ledgers[rawHour(start)] = { hour: rawHour(start), feeds: { getAlerts: { count: 1, rawBytes: 1, gzipBytes: 1, identical: 0 } } };
+    expect(h.raw.status().hoursUTC).toEqual([saved]);
   });
 
   it.each([1, 2, 30])('restores %i written answers in DPK1 and the drill', async count => {
