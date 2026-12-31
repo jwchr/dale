@@ -13,6 +13,8 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  # How the night's look for a new bus timetable went (bus-timetable.yml).
+  actions: read
 concurrency:
   group: dale-real-data-check
   cancel-in-progress: false
@@ -33,3 +35,4 @@ jobs:
       - run: npm run check:real
         env:
           DALE_WORKER_URL: ${{ vars.DALE_WORKER_URL }}
+          GITHUB_TOKEN: ${{ github.token }}

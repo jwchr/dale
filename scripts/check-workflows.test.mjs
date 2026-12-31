@@ -101,6 +101,24 @@ test('every publish takes the newest train timetable, and only a changed one sta
   assert.deepEqual(publish.steps.map(step => step.run ?? step.uses), ['gh workflow run ci.yml --ref main']);
 });
 
+test('the night switch of the bus timetable can start runs on main and nothing more', () => {
+  const night = workflow('bus-timetable.yml'), { take } = night.jobs;
+  assert.deepEqual(Object.keys(night.jobs), ['take']);
+  assert.deepEqual(night.permissions, { contents: 'read' });
+  assert.deepEqual(take.permissions, { contents: 'read', actions: 'write' });
+  assert.equal(take.if, "github.ref == 'refs/heads/main' && github.repository == 'jwchr/dale'");
+  // One at a time, and a waiting one is never cut off by the next.
+  assert.deepEqual(night.concurrency, { group: 'dale-bus-timetable', 'cancel-in-progress': false });
+  // No package and no other command runs beside the token, and no secret is handed over.
+  assert.deepEqual(take.steps.flatMap(step => step.run ?? []), ['node scripts/nightly-timetable.mjs']);
+  assert.deepEqual(take.steps.at(-1).env, { GITHUB_TOKEN: '${{ github.token }}' });
+  assert.ok(!JSON.stringify(night).includes('secrets.'));
+  // The names it passes on must stay the ones live-worker.yml takes ("on" reads as true in this YAML).
+  const inputs = workflow('live-worker.yml').true.workflow_dispatch.inputs;
+  for (const mode of ['schedule-check', 'qualify-enabled', 'rollover-enabled']) assert.ok(inputs.history_collection.options.includes(mode));
+  assert.ok(inputs.canonical_context_key && inputs.expected_worker_version);
+});
+
 test('the test result is green only when the unit tests and every browser half pass', () => {
   const { jobs } = workflow('ci.yml');
   const gate = jobs.test;

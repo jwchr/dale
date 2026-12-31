@@ -1,0 +1,36 @@
+name: Bus timetable
+# Takes NJ Transit's new bus timetable by itself, between 2 and 4 AM Eastern (D145). It starts the reviewed runs of
+# live-worker.yml (schedule-check, qualify-enabled, rollover-enabled) and holds no NJ Transit or Cloudflare secret.
+# GitHub starts timed runs 3 to 8 hours late here, so there are many: one that starts in the evening waits for 2 AM, one
+# outside the night hours stops at once, and after a finished look the rest of that night's stop too. Started by hand it
+# looks right away. A red run changed nothing or says which step to read; `npm run check:real` turns red with it.
+on:
+  schedule:
+    - cron: '17,47 19-23 * * *'
+    - cron: '17 0-7 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: dale-bus-timetable
+  cancel-in-progress: false
+jobs:
+  take:
+    if: github.ref == 'refs/heads/main' && github.repository == 'jwchr/dale'
+    runs-on: ubuntu-latest
+    # Up to five and a quarter hours of waiting, then about 15 minutes of work.
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      # No npm install: nothing but this repository's own code runs beside this token.
+      - run: node scripts/nightly-timetable.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
