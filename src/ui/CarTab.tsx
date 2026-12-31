@@ -88,7 +88,7 @@ function Reports({ reports, lang, now, s, pins = [] }: { reports: DriveReport[];
 export function CarTab({ api, lang, now, direction, onDirection }: { api: string; lang: Lang; now: number; direction: DriveDirection; onDirection: (way: DriveDirection) => void }) {
   const s = carStrings[lang];
   const [data, refresh, read] = useLatest(api, REFRESH_MS, { keepLast: true });
-  const [traffic, lookAgain] = usePolled(direction === 'ToNY' ? api + ROAD_AHEAD_PATH : undefined, isRoadAhead, TRAFFIC_MS, { keepLast: true });
+  const [traffic, lookAgain, looking] = usePolled(direction === 'ToNY' ? api + ROAD_AHEAD_PATH : undefined, isRoadAhead, TRAFFIC_MS, { keepLast: true });
   const road = data && drivingNow(data, direction, now, Math.floor(now / 60_000 + tzOffsetMinutes(now, EASTERN)) % 1440);
   const at = road && (road.upper.at ?? road.lower.at ?? road.lincoln.at ?? road.holland.at), backup = road?.reports.find(report => report.miles);
   const pins = direction === 'ToNY' && road ? pinned(road.reports) : [];
@@ -133,7 +133,7 @@ export function CarTab({ api, lang, now, direction, onDirection }: { api: string
           <span className="car-road">{backup.road}</span> {headline(backup, s)}<span aria-hidden="true"> ›</span></button>}
         {cameras}
       </section>
-      {direction === 'ToNY' && <RoadAhead data={traffic} lang={lang} now={now} shut={{ local: road.lower.closed, express: road.upper.closed }} pins={pins}>{onTheWay('h3')}</RoadAhead>}
+      {direction === 'ToNY' && <RoadAhead data={traffic} looking={looking === 'reading'} lang={lang} now={now} shut={{ local: road.lower.closed, express: road.upper.closed }} pins={pins}>{onTheWay('h3')}</RoadAhead>}
       <CrossingForecast api={api} lang={lang} now={now} direction={direction} live={{ upper: road.upper, lower: road.lower, lincoln: road.lincoln, holland: road.holland }} />
       {direction === 'ToNJ' && <section className="dash-panel" aria-labelledby="car-way">{onTheWay('h2')}</section>}
       <section className="dash-panel" aria-labelledby="car-door">

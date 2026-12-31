@@ -29,7 +29,7 @@ export const carStrings = {
       steps: ['Under 10 mph', '10s', '20s', '30s', '40 and up'],
       places: { parkway: 'Parkway', hackensack: 'Hackensack', i95: 'I-95', fortLee: 'Fort Lee', bridge: 'GW Bridge', manhattan: 'Manhattan' }, bridgeShort: 'Bridge',
       near: { parkway: 'near the Parkway', hackensack: 'near Hackensack', i95: 'where I-80 meets I-95', fortLee: 'in Fort Lee', bridge: 'on the bridge', manhattan: 'in Manhattan' },
-      clock: 'Port Authority’s crossing time', slowest: (side: string, mph: number, where: string) => `Slowest on the ${side.toLowerCase()}: ${mph} mph ${where}.`,
+      clock: 'The part Port Authority times', slowest: (side: string, mph: number, where: string) => `Slowest on the ${side.toLowerCase()}: ${mph} mph ${where}.`,
       lanes: 'Which lane', lane: { local: 'Local', express: 'Express' },
       picks: {
         local: [['I-80, right after the Parkway', 'Right two lanes'], ['Fort Lee, for the lower level', 'Right two lanes'], ['Off the bridge to the Henry Hudson', 'Left side, first exit'], ['Off the bridge to the FDR', 'Left lane, second exit']],
@@ -67,7 +67,7 @@ export const carStrings = {
       steps: ['Menos de 10 mph', '10 a 19', '20 a 29', '30 a 39', '40 o más'],
       places: { parkway: 'Parkway', hackensack: 'Hackensack', i95: 'I-95', fortLee: 'Fort Lee', bridge: 'GW Bridge', manhattan: 'Manhattan' }, bridgeShort: 'Puente',
       near: { parkway: 'cerca del Parkway', hackensack: 'cerca de Hackensack', i95: 'donde la I-80 se une a la I-95', fortLee: 'en Fort Lee', bridge: 'en el puente', manhattan: 'en Manhattan' },
-      clock: 'Tiempo de cruce de Port Authority', slowest: (side: string, mph: number, where: string) => `Lo más lento, lado ${side.toLowerCase()}: ${mph} mph ${where}.`,
+      clock: 'Lo que mide Port Authority', slowest: (side: string, mph: number, where: string) => `Lo más lento, lado ${side.toLowerCase()}: ${mph} mph ${where}.`,
       lanes: 'Qué carril', lane: { local: 'Local', express: 'Expreso' },
       picks: {
         local: [['I-80, justo después del Parkway', 'Los dos de la derecha'], ['Fort Lee, para el nivel inferior', 'Los dos de la derecha'], ['Del puente al Henry Hudson', 'Lado izquierdo, primera salida'], ['Del puente al FDR', 'Carril izquierdo, segunda salida']],

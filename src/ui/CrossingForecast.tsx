@@ -41,7 +41,8 @@ export function CrossingForecast({ api, lang, now, direction, live }: { api: str
   const first = ahead ? FIRST_SLOT : Math.floor(minuteOfDay / SLOT_MINUTES);
   const lines = PAIRS[pair].map(id => {
     // A crossing that is shut right now has no time today, so today's graph leaves it out and says Closed; another day keeps its usual hours.
-    const { minutes } = live[id], closed = !ahead && live[id].closed;
+    // A closure Port Authority only wrote about ends within hours, so its usual times stay.
+    const { minutes } = live[id], closed = !ahead && live[id].closed && !live[id].posted;
     return { id, name: s[id], closed, slots: dayGuesses(closed ? undefined : data.crossings[`${id}-${direction}` as CrossingKey]?.[weekday], ahead || minutes === undefined ? undefined : { minuteOfDay: first * SLOT_MINUTES, minutes }) };
   });
   const dayName = (offset: number, weekdayStyle: 'short' | 'long') => {

@@ -112,7 +112,15 @@ describe('reports on the way', () => {
     expect(read({ times, alerts: [{ ...lower, SentTime: '10:39:00' }] })).toMatchObject({ lower: { closed: false }, reports: [] });
     for (const more of ([{ state: 'Closed' }, { SentMessage: 'The GWB Lower to NY will be closed from 10pm until 5am for roadwork.' }, { SentMessage: 'The GWB Lower to NJ is closed until 5am.' }] as LatestItem[]))
       expect(read({ times, alerts: [{ ...lower, ...more }] }).lower.closed).toBe(false);
-    expect(read({ times, alerts: [{ ...lower, SentMessage: 'The GWB to NY is closed.' }] })).toMatchObject({ lower: { closed: true }, upper: { closed: true } });
+    // Closed to trucks is open to a car, and the bridge's whole name counts too.
+    expect(read({ times, alerts: [{ ...lower, SentMessage: 'The GWB Lower to NY is closed to trucks.' }] }).lower.closed).toBe(false);
+    for (const SentMessage of ['The George Washington Bridge Lower Level to New York is closed to all traffic.', 'GWB Lower Level to NY is closed due to an accident.'])
+      expect(read({ times, alerts: [{ ...lower, SentMessage }] }).lower).toMatchObject({ closed: true, posted: true });
+    // A message left up for hours loses to cars that are timed across; one from the last hour does not.
+    const timed = [bridge('Upper', 'ToNY', 12), bridge('Lower', 'ToNY', 14)];
+    expect(read({ times: timed, alerts: [lower] }).lower).toMatchObject({ closed: false, minutes: 14 });
+    expect(read({ times: timed, alerts: [{ ...lower, SentTime: '22:20:00' }] }).lower.closed).toBe(true);
+    expect(read({ times, alerts: [{ ...lower, SentTime: '22:20:00', SentMessage: 'The GWB to NY is closed.' }] })).toMatchObject({ lower: { closed: true }, upper: { closed: true } });
   });
   it('knows where 511NJ puts a report, and only from a whole place', () => {
     const spots = ['40.85123 -73.95123', '', '40.85123', 'north -73.9'].map(point => read({ incidents: [{ ...i80, point }] }).reports[0]!.spot);

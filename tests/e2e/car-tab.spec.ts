@@ -86,7 +86,7 @@ for (const lang of ['en', 'es'] as const) test(`the bridge, the hours ahead, the
   await expect(sides.nth(1)).toContainText(/4[89] min/);
   await expect(road.locator('.road-photo svg g')).toHaveCount(2);
   await expect(road.locator('.road-lanes [data-pick="true"]')).toHaveText([s.road.lane.local, s.road.lane.local].map(name => '↑' + name));
-  await expect(road.locator('.road-picks')).toContainText(s.road.picks.local[0]![1]);
+  await expect(road.locator('.road-first')).toContainText(s.road.picks.local[0]![1]);
   await expect(page.getByText(s.aheadNote(lang === 'en' ? 'Oct 7' : '7 oct'))).toBeVisible();
   await expect(page.locator('.car-backup')).toHaveCount(0);
   // The city's own camera page, at pictures of the bridge. Nothing about the rider goes with it.
@@ -138,7 +138,7 @@ test('with the lower level closed the pick and its lanes are the upper level, an
   const s = carStrings.en, road = page.locator('.road-ahead'), sides = road.locator('.road-sides > div');
   const close = async (what: string) => {
     const night = latest();
-    night.sources.find(({ name }) => name === 'crossingAlerts')!.items = [{ SentMessage: `The GWB${what} to NY is closed until 5am for roadwork.`, SentDate: '11/04/2026', SentTime: '03:00:00', state: 'Open' }];
+    night.sources.find(({ name }) => name === 'crossingAlerts')!.items = [{ SentMessage: `The GWB${what} to NY is closed until 10am for roadwork.`, SentDate: '11/04/2026', SentTime: '12:30:00', state: 'Open' }];
     await page.unroute(api + '/v1/latest');
     await page.route(api + '/v1/latest', route => route.fulfill({ headers: cors, json: night }));
     await page.locator('.car-refresh').click();
@@ -146,12 +146,15 @@ test('with the lower level closed the pick and its lanes are the upper level, an
   await close(' Lower');
   await expect(road.locator('.road-shut')).toHaveText(s.road.shut.local);
   await expect(sides.first()).toContainText(s.closed);
+  // It opens again at 10 AM, so the graph keeps its usual hours.
+  await expect(page.locator('.car-plot [data-line="1"] path').first()).toBeAttached();
   await expect(sides.nth(1)).toHaveAttribute('data-pick', 'true');
   await expect(road.locator('.road-photo svg g')).toHaveCount(1);
-  await expect(road.locator('.road-picks')).toContainText(s.road.picks.express[0]![1]);
+  await expect(road.locator('.road-first')).toContainText(s.road.picks.express[0]![1]);
   await close('');
   await expect(road.locator('.road-shut')).toHaveText(s.road.shut.both);
   await expect(road.locator('.road-verdict')).toHaveCount(0);
+  await expect(road.locator('[data-pick="true"], .road-lanes')).toHaveCount(0);
 });
 
 test('without the live traffic the photo, the reports and the lanes stay', async ({ page }) => {

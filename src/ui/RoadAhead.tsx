@@ -13,20 +13,20 @@ const NAMES: [RoadPlace, 'below' | 'above' | 'left'][] = [['parkway', 'below'], 
  * The drive into the city from the air (Jeff, Dec 31, 2026): how both roadways move, against the usual, what is in the way and which lane to be in.
  * The local is the pick ("you never want to be on the Express. That's where all the tractor trailers go"), unless its level is closed.
  */
-export function RoadAhead({ data, lang, now, shut, pins, children }: { data: RoadAheadAnswer | null | undefined; lang: Lang; now: number; shut: Record<RoadSide, boolean>; pins: DriveReport[]; children: ReactNode }) {
+export function RoadAhead({ data, looking, lang, now, shut, pins, children }: { data: RoadAheadAnswer | null | undefined; looking: boolean; lang: Lang; now: number; shut: Record<RoadSide, boolean>; pins: DriveReport[]; children: ReactNode }) {
   const c = carStrings[lang], s = c.road, live = data && now - data.at < ROAD_AHEAD_MAX_AGE_MS ? data : undefined;
-  const pick: RoadSide = shut.local && !shut.express ? 'express' : 'local';
+  const pick: RoadSide = shut.local ? 'express' : 'local', open = !shut[pick];
   const minutes = { local: live?.local && !shut.local ? minutesOf(live.local) : undefined, express: live?.express && !shut.express ? minutesOf(live.express) : undefined };
   const verdict = minutes[pick] && roadVerdict(minutes[pick]);
   const shown = ROAD_SIDES.filter(side => minutes[side]);
   const slow = live?.[pick] && minutes[pick] ? slowestSpot(pick, live[pick]) : undefined;
-  return <section className="dash-panel road-ahead" aria-labelledby="car-road">
+  return <section className="dash-panel road-ahead" data-verdict={verdict} aria-labelledby="car-road">
     <h2 id="car-road" className="car-title">{s.title}</h2>
     {shut.local && shut.express ? <p className="road-shut">{s.shut.both}</p> : ROAD_SIDES.map(side => shut[side] && <p key={side} className="road-shut">{s.shut[side]}</p>)}
     {verdict && <p className="road-verdict" data-verdict={verdict}>{s.verdict[verdict]}</p>}
     <p className="small muted">{s.stretch}</p>
-    {!live && <p>{data === undefined ? s.loading : s.failed}</p>}
-    {live && <div className="road-sides">{ROAD_SIDES.map(side => <div key={side} data-pick={side === pick}>
+    {!live && <p>{looking ? s.loading : s.failed}</p>}
+    {live && <div className="road-sides">{ROAD_SIDES.map(side => <div key={side} data-pick={open && side === pick}>
       <strong>{s.sides[side]}</strong><span>{s.sideNote[side]}</span>
       {minutes[side] ? <><b className="car-min">{minutes[side].now}<small> {c.min}</small></b><span>{c.usually(minutes[side].usual)}</span></> : <b className="car-none">{shut[side] ? c.closed : c.noTime}</b>}
     </div>)}</div>}
@@ -50,9 +50,10 @@ export function RoadAhead({ data, lang, now, shut, pins, children }: { data: Roa
       {slow && <p className="small">{s.slowest(s.sides[pick], slow.mph, s.near[slow.place])}</p>}
     </>}
     {children}
-    <h3 className="car-title">{s.lanes}</h3>
+    {open && <><h3 className="car-title">{s.lanes}</h3>
+    <p className="road-first"><span>{s.picks[pick][0]![0]}</span> <strong>{s.picks[pick][0]![1]}</strong></p>
     <ol className="road-lanes" role="list">{(['express', 'express', 'local', 'local'] as const).map((side, i) => <li key={i} data-pick={side === pick}><span aria-hidden="true">↑</span>{s.lane[side]}</li>)}</ol>
-    <dl className="road-picks">{s.picks[pick].map(([where, lane]) => <div key={where}><dt>{where}</dt><dd>{lane}</dd></div>)}</dl>
+    <dl className="road-picks">{s.picks[pick].slice(1).map(([where, lane]) => <div key={where}><dt>{where}</dt><dd>{lane}</dd></div>)}</dl></>}
     <p className="small muted">{live ? s.credit(formatTime12(live.at, 'America/New_York', lang)) : 'Roads © OpenStreetMap · USGS'}</p>
   </section>;
 }
