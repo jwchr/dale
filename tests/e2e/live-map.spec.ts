@@ -308,6 +308,9 @@ test('New Jersey stands out from the states around it, and the area picked is ou
   }).toPass({ timeout: 25_000 });
   await page.getByRole('button', { name: 'North Jersey', exact: true }).click();
   await expect(async () => expect((await look(10, 280, 150, 240)).blue).toBeGreaterThan(200)).toPass({ timeout: 15_000 });
+  // Held sideways the zoom buttons sit beside the area buttons, whose row must not take their taps.
+  await page.setViewportSize({ width: 667, height: 375 });
+  for (const name of ['Zoom in', 'Zoom out']) await page.getByRole('button', { name, exact: true }).click({ timeout: 5000 });
 });
 
 test('the live map fills the screen with the wordmark in its top left corner, and Back leaves it (D140)', async ({ page }) => {
