@@ -186,6 +186,8 @@ test('after a failed opening, the next tap on a bus asks again', async ({ page }
   await follow();
   await expect.poll(() => asked.roots).toBe(1);
   delete answer.root;
+  // A tap while the camera is still dropping in stops it on the way, with the bus off the middle; it takes 1.4 seconds.
+  await page.waitForTimeout(2000);
   await expect(async () => {
     const { width, height } = (await canvas.boundingBox())!;
     await canvas.click({ position: { x: width / 2 - 20, y: height / 2 + 10 } });
