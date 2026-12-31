@@ -119,7 +119,7 @@ export function Stats({ api, lang, now, page }: { api: string; lang: Lang; now: 
           <p className="sm-big">{value(data.regions[key]?.now)}</p>
           {data.regions[key] && <p className="sm-lbl">{s.buses}</p>}
           <p className="sm-name">{s.regions[key]}</p>
-          {key === 'north' && <p className="sm-sub">Bergen, Essex, Hudson, Morris, Passaic, Sussex, Union, Warren</p>}
+          {key === 'north' && <p className="sm-sub">Bergen, Passaic, Hudson, Essex</p>}
           {key === 'lines' && <p className="sm-sub">{STATS_ROUTES.join(', ')}</p>}
           {data.regions[key] && <p className="sm-age">{age(data.sourceAt)}</p>}
         </div>)}

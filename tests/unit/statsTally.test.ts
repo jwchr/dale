@@ -41,14 +41,17 @@ it('uses the coverage rail rule and skips absent, invalid and out-of-range fixes
   expect(tally.snapshot(start + 60_000).regions.nj).toMatchObject({ now: 0 });
 });
 
-it('uses bbox and ray casting for county membership and counts lines regardless of county', () => {
+it('uses bbox and ray casting for county membership, counts lines regardless of county, and calls Passaic but not Morris North Jersey (D142)', () => {
   const countyAt = compileCountyShapes(counties);
   expect([countyAt(0.1, 0), countyAt(0.124, 0), countyAt(0.1215, 0.0005), countyAt(0.2, 0)])
     .toEqual(['bergen', 'morris', undefined, undefined]);
   const start = at('08:00:00'), tally = createStatsTally({ now: start, counties });
   tally.addVehicleAnswer(giveAnswer([bus('1'), bus('2', 0.124, 0, '57'), bus('3', 0.2, 0, '163')]), start);
-  const totals = tally.snapshot(start).regions;
-  expect([totals.nj?.now, totals.north?.now, totals.bergen?.now, totals.lines?.now]).toEqual([3, 2, 1, 2]);
+  const count = ({ regions }: ReturnType<typeof tally.snapshot>) => [regions.nj?.now, regions.north?.now, regions.bergen?.now, regions.lines?.now];
+  expect(count(tally.snapshot(start))).toEqual([3, 1, 1, 2]);
+  const passaic = createStatsTally({ now: start, counties: counties.map(county => county.name === 'Morris' ? { ...county, name: 'Passaic' } : county) });
+  passaic.addVehicleAnswer(giveAnswer([bus('1'), bus('2', 0.124, 0, '57'), bus('3', 0.2, 0, '163')]), start);
+  expect(count(passaic.snapshot(start))).toEqual([3, 2, 1, 2]);
 });
 
 it('uses a 3 AM boundary and records whole-day distinct counts, peak and miles immutably', () => {
