@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { readActiveWorkerIdentity, workerContentIdentity, workerProofError, workerContentComparison } from './worker-content-identity.mjs';
+import { MAX_WORKER_BYTES, readActiveWorkerIdentity, workerContentIdentity, workerProofError, workerContentComparison } from './worker-content-identity.mjs';
 // The uploaded Worker must carry exactly the reviewed raw switches. The pack writer is off, or holds
 // every polled feed (step 4 in docs/plans/2026-12-25-raw-packs.md), or, until this is live, all of them but busdv-poll.
 export const RAW_SWITCHES = ['RAW_ARCHIVE', 'RAW_OVERFLOW', 'RAIL_GTFSRT_RAW', 'RAILDATA_RAW', 'BUSDV_RAW', 'TRAFFIC_RAW', 'WEATHER_RAW', 'RAW_PACKS'];
@@ -65,7 +65,7 @@ export async function verifyUploadedWorker(env, directory, before, options, tran
   // Any new auxiliary module requires explicit reviewed manifest support.
   const files = readdirSync(directory);
   if (!files.includes('index.js') || files.some(name => !['index.js', 'index.js.map', 'README.md'].includes(name))
-    || files.some(name => !lstatSync(join(directory, name)).isFile() || (name === 'index.js' && lstatSync(join(directory, name)).size > 16 * 1024 * 1024))) throw workerProofError('worker-upload-artifact-invalid');
+    || files.some(name => !lstatSync(join(directory, name)).isFile() || (name === 'index.js' && lstatSync(join(directory, name)).size > MAX_WORKER_BYTES))) throw workerProofError('worker-upload-artifact-invalid');
   if (files.includes('README.md')) {
     const readme = join(directory, 'README.md');
     if (lstatSync(readme).size > 512 || !/^This folder contains the built output assets for the worker "dale-live" generated at \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\.$/.test(readFileSync(readme, 'utf8'))) throw workerProofError('worker-upload-artifact-invalid');

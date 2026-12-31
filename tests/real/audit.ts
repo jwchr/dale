@@ -48,11 +48,24 @@ export function sameService(a: readonly string[], b: readonly string[], allowed 
   return Math.max(a.length, b.length) - shared <= Math.max(a.length, b.length) * allowed;
 }
 
-/** The nearest ordinary (not holiday-listed) dates of each day type that the schedule reaches, later ones first: what a normal day looks like. */
+/** Every one of an ordinary day's trips, and at most 15% more: New Year's Day 2027 is a Saturday plus the small-hours buses of the 128. */
+export function plusExtras(ordinary: readonly string[], trips: readonly string[]): boolean {
+  const left = [...trips];
+  return ordinary.length > 0 && trips.length * 100 <= ordinary.length * 115
+    && ordinary.every((trip) => { const at = left.indexOf(trip); if (at >= 0) left.splice(at, 1); return at >= 0; });
+}
+
+/**
+ * The nearest ordinary (not holiday-listed) dates of each day type that the schedule reaches, later ones first: what a normal day looks like.
+ * The Saturday and Sunday right beside the holiday come too, holiday weekend or not: NJ Transit may change its timetable
+ * a week later, as on January 9, 2027, and then no later day has the holiday's own times.
+ */
 function ordinaryDays(ds: Dataset, holiday: string): Record<ServiceDayType, string[]> {
   const days: Record<ServiceDayType, string[]> = { weekday: [], saturday: [], sunday: [] };
   const near = [...daysFrom(addDays(holiday, 1), 28), ...daysFrom(addDays(holiday, -28), 28).reverse()];
   for (const date of near) if (covers(ds, date) && !isNjtHoliday(date) && days[weekdayType(date)].length < 2) days[weekdayType(date)].push(date);
+  for (const date of [-3, -2, -1, 1, 2, 3].map((n) => addDays(holiday, n)))
+    if (weekdayType(date) !== 'weekday' && covers(ds, date) && !isNjtHolidayItself(date) && !days[weekdayType(date)].includes(date)) days[weekdayType(date)].push(date);
   return days;
 }
 
@@ -66,7 +79,7 @@ export function holidayTableProblems(ds: Dataset, date: string, table: HolidayTa
   if (missing.length) problems.push(`${date}: NJ Transit's table is not typed in for ${list(missing)}.`);
   for (const [line, kind] of listed) {
     if (kind !== 'none' && kind !== 'special' && !normal[kind].length) { noNormal.add(kind); continue; }
-    const trips = service.get(line), like = (type: ServiceDayType, allowed?: number) => trips !== undefined && normal[type].some((day) => sameService(day.get(line) ?? [], trips, allowed));
+    const trips = service.get(line), like = (type: ServiceDayType, allowed?: number) => trips !== undefined && normal[type].some((day) => sameService(day.get(line) ?? [], trips, allowed) || (type !== 'weekday' && plusExtras(day.get(line) ?? [], trips)));
     // "Special" is its own timetable: it only has to run, and not be exactly an ordinary weekday left in by mistake.
     const right = kind === 'none' ? trips === undefined : kind === 'special' ? trips !== undefined && !like('weekday', 0) : like(kind);
     if (!right) wrong.set(kind, [...(wrong.get(kind) ?? []), line]);
@@ -304,6 +317,11 @@ const GHOST_GIVEN_UP: Record<string, string> = { 'storage-limit': 'its space was
 const GHOST_TRIED_AGAIN = new Set(['prior-rollup-pending', 'storage-limit', 'context-limit']);
 /** Workers before this time skipped every day with a schedule switch, so `refillGhost` gives such a day one try too. */
 const SCHEDULES_COMPARED_SINCE = Date.parse('2026-12-26T08:00:00Z');
+/** The server takes a timetable of at most 16 MB; a bigger one is refused, and Dale would stay on the old one until it runs out. */
+export const TIMETABLE_BYTES = 16_000_000;
+export const timetableRoom = (bytes: number): string[] => bytes >= TIMETABLE_BYTES * LIMIT_WARNING
+  ? [`NJ Transit's timetable: ${Math.floor(bytes / TIMETABLE_BYTES * 100)}% of the size the server can take.`] : [];
+
 /** Space or a daily allowance that is nearly used up, and work already dropped because of one. Every line here is something
  *  Jeff must hear about the same day, with the fix, instead of a note in a code comment. */
 export function limitProblems({ collection: c, arrivalConfidence: a, transitTrouble: t, trainLateness, gates, status, pabtGates, latest, fleet, limits }: LimitHealth, now: number): string[] {

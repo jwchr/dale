@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 // @ts-expect-error native ESM control helper without declarations
 import { qualificationInventory, MAX_QUALIFICATION_RECEIPT_BYTES } from '../../scripts/enabled-qualification.mjs';
+// @ts-expect-error native ESM control helper without declarations
+import { MAX_WORKER_BYTES } from '../../scripts/worker-content-identity.mjs';
 import { liveDataset, NOW } from '../helpers/liveBus';
 const ds = structuredClone(liveDataset); ds.meta.feedVersion = 'abcdef123456'; ds.meta.source = 'NJ Transit GTFS BUS G2';
 const text = JSON.stringify(ds), context = ds.meta.feedVersion + ':' + createHash('sha256').update(text).digest('hex');
@@ -113,7 +115,7 @@ it.each([
   ['unsupported type', (c: any) => { c.modules[0].type = 'text/html'; }],
   ['fractional bytes', (c: any) => { c.modules[0].bytes = 1.5; }],
   ['negative bytes', (c: any) => { c.modules[0].bytes = -1; }],
-  ['oversized bytes', (c: any) => { c.modules[0].bytes = 16 * 1024 * 1024 + 1; }],
+  ['oversized bytes', (c: any) => { c.modules[0].bytes = MAX_WORKER_BYTES + 1; }],
   ['zero entrypoint', (c: any) => { c.modules[0].bytes = 0; }],
   ['missing entrypoint', (c: any) => { c.entrypoint = 'other.js'; }],
   ['empty modules', (c: any) => { c.modules = []; }],
@@ -121,7 +123,7 @@ it.each([
   ['duplicate filename', (c: any) => { c.modules.push({ ...moduleFixture(), name: 'other.js' }); }],
   ['unsorted modules', (c: any) => { c.modules.push({ ...moduleFixture(), name: 'a.js', filename: 'a.js' }); }],
   ['excess count', (c: any) => { c.modules = Array.from({ length: 129 }, (_, i) => ({ ...moduleFixture(), name: String(i), filename: String(i) })); }],
-  ['aggregate bytes', (c: any) => { c.modules.push({ ...moduleFixture(), name: 'other.js', filename: 'other.js', bytes: 16 * 1024 * 1024 }); }],
+  ['aggregate bytes', (c: any) => { c.modules.push({ ...moduleFixture(), name: 'other.js', filename: 'other.js', bytes: MAX_WORKER_BYTES }); }],
 ])('inventory refuses %s without truncating, reordering or leaking extra values', (_label, mutate) => {
   const content: any = contentFixture(); mutate(content);
   expect(() => qualificationInventory(content)).toThrow('enabled-qualification-unverified');

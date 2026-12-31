@@ -1,7 +1,7 @@
 // One observed GET-only bootstrap in the EXISTING manual main workflow. No pins
 // are guessed; this receipt is neither preservation proof nor operation permission.
 import { isDeepStrictEqual } from 'node:util';
-import { readActiveWorkerIdentity, workerProofError } from './worker-content-identity.mjs';
+import { MAX_WORKER_BYTES, readActiveWorkerIdentity, workerProofError } from './worker-content-identity.mjs';
 import { requireEnabledResources, readCanonicalObservation } from './enabled-continuity.mjs';
 import { makeRollbackReference, referenceDigest } from './enabled-rollback.mjs';
 const INVENTORY_TYPES = new Set(['application/javascript+module', 'text/javascript+module', 'application/javascript', 'text/javascript', 'text/x-python', 'text/x-python-requirement', 'application/wasm', 'text/plain', 'application/octet-stream', 'application/source-map']);
@@ -18,13 +18,13 @@ export function qualificationInventory(content) {
   const modules = content.modules.map(module => {
     if (!exactKeys(module, ['name', 'filename', 'type', 'bytes', 'sha256'])
       || !identifier(module.name) || !identifier(module.filename) || !INVENTORY_TYPES.has(module.type)
-      || !Number.isSafeInteger(module.bytes) || module.bytes < 0 || module.bytes > 16 * 1024 * 1024
+      || !Number.isSafeInteger(module.bytes) || module.bytes < 0 || module.bytes > MAX_WORKER_BYTES
       || typeof module.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(module.sha256) || names.has(module.name) || filenames.has(module.filename)
       || (previous !== undefined && previous >= module.name)) fail();
     names.add(module.name); filenames.add(module.filename); previous = module.name; total += module.bytes;
     return { name: module.name, filename: module.filename, type: module.type, bytes: module.bytes, sha256: module.sha256 };
   });
-  if (total > 16 * 1024 * 1024 || !modules.some(module => (module.name === content.entrypoint || module.filename === content.entrypoint) && module.bytes > 0)) fail();
+  if (total > MAX_WORKER_BYTES || !modules.some(module => (module.name === content.entrypoint || module.filename === content.entrypoint) && module.bytes > 0)) fail();
   return { entrypoint: content.entrypoint, modules };
 }
 export async function qualifyEnabled(env, { net = fetch, clock = Date.now } = {}) {

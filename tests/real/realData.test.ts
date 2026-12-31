@@ -19,7 +19,7 @@ import { isRoadAhead, ROAD_AHEAD_PATH, type RoadAheadAnswer } from '../../src/do
 import { departuresOn } from '../../src/domain/schedule';
 import { addDays, localYmd, weekdayType } from '../../src/domain/time';
 import type { Dataset, Departure } from '../../src/domain/types';
-import { agencyGaps, catchingUp, covers, dayTypeProblems, emptyAnswerProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, limitProblems, lostGateProblems, missingTables, stuckJobProblems, tooEarlyProblems, type HistoryAnswer, type JobHealth, type LimitHealth } from './audit';
+import { agencyGaps, catchingUp, covers, dayTypeProblems, emptyAnswerProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, limitProblems, lostGateProblems, missingTables, stuckJobProblems, timetableRoom, tooEarlyProblems, type HistoryAnswer, type JobHealth, type LimitHealth } from './audit';
 import { HOLIDAY_TABLES, KNOWN_DAY_TYPES } from './holidayTables';
 
 const api = process.env.DALE_WORKER_URL?.replace(/\/$/, '');
@@ -38,7 +38,12 @@ const wait = (seconds: number) => new Promise((resolve) => setTimeout(resolve, s
 
 let ds: Dataset;
 const today = localYmd(Date.now(), 'America/New_York');
-beforeAll(async () => { ds = withHolidayCorrections(parseDataset(await get('/v1/schedule'))); });
+let timetableBytes = 0;
+beforeAll(async () => {
+  const served = await get('/v1/schedule');
+  timetableBytes = Buffer.byteLength(JSON.stringify(served));
+  ds = withHolidayCorrections(parseDataset(served));
+});
 
 it('sends phones the small schedule with every trip in it', async () => {
   const full = await get('/v1/schedule'), { raw } = unpackSchedule(await get('/v2/schedule'));
@@ -166,7 +171,7 @@ it('gives riders the train timetable NJ Transit publishes, for at least two more
 
 it('has room left everywhere it saves, and has dropped nothing', async () => {
   // A Stats job that is out of room says "waiting" for a few seconds at each new try, so one look can miss it.
-  const problems = new Set<string>(), old = new Set<string>(), agency = new Set<string>();
+  const problems = new Set<string>(timetableRoom(timetableBytes)), old = new Set<string>(), agency = new Set<string>();
   const [status, pabtGates, latest, fleet] = await Promise.all([
     get('/v1/status'), get('/v1/pabt-gates'), get('/v1/latest'), get('/v3/fleet'),
   ]) as [LimitHealth['status'], LimitHealth['pabtGates'], LimitHealth['latest'], LimitHealth['fleet']];

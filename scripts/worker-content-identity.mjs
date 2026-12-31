@@ -12,7 +12,9 @@ export function workerProofDiagnostic(error) {
   if (!(error instanceof WorkerProofError) || !PROOF_REASONS.includes(error.reason)) return undefined;
   return { reason: error.reason, status: Number.isInteger(error.status) && error.status >= 100 && error.status <= 599 ? error.status : undefined };
 }
-const MAX_BYTES = 16 * 1024 * 1024;
+// The server's own file is the timetable plus about half again (Dec 31, 2026: 18.3 MB around a 12.2 MB timetable). A timetable
+// over 16 MB is refused before any upload (rollover-capacity), so this holds every one that can get that far. Cloudflare allows 64 MiB.
+export const MAX_WORKER_BYTES = 32 * 1024 * 1024;
 export async function workerContentIdentity(response) {
   if (!response.ok || !response.body) throw workerProofError('worker-content-unavailable');
   const contentType = response.headers.get('content-type') ?? '';
@@ -20,7 +22,7 @@ export async function workerContentIdentity(response) {
   if (!/^multipart\/form-data;/i.test(contentType)) throw workerProofError('worker-content-invalid');
   if (!entrypoint || entrypoint.length > 1024) throw workerProofError('worker-content-entrypoint-invalid');
   const declared = response.headers.get('content-length');
-  if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > MAX_BYTES)) throw workerProofError('worker-content-limit');
+  if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > MAX_WORKER_BYTES)) throw workerProofError('worker-content-limit');
   const reader = response.body.getReader();
   const chunks = []; let bytes = 0;
   try {
@@ -28,7 +30,7 @@ export async function workerContentIdentity(response) {
       const next = await reader.read();
       if (next.done) break;
       bytes += next.value.byteLength;
-      if (bytes > MAX_BYTES) throw workerProofError('worker-content-limit');
+      if (bytes > MAX_WORKER_BYTES) throw workerProofError('worker-content-limit');
       chunks.push(next.value);
     }
   } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }

@@ -6,6 +6,8 @@ import { join, resolve } from 'node:path';
 import { expect, it } from 'vitest';
 // @ts-expect-error Native deployment helper intentionally has no bundled declaration.
 import { verifyUploadedWorker } from '../../scripts/worker-deployment-proof.mjs';
+// @ts-expect-error Native deployment helper intentionally has no bundled declaration.
+import { MAX_WORKER_BYTES } from '../../scripts/worker-content-identity.mjs';
 it('actual pinned Wrangler dry-run output including its known README binds to the complete uploaded module manifest',async()=>{
   const temporary=mkdtempSync(join(tmpdir(),'dale-real-upload-proof-'));
   try {
@@ -38,6 +40,12 @@ it('actual pinned Wrangler dry-run output including its known README binds to th
     const env={GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_REF:'refs/heads/main',GITHUB_REPOSITORY:'jwchr/dale',CLOUDFLARE_ACCOUNT_ID:'a'.repeat(32),CLOUDFLARE_API_TOKEN:'synthetic'};
     const proof=await verifyUploadedWorker(env,out,{runtime,bindings},{fetchImpl});
     expect(proof.content.modules).toHaveLength(1);expect(gets).toBeGreaterThan(0);
+    // Dec 31, 2026: a 12.2 MB timetable made an 18.3 MB Worker, which went live and then failed a 16 MiB limit here.
+    writeFileSync(join(out,'index.js'),Buffer.concat([uploadedBytes,Buffer.alloc(18_265_380-uploadedBytes.length,32)]));
+    await expect(verifyUploadedWorker(env,out,{runtime,bindings},{fetchImpl})).rejects.toThrow('worker-upload-content-mismatch');
+    writeFileSync(join(out,'index.js'),Buffer.alloc(MAX_WORKER_BYTES+1,32));
+    await expect(verifyUploadedWorker(env,out,{runtime,bindings},{fetchImpl})).rejects.toThrow('worker-upload-artifact-invalid');
+    writeFileSync(join(out,'index.js'),uploadedBytes);
     writeFileSync(join(out,'README.md'),'arbitrary source is not known build documentation');
     await expect(verifyUploadedWorker(env,out,{runtime,bindings},{fetchImpl})).rejects.toThrow('worker-upload-artifact-invalid');
     writeFileSync(join(out,'README.md'),'This folder contains the built output assets for the worker "dale-live" generated at 2026-11-08T10:00:00.000Z.');

@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest';
 import { CORRIDOR_LINES } from '../../src/domain/corridor';
 import type { Dataset } from '../../src/domain/types';
-import { agencyGaps, catchingUp, countedDays, covers, dayTypeProblems, emptyAnswerProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, limitProblems, lostGateProblems, missingTables, sameService, stuckJobProblems, tooEarlyProblems, type LimitHealth } from '../real/audit';
+import { agencyGaps, catchingUp, countedDays, covers, dayTypeProblems, emptyAnswerProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, limitProblems, lostGateProblems, missingTables, plusExtras, sameService, stuckJobProblems, timetableRoom, tooEarlyProblems, type LimitHealth } from '../real/audit';
 import { HOLIDAY_TABLES, type HolidayTable } from '../real/holidayTables';
 import { nyAt, nyDataset, nyTrip } from '../helpers/nyNow';
 
@@ -68,6 +68,39 @@ it('allows a tenth of a line\'s trips to differ and no more', () => {
   expect(sameService(day, [...day.slice(3), '0 90', '0 91', '0 92'])).toBe(false);
   expect(sameService(day, [...day, '0 1', '0 1', '0 1'])).toBe(false);
   expect(sameService([], ['0 1'])).toBe(false);
+});
+
+it('takes a holiday that is an ordinary day plus a few buses, and not one with a trip gone', () => {
+  const day = Array.from({ length: 70 }, (_, i) => `0 ${i}`), extra = (n: number) => Array.from({ length: n }, (_, i) => `1 ${i}`);
+  expect(sameService(day, [...day, ...extra(8)])).toBe(false);
+  expect(plusExtras(day, [...day, ...extra(8)])).toBe(true);
+  expect(plusExtras(day, [...day, ...extra(11)])).toBe(false);
+  expect(plusExtras(day, [...day.slice(1), ...extra(8)])).toBe(false);
+  expect(plusExtras([...day, '0 1'], [...day, ...extra(8)])).toBe(false);
+  const hundred = Array.from({ length: 100 }, (_, i) => `0 ${i}`);
+  expect(plusExtras(hundred, [...hundred, ...extra(15)])).toBe(true);
+  expect(plusExtras(hundred, [...hundred, ...extra(16)])).toBe(false);
+  expect(plusExtras([], extra(1))).toBe(false);
+});
+
+it('compares a holiday with the weekend beside it when NJ Transit changes its timetable a week later', () => {
+  // From December 28 on every Sunday bus leaves 20 minutes later; the Sunday beside Christmas still has the old times.
+  const changed = (wrong?: (ds: Dataset) => void) => schedule((ds) => {
+    for (const g of GARAGES) {
+      const late = ds.trips.filter((t) => t.serviceId === `${g}-Sunday`).map((t) => ({ ...t, id: `${t.id}-new`, serviceId: `${g}-NewSunday`, times: t.times.map((s) => s + 1200) }));
+      ds.trips.push(...late);
+      ds.calendars[`${g}-NewSunday`] = { ...ds.calendars[`${g}-Sunday`]!, start: '20261228', added: [] };
+      ds.calendars[`${g}-Sunday`] = { ...ds.calendars[`${g}-Sunday`]!, start: '20261225', end: '20261227' };
+    }
+    wrong?.(ds);
+  });
+  expect(holidayTableProblems(changed(), XMAS, sunday)).toEqual([]);
+  expect(holidayTableProblems(changed(leftOn(XMAS)), XMAS, sunday)).toEqual([expect.stringMatching(/sunday.*: 164, 165\.$/)]);
+});
+
+it('warns before NJ Transit\'s timetable is too big for the server', () => {
+  expect(timetableRoom(12_184_443)).toEqual([]);
+  expect(timetableRoom(12_800_000)).toEqual(["NJ Transit's timetable: 80% of the size the server can take."]);
 });
 
 it('catches buses filed under the wrong kind of day', () => {
