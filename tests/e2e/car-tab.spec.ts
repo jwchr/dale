@@ -241,6 +241,33 @@ test('another day shows its usual hours, and a day with nothing saved says so', 
   await expect(page.getByText(carStrings.en.aheadNone)).toBeVisible();
 });
 
+test('a day around a holiday shows the holiday days instead of an ordinary one, and the other days stay usual', async ({ page }) => {
+  const day = (guess: Guess) => Array<Guess>(288).fill(guess), keys = Object.keys(forecast().crossings) as CrossingKey[];
+  await openCar(page);
+  await page.unroute(api + '/v2/crossing-forecast');
+  // Friday is like the five holiday days so far; Saturday has too few to say how much they differ.
+  await page.route(api + '/v2/crossing-forecast', route => route.fulfill({ headers: cors, json: { ...forecast(), holidays: {
+    20261106: { from: '20260907', dates: 5, crossings: Object.fromEntries(keys.map(key => [key, day([7, 22, 43])])) },
+    20261107: { from: '20260912', dates: 2, crossings: Object.fromEntries(keys.map(key => [key, day([39, 39, 39])])) },
+  } } }));
+  await page.reload();
+  await page.getByRole('navigation', { name: strings.en.journey.compare }).getByRole('button', { name: strings.en.journey.carMode, exact: true }).click();
+  const panel = page.locator('section[aria-labelledby="car-ahead"]');
+  await panel.getByRole('button', { name: 'Friday', exact: true }).click();
+  await expect(minutes(page)).toContainText('22 min');
+  await expect(minutes(page)).toContainText(carStrings.en.holidayBetween(7, 43));
+  await expect(panel).toContainText(carStrings.en.holidayNote(5, 'Sep 7'));
+  await expect(panel).toContainText(carStrings.en.holidayRange);
+  await expect(panel).not.toContainText('Holidays and odd days are left out');
+  await panel.getByRole('button', { name: 'Saturday', exact: true }).click();
+  await expect(minutes(page)).toContainText('39 min');
+  await expect(minutes(page)).not.toContainText('Could be');
+  await expect(panel).toContainText(carStrings.en.aheadPlain);
+  await panel.getByRole('button', { name: 'Monday', exact: true }).click();
+  await expect(minutes(page)).toContainText('15 min');
+  await expect(panel).toContainText(carStrings.en.aheadNote('Oct 7'));
+});
+
 test('from 11 PM the hours ahead start with tomorrow', async ({ page }) => {
   await openCar(page, { at: '2026-11-04T23:10' });
   await expect(page.locator('.car-days').first().getByRole('button')).toHaveText(['Thu', 'Fri', 'Sat', 'Sun', 'Mon', 'Tue']);

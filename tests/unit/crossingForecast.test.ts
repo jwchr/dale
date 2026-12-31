@@ -56,6 +56,28 @@ describe('the usual minutes for a time of day', () => {
     expect(guessAt({ 20261207: day(10), 20261209: day(100) }, '20261214', 0)).toEqual([10, 10, 10]);
     expect(guessAt({ 20261207: day(10), 20261208: day(12), 20261209: day(100) }, '20261214', 3)).toEqual([11, 11, 11]);
   });
+  it('guesses a weekday around a holiday from such days alone, with all of them in the range', () => {
+    // The upper level at 6 PM. Dec 25 is a holiday itself, Dec 18 had a full rush, Dec 26 is a Saturday.
+    const days = { 20261127: day(29), 20261216: day(31), 20261217: day(24), 20261218: day(38), 20261224: day(9), 20261225: day(7), 20261226: day(23), 20261228: day(7), 20261229: day(43), 20261230: day(22) };
+    const body = forecastFrom(new Map(Object.entries(days)), '20261231', 0);
+    expect(body.holidays!['20261231']).toMatchObject({ from: '20261127', dates: 5 });
+    expect(body.holidays!['20261231']!.crossings['upper-ToNY']![FIVE_PM]).toEqual([7, 22, 43]);
+    expect(body.holidays!['20261231']!.crossings['upper-ToNY']![FIVE_PM + 1]).toBeNull();
+    // One holiday and one holiday Saturday are too few to go by, and Jan 4 is an ordinary Monday.
+    expect(Object.keys(body.holidays!)).toEqual(['20261231']);
+    expect(body.crossings['upper-ToNY']![3]![FIVE_PM]).toEqual([24, 24, 24]);
+  });
+  it('guesses a holiday from holidays, and each day of a holiday weekend from its own', () => {
+    const days = { 20261126: day(8), 20261128: day(55), 20261129: day(53), 20261225: day(12), 20261226: day(23), 20261227: day(41), 20261230: day(90) };
+    const { holidays } = forecastFrom(new Map(Object.entries(days)), '20261231', 0);
+    expect(['20270101', '20270102', '20270103'].map(date => holidays![date]!.crossings['upper-ToNY']![FIVE_PM])).toEqual([[10, 10, 10], [39, 39, 39], [47, 47, 47]]);
+  });
+  it('keeps the usual day for a holiday the roads barely notice, and says nothing of holidays in an ordinary week', () => {
+    // Jan 18, 2027 is Martin Luther King Jr. Day, its weekend just before.
+    const days = { 20261126: day(8), 20261225: day(12), 20261224: day(9), 20261230: day(22), 20261226: day(23), 20270102: day(23), 20270111: day(20), 20270112: day(22) };
+    expect(forecastFrom(new Map(Object.entries(days)), '20270114', 0).holidays).toBeUndefined();
+    expect(forecastFrom(new Map(Object.entries(days)), '20270105', 0)).not.toHaveProperty('holidays');
+  });
   it('averages the ten minutes on either side of a slot, and no more', () => {
     const at = (slots: Record<number, number>) => smoothed({ 'upper-ToNY': Array.from({ length: SLOTS }, (_, i) => slots[i] ?? null) })['upper-ToNY']!;
     const alone = at({ [FIVE_PM]: 30 });
@@ -68,6 +90,7 @@ describe('the usual minutes for a time of day', () => {
     const body = forecastFrom(new Map(Object.entries({ 20261208: day(10), 20261209: day(20), 20261210: day(90, FIVE_PM + 1), 20261211: day(90, FIVE_PM + 1) })), '20261214', 7), old = halfHourly(body);
     expect(old).toMatchObject({ v: 1, at: 7, from: '20261208', to: '20261211', dates: 4 });
     expect(old.crossings['upper-ToNY']![0]).toHaveLength(48);
+    expect(halfHourly({ ...body, holidays: { 20261224: { from: '', dates: 2, crossings: {} } } })).toEqual(old);
     expect(old.crossings['upper-ToNY']![0]!.flatMap((guess, slot) => guess ? [[slot, guess]] : [])).toEqual([[34, [15, 15, 15]]]);
   });
 });

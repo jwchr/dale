@@ -39,12 +39,14 @@ export function CrossingForecast({ api, lang, now, direction, live }: { api: str
   const ahead = Math.max(nearest, Array.from({ length: 7 }, (_, offset) => addDays(today, offset)).indexOf(picked ?? today));
   const date = addDays(today, ahead), weekday = weekdayIndex(date);
   const first = ahead ? FIRST_SLOT : Math.floor(minuteOfDay / SLOT_MINUTES);
+  // Around a holiday the days like it say more than an ordinary week does.
+  const holiday = data.holidays?.[date];
   const lines = PAIRS[pair].map(id => {
     // A crossing that is shut right now has no time today, so today's graph leaves it out and says Closed; another day keeps its usual hours.
     // One that Port Authority says opens again today keeps its usual hours from then on.
     const { minutes, until } = live[id], opens = !ahead && live[id].closed && until !== undefined && localYmd(until, EASTERN) === today ? Math.floor(until / 60_000 + tzOffsetMinutes(until, EASTERN)) % 1440 : undefined;
     const closed = !ahead && live[id].closed && opens === undefined;
-    const slots = dayGuesses(closed ? undefined : data.crossings[`${id}-${direction}` as CrossingKey]?.[weekday], ahead || minutes === undefined ? undefined : { minuteOfDay: first * SLOT_MINUTES, minutes });
+    const slots = dayGuesses(closed ? undefined : holiday ? holiday.crossings[`${id}-${direction}` as CrossingKey] : data.crossings[`${id}-${direction}` as CrossingKey]?.[weekday], ahead || minutes === undefined ? undefined : { minuteOfDay: first * SLOT_MINUTES, minutes });
     return { id, name: s[id], closed, slots: opens === undefined ? slots : slots.map((slot, i) => i * SLOT_MINUTES < opens ? null : slot) };
   });
   const dayName = (offset: number, weekdayStyle: 'short' | 'long') => {
@@ -67,9 +69,9 @@ export function CrossingForecast({ api, lang, now, direction, live }: { api: str
       {which === 'bridge' ? s.bridge : s.tunnels}</button>)}</div>
     {minutes.length === 0 ? <p className="small muted">{lines.every(({ closed }) => closed) ? s.aheadClosed : s.aheadNone}</p> : <>
       {high - low >= 3 && <p className="car-best"><span>{s.quickest(...when(low))} </span><span>{s.slowest(...when(high))}</span></p>}
-      <DayGraph lines={lines} first={first} start={ahead ? MORNING_SLOT : first} clock={clock} words={{ min: s.min, pick: s.aheadPick, earlier: s.earlier, later: s.later, between: s.between, none: s.noGuess, closed: s.closed }} />
-      <p className="small muted">{lines.some(({ slots }) => slots.slice(first).some(slot => slot && slot[0] < slot[2])) ? s.aheadRange : s.aheadPlain}</p>
-      <p className="small muted">{s.aheadNote(monthDay(data.from))}{isHolidayTime(date) && ` ${s.holiday}`}</p>
+      <DayGraph lines={lines} first={first} start={ahead ? MORNING_SLOT : first} clock={clock} words={{ min: s.min, pick: s.aheadPick, earlier: s.earlier, later: s.later, between: holiday ? s.holidayBetween : s.between, none: s.noGuess, closed: s.closed }} />
+      <p className="small muted">{lines.some(({ slots }) => slots.slice(first).some(slot => slot && slot[0] < slot[2])) ? holiday ? s.holidayRange : s.aheadRange : s.aheadPlain}</p>
+      <p className="small muted">{holiday ? s.holidayNote(holiday.dates, monthDay(holiday.from)) : <>{s.aheadNote(monthDay(data.from))}{isHolidayTime(date) && ` ${s.holiday}`}</>}</p>
     </>}
   </section>;
 }

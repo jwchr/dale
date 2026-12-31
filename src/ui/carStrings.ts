@@ -20,6 +20,8 @@ export const carStrings = {
     quickest: (at: string, min: number, where?: string) => `Quickest around ${at}: about ${min} min${where ? ` ${where}` : ''}.`, on: { upper: 'on the upper level', lower: 'on the lower level', lincoln: 'in the Lincoln Tunnel', holland: 'in the Holland Tunnel' },
     slowest: (at: string, min: number, where?: string) => `Slowest around ${at}: about ${min} min${where ? ` ${where}` : ''}.`,
     aheadRange: 'Slide along the graph. The shading shows how much a normal day varies.', aheadPlain: 'Slide along the graph. A range comes once more days like this are saved.', aheadNote: (since: string) => `Dale!'s guess from the Port Authority times it has saved since ${since}. Holidays and odd days are left out.`, holiday: 'Days around a holiday can be very different.',
+    holidayBetween: (low: number, high: number) => `Could be ${low} to ${high}`, holidayRange: 'Slide along the graph. The shading runs from the quickest to the slowest of the holiday days.',
+    holidayNote: (days: number, since: string) => `Dale!'s guess from the ${days} holiday-time days most like this one, saved since ${since}, not from ordinary days. They differ a lot.`,
     aheadNone: 'Not enough saved days yet.', aheadClosed: 'Closed right now.', aheadFailed: 'The forecast is not coming in right now.',
     road: {
       title: 'The road into the city', stretch: 'I-80 at the Parkway, over the bridge, to the Harlem River', loading: 'Getting the live traffic…', failed: 'Live traffic is not coming in right now.',
@@ -59,6 +61,8 @@ export const carStrings = {
     quickest: (at: string, min: number, where?: string) => `Lo más rápido, cerca de las ${at}: unos ${min} min${where ? ` ${where}` : ''}.`, on: { upper: 'por el nivel superior', lower: 'por el nivel inferior', lincoln: 'por el Lincoln Tunnel', holland: 'por el Holland Tunnel' },
     slowest: (at: string, min: number, where?: string) => `Lo más lento, cerca de las ${at}: unos ${min} min${where ? ` ${where}` : ''}.`,
     aheadRange: 'Deslice el dedo por la gráfica. La sombra muestra cuánto varía un día normal.', aheadPlain: 'Deslice el dedo por la gráfica. El rango llega cuando haya más días como este guardados.', aheadNote: (since: string) => `Cálculo de Dale! con los tiempos de Port Authority guardados desde el ${since}. No cuentan los feriados ni los días raros.`, holiday: 'Los días cerca de un feriado pueden ser muy distintos.',
+    holidayBetween: (low: number, high: number) => `Entre ${low} y ${high}`, holidayRange: 'Deslice el dedo por la gráfica. La sombra va del más rápido al más lento de los días de feriado.',
+    holidayNote: (days: number, since: string) => `Cálculo de Dale! con los ${days} días de feriado más parecidos a este, guardados desde el ${since}, no con días normales. Varían mucho.`,
     aheadNone: 'Aún no hay suficientes días guardados.', aheadClosed: 'Cerrado ahora.', aheadFailed: 'El pronóstico no está llegando ahora.',
     road: {
       title: 'El camino a la ciudad', stretch: 'De la I-80 en el Parkway, por el puente, al río Harlem', loading: 'Buscando el tráfico en vivo…', failed: 'El tráfico en vivo no está llegando ahora.',

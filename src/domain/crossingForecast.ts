@@ -29,7 +29,10 @@ export interface ForecastResponse {
   from: string; to: string; dates: number;
   /** By weekday (0 = Monday), then slot. */
   crossings: Partial<Record<CrossingKey, (Guess | null)[][]>>;
+  /** The dates of the coming week that fall around a holiday, guessed from such days alone. `low` and `high` are the quickest and slowest of them. */
+  holidays?: Record<string, HolidayGuess>;
 }
+export interface HolidayGuess { from: string; dates: number; crossings: Partial<Record<CrossingKey, (Guess | null)[]>> }
 
 const group = (weekday: number) => Math.max(4, weekday);
 
@@ -53,6 +56,39 @@ export function isHolidayTime(date: string): boolean {
   return dayGroup(date).kind !== 'ordinary' || day > 4 && [4, 5, 6, 7].some(near => isNjtHoliday(addDays(date, near - day)));
 }
 
+/** Printed as holidays, but the roads run near normal: a guess from Christmas week would be further off than the usual day. Dec 18, 2026, the Friday before Christmas, had a full rush. */
+const NEAR_NORMAL = new Set(['mlk', 'presidents', 'good-friday', 'juneteenth', 'columbus', 'veterans', 'friday-before-christmas']);
+const DAY_OFF = new Set(['new-years-day', 'memorial', 'july-4', 'labor', 'thanksgiving', 'christmas']);
+
+/** Which days a holiday-time date is like: a holiday itself, a weekday around one, or either day of a holiday weekend. */
+function holidayKind(date: string): 'off' | 'around' | 'saturday' | 'sunday' | undefined {
+  const big = (day: string) => { const group = dayGroup(day); return group.kind === 'christmas-week' || group.kind === 'named' && !NEAR_NORMAL.has(group.name); };
+  const day = weekdayIndex(date), group = dayGroup(date);
+  if (day > 4) return [4, 5, 6, 7].some(near => big(addDays(date, near - day))) ? day === 5 ? 'saturday' : 'sunday' : undefined;
+  return !big(date) ? undefined : group.kind === 'named' && DAY_OFF.has(group.name) ? 'off' : 'around';
+}
+
+/**
+ * A holiday-time date from the days like it in the past eight weeks (Jeff, Dec 31, 2026, on 20 minutes at 6 PM: "Are you
+ * sure it's New Year's Eve?"). They differ far more than ordinary days (the upper level at 6 PM took 7 minutes on Dec 28 and
+ * 43 on Dec 29), so none is dropped and the range is all of them. On Nov 27 to Dec 31, 2026 this missed by less than the
+ * ordinary days did, and its range held the real time twice as often.
+ */
+function holidayGuess(days: ReadonlyMap<string, DaySlots>, today: string, date: string): HolidayGuess | undefined {
+  const kind = holidayKind(date);
+  if (!kind) return;
+  const dates = Array.from({ length: WEEKEND_SPAN_DAYS }, (_, back) => addDays(today, -back - 1)).filter(day => days.has(day) && holidayKind(day) === kind);
+  if (dates.length < MIN_DATES) return;
+  const keys = [...new Set(dates.flatMap(day => Object.keys(days.get(day)!)))] as CrossingKey[];
+  return {
+    from: dates.at(-1)!, dates: dates.length,
+    crossings: Object.fromEntries(keys.map(key => [key, Array.from({ length: SLOTS }, (_, slot): Guess | null => {
+      const known = dates.flatMap(day => days.get(day)![key]?.[slot] ?? []).sort((a, b) => a - b);
+      return known.length < MIN_DATES ? null : (known.length < RANGE_DATES ? [.5, .5, .5] : [0, .5, 1]).map(part => Math.round(along(known, part))) as Guess;
+    })])),
+  };
+}
+
 /** Is a day near enough the rest to count? One far from them (a crash, a closure) says nothing about a normal day. */
 function ordinaryDay(sorted: number[]): (value: number) => boolean {
   const usual = along(sorted, .5), spread = along(sorted.map(value => Math.abs(value - usual)).sort((a, b) => a - b), .5);
@@ -65,7 +101,8 @@ function ordinaryDay(sorted: number[]): (value: number) => boolean {
  * Weekdays are guessed from the last four weeks of weekdays, the same weekday counted twice; Saturdays and Sundays each
  * from their own, up to eight weeks, as holidays take many of them. `days` holds `smoothed` dates, so each date gives one
  * number. Odd days are dropped, then the middle half of the rest is the range (Jeff, Dec 27, 2026: "Those ranges
- * are so broad that they're meaningless ... take out the outliers"). Holidays and holiday weekends are left out.
+ * are so broad that they're meaningless ... take out the outliers"). Holidays and holiday weekends are left out,
+ * and the coming ones get a guess of their own (`holidayGuess`).
  */
 export function forecastFrom(days: ReadonlyMap<string, DaySlots>, today: string, now: number): ForecastResponse {
   const dates = Array.from({ length: WEEKEND_SPAN_DAYS }, (_, back) => addDays(today, -back - 1))
@@ -86,14 +123,19 @@ export function forecastFrom(days: ReadonlyMap<string, DaySlots>, today: string,
     const normal = known.length < RANGE_DATES ? known : known.filter(({ average }) => ordinary(average)), minutes = sorted(normal);
     return (normal.length < RANGE_DATES ? [.5, .5, .5] : [.25, .5, .75]).map(part => Math.round(along(minutes, part))) as Guess;
   };
+  const holidays = Array.from({ length: 7 }, (_, ahead) => addDays(today, ahead)).flatMap(date => {
+    const found = holidayGuess(days, today, date);
+    return found ? [[date, found] as const] : [];
+  });
   return {
     v: 2, at: now, from: dates.at(-1) ?? '', to: dates[0] ?? '', dates: dates.length,
     crossings: Object.fromEntries(keys.map(key => [key, Array.from({ length: 7 }, (_, weekday) => Array.from({ length: SLOTS }, (_, slot) => guess(key, weekday, slot)))])),
+    ...(holidays.length ? { holidays: Object.fromEntries(holidays) } : {}),
   };
 }
 
 /** Every half hour of an answer, as the app read it before Dec 28, 2026. */
-export function halfHourly({ crossings, ...rest }: ForecastResponse) {
+export function halfHourly({ crossings, holidays: _, ...rest }: ForecastResponse) {
   const every = 30 / SLOT_MINUTES;
   return { ...rest, v: 1, crossings: Object.fromEntries(Object.entries(crossings).map(([key, week]) => [key, week.map(slots => slots.filter((_, slot) => slot % every === 0))])) };
 }
