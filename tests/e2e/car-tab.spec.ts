@@ -85,6 +85,10 @@ for (const lang of ['en', 'es'] as const) test(`the bridge, the hours ahead, the
   await expect(sides.first()).toContainText('25 min');
   await expect(sides.nth(1)).toContainText(/4[89] min/);
   await expect(road.locator('.road-photo svg g')).toHaveCount(2);
+  // It is the road into the city, so the way home never shows it.
+  await page.getByRole('button', { name: s.toNJ }).click();
+  await expect(road).toHaveCount(0);
+  await page.getByRole('button', { name: s.toNY }).click();
   await expect(road.locator('.road-lanes [data-pick="true"]')).toHaveText([s.road.lane.local, s.road.lane.local].map(name => '↑' + name));
   await expect(road.locator('.road-first')).toContainText(s.road.picks.local[0]![1]);
   await expect(page.getByText(s.aheadNote(lang === 'en' ? 'Oct 7' : '7 oct'))).toBeVisible();
@@ -144,7 +148,7 @@ test('with the lower level closed the pick and its lanes are the upper level, an
     await page.locator('.car-refresh').click();
   };
   await close(' Lower');
-  await expect(road.locator('.road-shut')).toHaveText(s.road.shut.local);
+  await expect(road.locator('.road-shut')).toHaveText(`${s.road.shut.local}: ${s.road.instead.local}`);
   await expect(sides.first()).toContainText(s.closed);
   // It opens again at 10 AM, so the graph keeps its usual hours.
   await expect(page.locator('.car-plot [data-line="1"] path').first()).toBeAttached();
@@ -172,8 +176,21 @@ test('a level known to be closed stays closed when nothing is known about the ot
   await page.locator('.car-refresh').click();
   await expect(road.locator('.road-sides > div').first()).toContainText(s.closed);
   await expect(road.locator('.road-photo svg g')).toHaveCount(1);
+  // Nor does it send anyone to the level it knows nothing about.
+  await expect(road.locator('.road-shut')).toHaveText(s.road.shut.local);
   await expect(road.getByText(s.road.noClosures)).toBeVisible();
   await expect(road.locator('[data-pick="true"], .road-lanes, .road-verdict')).toHaveCount(0);
+});
+
+test('a road TomTom says is closed is never the pick, though the bridge is open', async ({ page }) => {
+  await openCar(page);
+  const s = carStrings.en, road = page.locator('.road-ahead'), sides = road.locator('.road-sides > div');
+  await page.route(api + ROAD_AHEAD_PATH, route => route.fulfill({ headers: cors, json: { ...traffic(30, 30), local: 'closed' } }));
+  await page.locator('.car-refresh').click();
+  await expect(road.locator('.road-shut')).toHaveText(`${s.road.lanesShut.local}: ${s.road.instead.local}`);
+  await expect(sides.first()).toContainText(s.closed);
+  await expect(sides.nth(1)).toHaveAttribute('data-pick', 'true');
+  await expect(road.locator('.road-photo svg g')).toHaveCount(1);
 });
 
 test('without the live traffic the photo, the reports and the lanes stay', async ({ page }) => {

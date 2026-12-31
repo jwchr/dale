@@ -9,7 +9,9 @@ export type RoadSide = 'local' | 'express';
 export const ROAD_SIDES = ['local', 'express'] as const;
 /** One stretch: its meters, the seconds it takes now, and the seconds it usually takes. */
 export type RoadLeg = [meters: number, now: number, usual: number];
-export interface RoadAheadAnswer { v: 1; at: number; local: RoadLeg[] | null; express: RoadLeg[] | null }
+/** Its stretches, "closed" when TomTom says the road is shut somewhere on the way, or null when it is not known. */
+export type RoadAnswer = RoadLeg[] | 'closed' | null;
+export interface RoadAheadAnswer { v: 1; at: number; local: RoadAnswer; express: RoadAnswer }
 export const ROAD_AHEAD_PATH = '/v1/road-ahead';
 /** Older than this, a look at the traffic is not shown. */
 export const ROAD_AHEAD_MAX_AGE_MS = 10 * 60_000;
@@ -31,7 +33,7 @@ const goodLegs = (side: RoadSide, legs: unknown): legs is RoadLeg[] => Array.isA
   && legs.every(leg => Array.isArray(leg) && leg.length === 3 && leg.every(whole) && leg.every(n => n > 0));
 export function isRoadAhead(data: unknown): data is RoadAheadAnswer {
   const answer = data as RoadAheadAnswer | null;
-  return answer?.v === 1 && Number.isFinite(answer.at) && ROAD_SIDES.every(side => answer[side] === null || goodLegs(side, answer[side]))
+  return answer?.v === 1 && Number.isFinite(answer.at) && ROAD_SIDES.every(side => answer[side] === null || answer[side] === 'closed' || goodLegs(side, answer[side]))
     && ROAD_SIDES.some(side => answer[side] !== null);
 }
 

@@ -11,31 +11,34 @@ const NAMES: [RoadPlace, 'below' | 'above' | 'left'][] = [['parkway', 'below'], 
 
 /**
  * The drive into the city from the air (Jeff, Dec 31, 2026): how both roadways move, against the usual, what is in the way and which lane to be in.
- * The local is the pick ("you never want to be on the Express. That's where all the tractor trailers go"), unless its level is closed.
+ * The local is the pick ("you never want to be on the Express. That's where all the tractor trailers go"), unless its level or its road is closed.
  * With no word on a level (`known`) it shows the traffic and picks nothing.
  */
 export function RoadAhead({ data, looking, lang, now, shut = { local: false, express: false }, known, pins, children }: { data: RoadAheadAnswer | null | undefined; looking: boolean; lang: Lang; now: number; shut?: Record<RoadSide, boolean>; known: boolean; pins: DriveReport[]; children?: ReactNode }) {
   const c = carStrings[lang], s = c.road, live = data && now - data.at < ROAD_AHEAD_MAX_AGE_MS ? data : undefined;
-  const pick: RoadSide = shut.local ? 'express' : 'local', open = known && !shut[pick];
-  const minutes = { local: live?.local && !shut.local ? minutesOf(live.local) : undefined, express: live?.express && !shut.express ? minutesOf(live.express) : undefined };
+  const closed = { local: shut.local || live?.local === 'closed', express: shut.express || live?.express === 'closed' };
+  const pick: RoadSide = closed.local ? 'express' : 'local', open = known && !closed[pick];
+  const legsOf = (side: RoadSide) => { const legs = live?.[side]; return closed[side] || !Array.isArray(legs) ? undefined : legs; };
+  const legs = { local: legsOf('local'), express: legsOf('express') };
+  const minutes = { local: legs.local && minutesOf(legs.local), express: legs.express && minutesOf(legs.express) };
   const verdict = known && minutes[pick] && roadVerdict(minutes[pick]);
   const shown = ROAD_SIDES.filter(side => minutes[side]);
-  const slow = live?.[pick] && minutes[pick] ? slowestSpot(pick, live[pick]) : undefined;
+  const slow = legs[pick] && slowestSpot(pick, legs[pick]);
   return <section className="dash-panel road-ahead" data-verdict={verdict} aria-labelledby="car-road">
     <h2 id="car-road" className="car-title">{s.title}</h2>
-    {shut.local && shut.express ? <p className="road-shut">{s.shut.both}</p> : ROAD_SIDES.map(side => shut[side] && <p key={side} className="road-shut">{s.shut[side]}</p>)}
+    {shut.local && shut.express ? <p className="road-shut">{s.shut.both}</p> : ROAD_SIDES.map(side => closed[side] && <p key={side} className="road-shut">{(shut[side] ? s.shut : s.lanesShut)[side]}{open && `: ${s.instead[side]}`}</p>)}
     {!known && <p>{s.noClosures}</p>}
     {verdict && <p className="road-verdict" data-verdict={verdict}>{s.verdict[verdict]}</p>}
     <p className="small muted">{s.stretch}</p>
     {!live && <p>{looking ? s.loading : s.failed}</p>}
     {live && <div className="road-sides">{ROAD_SIDES.map(side => <div key={side} data-pick={open && side === pick}>
       <strong>{s.sides[side]}</strong><span>{s.sideNote[side]}</span>
-      {minutes[side] ? <><b className="car-min">{minutes[side].now}<small> {c.min}</small></b><span>{c.usually(minutes[side].usual)}</span></> : <b className="car-none">{shut[side] ? c.closed : c.noTime}</b>}
+      {minutes[side] ? <><b className="car-min">{minutes[side].now}<small> {c.min}</small></b><span>{c.usually(minutes[side].usual)}</span></> : <b className="car-none">{closed[side] ? c.closed : c.noTime}</b>}
     </div>)}</div>}
     <div className="road-photo">
       <img src={`${import.meta.env.BASE_URL}car/road.jpg`} alt="" width={PHOTO.width} height={PHOTO.height} />
       <svg viewBox={`0 0 ${PHOTO.width} ${PHOTO.height}`} aria-hidden="true">{shown.map(side => {
-        const runs = roadRuns(side, live![side]!);
+        const runs = roadRuns(side, legs[side]!);
         return <g key={side}>{runs.map((run, i) => <path key={i} className="road-edge" d={run.d} />)}{runs.map((run, i) => <path key={i} data-step={run.step} d={run.d} />)}</g>;
       })}</svg>
       {NAMES.map(([name, side]) => <span key={name} className="road-name" data-place={name} data-side={side} style={at(ROAD_PLACES[name])}>{s.places[name]}</span>)}
@@ -43,7 +46,7 @@ export function RoadAhead({ data, looking, lang, now, shut = { local: false, exp
     </div>
     {live && shown.length > 0 && <>
       <div className="road-strip" aria-hidden="true">
-        {shown.map(side => { const cells = roadCells(live[side]!); return <div key={side} className="road-row"><span>{s.sides[side]}</span><div className="road-bar">{cells.map((cell, i) => <i key={i} data-step={cell.step} style={{ flexGrow: cell.share }} />)}</div>
+        {shown.map(side => { const cells = roadCells(legs[side]!); return <div key={side} className="road-row"><span>{s.sides[side]}</span><div className="road-bar">{cells.map((cell, i) => <i key={i} data-step={cell.step} style={{ flexGrow: cell.share }} />)}</div>
           <span className="road-usual">{s.usualRow}</span><div className="road-bar" data-usual="">{cells.map((cell, i) => <i key={i} data-step={cell.usualStep} style={{ flexGrow: cell.share }} />)}</div></div>; })}
         <div className="road-row"><span /><div className="road-ticks">{(['parkway', 'i95', 'bridge'] as const).map(name => <span key={name} style={{ left: `${placeShare(shown[0]!, ROAD_PLACES[name]) * 100}%` }}>{name === 'bridge' ? s.bridgeShort : s.places[name]}</span>)}</div>
           <span /><div className="road-clock"><span style={{ marginLeft: `${placeShare(shown[0]!, ROAD_PLACES.i95) * 100}%` }}>{s.clock}</span></div></div>

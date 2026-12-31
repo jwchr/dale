@@ -135,6 +135,8 @@ describe('reports on the way', () => {
     const until = (words: string, SentTime = '22:20:00') => read({ times: [], alerts: [{ SentMessage: `The GWB Lower to NY is closed ${words}.`, SentDate: '12/27/2026', SentTime, state: 'Open' }] }).lower.until;
     expect(until('until 5am for roadwork')).toBe(Date.parse('2026-12-28T05:00:00-05:00'));
     expect(until('until 11:30 PM')).toBe(Date.parse('2026-12-27T23:30:00-05:00'));
+    // Left up past its own time, it says nothing about when.
+    expect(until('until 5pm', '18:20:00')).toBeUndefined();
     expect(until('until 12am')).toBe(Date.parse('2026-12-28T00:00:00-05:00'));
     for (const words of ['until 5am Monday', 'until 5am on 12/30', 'until further notice', 'for roadwork', 'until 25am']) expect(until(words)).toBeUndefined();
   });
@@ -142,6 +144,8 @@ describe('reports on the way', () => {
     const none = [bridge('Upper', 'ToNY', 12), bridge('Lower', 'ToNY', 0, { isDataAvailable: false })], old = 2 * 3_600_000;
     expect(read({ times: none }).closuresKnown).toBe(true);
     expect(read({ times: none }, 'ToNY', 60_000, old).closuresKnown).toBe(false);
+    // A list cut short can have lost the closure.
+    expect(read({ times: none, alerts: Array<LatestItem>(100).fill({}) }).closuresKnown).toBe(false);
     expect(read({ times: [bridge('Upper', 'ToNY', 12), bridge('Lower', 'ToNY', 14)] }, 'ToNY', 60_000, old).closuresKnown).toBe(true);
   });
   it('knows where 511NJ puts a report, and only from a whole place', () => {

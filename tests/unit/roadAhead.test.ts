@@ -100,6 +100,14 @@ describe('the server’s look at TomTom', () => {
     expect(JSON.stringify(warn.mock.calls)).not.toContain(KEY);
     warn.mockRestore();
   });
+  it('says a roadway is closed when TomTom marks a closure on it, though its seconds look like any day', async () => {
+    const marked = (side: RoadSide, simpleCategory: string) => { const data = tomtom(side); return { routes: [{ ...data.routes[0]!, sections: [{ simpleCategory: 'JAM' }, { simpleCategory }] }] }; };
+    const h = harness(side => Response.json(marked(side, side === 'local' ? 'ROAD_CLOSURE' : 'ROAD_WORK'))), data: unknown = await (await h.look()).json();
+    expect(data).toMatchObject({ local: 'closed', express: expect.any(Array) });
+    expect(isRoadAhead(data)).toBe(true);
+    expect(h.asked.every(({ url }) => new URL(url).searchParams.get('sectionType') === 'traffic')).toBe(true);
+    expect(await (await harness(side => Response.json(marked(side, 'ROAD_CLOSURE'))).look()).json()).toMatchObject({ local: 'closed', express: 'closed' });
+  });
   it('stops at its own daily count, counted before TomTom is asked, and starts again the next day', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const h = harness();
@@ -137,5 +145,6 @@ describe('the server’s look at TomTom', () => {
 it('the phone refuses an answer with a missing or empty stretch', () => {
   const good = { v: 1, at: 1, local: legs('local', 60), express: null };
   expect(isRoadAhead(good)).toBe(true);
+  expect(isRoadAhead({ ...good, local: 'closed' })).toBe(true);
   for (const bad of [null, {}, { ...good, v: 2 }, { ...good, local: null }, { ...good, local: good.local.slice(1) }, { ...good, local: good.local.map(([m, now]) => [m, now, 0]) }, { ...good, express: undefined }]) expect(isRoadAhead(bad)).toBe(false);
 });

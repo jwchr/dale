@@ -10,7 +10,7 @@ export type Pace = 'jammed' | 'slow' | 'moving';
 export interface Crossing {
   id: CrossingId;
   closed: boolean;
-  /** When a closed level opens again, if Port Authority's message says ("until 5am"). */
+  /** When a closed level opens again, still to come, if Port Authority's message says ("until 5am"). */
   until?: number;
   /** Port Authority's minutes for the whole stretch; undefined without a current reading. */
   minutes?: number;
@@ -159,8 +159,9 @@ export function drivingNow(data: LatestResponse, direction: DriveDirection, now:
   const alerts = bridgeAlerts(data, direction, now);
   const level = (id: 'upper' | 'lower'): Crossing => {
     const live = at(id), message = (alerts ?? []).filter(({ text }) => closedLevels(text, direction).includes(id)).sort((a, b) => b.posted! - a.posted!)[0];
+    const until = message && closedUntil(message.text, message.posted!);
     // Cars that are timed across an hour later say it has opened again, whatever message was left up.
-    return message && (live.minutes === undefined || now - message.posted! < 60 * 60_000) ? { id, closed: true, until: closedUntil(message.text, message.posted!), at: live.at } : live;
+    return message && (live.minutes === undefined || now - message.posted! < 60 * 60_000) ? { id, closed: true, until: until !== undefined && until > now ? until : undefined, at: live.at } : live;
   };
   const upper = level('upper'), lower = level('lower'), lincoln = at('lincoln');
   const roads = roadReports(data, direction, now, new Set<DriveRoad>([
@@ -172,8 +173,8 @@ export function drivingNow(data: LatestResponse, direction: DriveDirection, now:
     ? upper.minutes < lower.minutes ? 'upper' as const : 'lower' as const : undefined;
   return {
     upper, lower, faster, lincoln, holland: at('holland'),
-    /** With no messages and no minutes, nothing says whether a level is open. */
-    closuresKnown: !!alerts || [upper, lower].every(({ closed, minutes }) => closed || minutes !== undefined),
+    /** Without every message and with no minutes, nothing says whether a level is open. */
+    closuresKnown: !!alerts && !cut(sourceReading(data, 'crossingAlerts', now, REPORT_AGE_MS)) || [upper, lower].every(({ closed, minutes }) => closed || minutes !== undefined),
     /** In the order the car meets them. */
     reports: order.flatMap(road => all.filter(report => report.road === road)),
     lincolnReports: all.filter(report => report.road === 'Route 495' || report.road === 'Lincoln Tunnel'),

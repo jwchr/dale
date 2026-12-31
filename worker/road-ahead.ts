@@ -1,4 +1,4 @@
-import { ROAD_AHEAD_PATH, ROAD_SIDES, roadLines, stretchMeters, type RoadAheadAnswer, type RoadLeg, type RoadSide } from '../src/domain/roadAhead';
+import { ROAD_AHEAD_PATH, ROAD_SIDES, roadLines, stretchMeters, type RoadAheadAnswer, type RoadAnswer, type RoadLeg, type RoadSide } from '../src/domain/roadAhead';
 import { readCapped } from './bounded-body';
 import { tooManyRequests, type RateLimiter } from './read-limit';
 
@@ -41,20 +41,23 @@ export function readLegs(side: RoadSide, data: unknown): RoadLeg[] | undefined {
   if (read.every((leg, i) => leg.every(n => Number.isSafeInteger(n) && n > 0) && Math.abs(leg[0] - meters[i]!) <= Math.max(60, 0.2 * meters[i]!))) return read;
 }
 
-async function askSide(side: RoadSide, key: string, fetchImpl: typeof fetch, signal: AbortSignal): Promise<RoadLeg[] | null> {
+const isClosed = (data: { routes: { sections?: { simpleCategory?: unknown }[] }[] }) => !!data.routes[0]!.sections?.some(({ simpleCategory }) => simpleCategory === 'ROAD_CLOSURE');
+
+async function askSide(side: RoadSide, key: string, fetchImpl: typeof fetch, signal: AbortSignal): Promise<RoadAnswer> {
   // An error's text can hold the address, and with it the key, so only fixed words are ever logged.
   try {
     const { ends, body } = asked[side];
-    const answer = await fetchImpl(`https://api.tomtom.com/routing/1/calculateRoute/${ends}/json?traffic=true&computeTravelTimeFor=all&departAt=now&routeRepresentation=summaryOnly&key=${encodeURIComponent(key)}`,
+    const answer = await fetchImpl(`https://api.tomtom.com/routing/1/calculateRoute/${ends}/json?traffic=true&computeTravelTimeFor=all&departAt=now&routeRepresentation=summaryOnly&sectionType=traffic&key=${encodeURIComponent(key)}`,
       { method: 'POST', headers: { 'content-type': 'application/json' }, body, redirect: 'manual', cache: 'no-store', signal });
     if (answer.status !== 200) {
       await answer.body?.cancel().catch(() => undefined);
       console.warn(`road_ahead_${side}_${answer.status}`);
       return null;
     }
-    const legs = readLegs(side, JSON.parse(new TextDecoder().decode(await readCapped(answer.body!, MAX_BYTES))));
-    if (!legs) console.warn(`road_ahead_${side}_unreadable`);
-    return legs ?? null;
+    const data = JSON.parse(new TextDecoder().decode(await readCapped(answer.body!, MAX_BYTES))), legs = readLegs(side, data);
+    if (!legs) { console.warn(`road_ahead_${side}_unreadable`); return null; }
+    // On a road it is made to follow, TomTom gives a closed stretch its everyday seconds and only marks it closed (seen Dec 31, 2026).
+    return isClosed(data) ? 'closed' : legs;
   } catch { console.warn(`road_ahead_${side}_failed`); return null; }
 }
 

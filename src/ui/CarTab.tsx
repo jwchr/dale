@@ -114,7 +114,7 @@ export function CarTab({ api, lang, now, direction, onDirection }: { api: string
       {data === null && <button type="button" onClick={refresh}>{s.retry}</button>}
       {cameras}
     </section>
-      {data === null && traffic && ahead}
+      {direction === 'ToNY' && data === null && traffic && ahead}
     </> : <>
       <section className="dash-panel" aria-labelledby="car-now">
         <div className="car-head"><h2 id="car-now" className="dash-title">{s.rightNow}</h2>

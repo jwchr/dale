@@ -24,7 +24,8 @@ export const carStrings = {
     road: {
       title: 'The road into the city', stretch: 'I-80 at the Parkway, over the bridge, to the Harlem River', loading: 'Getting the live traffic…', failed: 'Live traffic is not coming in right now.',
       verdict: { dont: 'Don’t go now', muchWorse: 'Much worse than usual', worse: 'Worse than usual', usual: 'About the usual', lighter: 'Lighter than usual', muchLighter: 'Much lighter than usual' },
-      shut: { local: 'Lower level closed: take the express lanes to the upper', express: 'Upper level closed: take the local lanes to the lower', both: 'The bridge is closed' }, noClosures: 'Port Authority isn’t answering, so a closed level would not show here.',
+      shut: { local: 'Lower level closed', express: 'Upper level closed', both: 'The bridge is closed' }, lanesShut: { local: 'Local lanes closed', express: 'Express lanes closed' },
+      instead: { local: 'take the express lanes to the upper level', express: 'take the local lanes to the lower level' }, noClosures: 'Port Authority isn’t answering, so a closed level would not show here.',
       sides: { local: 'Local', express: 'Express' }, sideNote: { local: 'Right lanes, lower level', express: 'Left lanes, upper level' }, usualRow: 'Usual',
       steps: ['Under 10 mph', '10s', '20s', '30s', '40 and up'],
       places: { parkway: 'Parkway', hackensack: 'Hackensack', i95: 'I-95', fortLee: 'Fort Lee', bridge: 'GW Bridge', manhattan: 'Manhattan' }, bridgeShort: 'Bridge',
@@ -62,7 +63,8 @@ export const carStrings = {
     road: {
       title: 'El camino a la ciudad', stretch: 'De la I-80 en el Parkway, por el puente, al río Harlem', loading: 'Buscando el tráfico en vivo…', failed: 'El tráfico en vivo no está llegando ahora.',
       verdict: { dont: 'No salgas ahora', muchWorse: 'Mucho peor de lo normal', worse: 'Peor de lo normal', usual: 'Más o menos lo normal', lighter: 'Mejor de lo normal', muchLighter: 'Mucho mejor de lo normal' },
-      shut: { local: 'Nivel inferior cerrado: toma los carriles expresos al superior', express: 'Nivel superior cerrado: toma los carriles locales al inferior', both: 'El puente está cerrado' }, noClosures: 'Port Authority no responde: aquí no se vería un nivel cerrado.',
+      shut: { local: 'Nivel inferior cerrado', express: 'Nivel superior cerrado', both: 'El puente está cerrado' }, lanesShut: { local: 'Carriles locales cerrados', express: 'Carriles expresos cerrados' },
+      instead: { local: 'toma los carriles expresos al nivel superior', express: 'toma los carriles locales al nivel inferior' }, noClosures: 'Port Authority no responde: aquí no se vería un nivel cerrado.',
       sides: { local: 'Local', express: 'Expreso' }, sideNote: { local: 'Carriles derechos, nivel inferior', express: 'Carriles izquierdos, nivel superior' }, usualRow: 'Normal',
       steps: ['Menos de 10 mph', '10 a 19', '20 a 29', '30 a 39', '40 o más'],
       places: { parkway: 'Parkway', hackensack: 'Hackensack', i95: 'I-95', fortLee: 'Fort Lee', bridge: 'GW Bridge', manhattan: 'Manhattan' }, bridgeShort: 'Puente',
