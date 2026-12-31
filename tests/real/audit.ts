@@ -249,7 +249,7 @@ export interface LimitHealth {
   collection?: { reason?: string; bytes?: number; byteLimit?: number; databaseBytes?: number; databaseByteLimit?: number;
     reservedWrites?: number; dailyWriteReservationLimit?: number;
     dataChecks?: { flags?: string[] };
-    rawArchive?: { reason?: string; missing?: number; stuck?: number; lastSavedAt?: number | null };
+    rawArchive?: { reason?: string; missing?: number; stuck?: number; lastSavedAt?: number | null; hoursUTC?: unknown[] };
     archive?: { reason?: string; reservedBytes?: number; rawByteLimit?: number; classAReserved32Days?: number; rawClassALimit32Days?: number;
       classBReserved32Days?: number; rawClassBLimit32Days?: number } };
   arrivalConfidence?: { reason?: string; bytes?: number; byteLimit?: number; refusedRowLimit?: number; possibleGaps?: number; failures?: number;
@@ -340,6 +340,8 @@ export function limitProblems({ collection: c, arrivalConfidence: a, transitTrou
   // Older servers do not send the time.
   const savedAt = c?.rawArchive?.lastSavedAt;
   if (savedAt !== undefined && !(savedAt !== null && now - savedAt < RAW_QUIET_MS)) problems.push('The raw archive saved nothing in the last 10 minutes.');
+  // Dec 30, 2026: with every feed in packs the list was empty for 17 minutes an hour, and the page in Settings could not be read.
+  if (!c?.rawArchive?.hoursUTC?.length) problems.push('The list of saved hours is empty, so Settings cannot show what Dale records.');
   if (c?.rawArchive?.stuck) problems.push(`${c.rawArchive.stuck} raw answers are stuck and not archived.`);
   if (a?.refusedRowLimit) problems.push(`${a.refusedRowLimit} arrival history updates were refused for space.`);
   if (a?.days?.refusedRowLimit) problems.push(`${a.days.refusedRowLimit} arrivals did not fit in the history by day.`);
