@@ -186,7 +186,9 @@ Legacy persisted cadence summaries without the new interruption counter initiali
 
 Sample interruption aggregates use the original interrupted attempt's timestamp, not its recovery batch timestamp. Pending metadata retains exact per-window attribution even after detail overflow; acknowledgment updates that original sample only after its immutable evidence is inserted, including recovery after expiry. Pre-window interruptions remain in immutable quality but do not inflate sample counts. Legacy overflow crossing a sample boundary reports unknown coverage rather than a complete zero. End-of-test qualification also waits for pending interruption evidence to be acknowledged.
 
-## Weekly schedule rollover (D68)
+## Weekly schedule rollover (D68, D145)
+
+Since D145 `.github/workflows/bus-timetable.yml` starts it by itself between 2 and 4 AM Eastern when NJ Transit's file is new (`scripts/nightly-timetable.mjs`): `schedule-check`, `qualify-enabled` for the pins, then the `rollover-enabled` described here, unchanged. A person can still start it by hand.
 
 NJ Transit's G2 file is a rolling window of about two weeks, replaced at least weekly. `preserve-enabled` refuses any changed file, so the manual main-only workflow has a separate choice, `rollover-enabled`, that switches the running enabled collector to NJ Transit's current schedule while history keeps collecting. It takes the same two inputs as `preserve-enabled`: the CURRENT context (`feedVersion:SHA256` of the schedule being replaced) and the CURRENT active Worker UUID. A successful run prints `Next rollover pins: expected_worker_version=… canonical_context_key=…` for the following week.
 

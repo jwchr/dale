@@ -9,14 +9,14 @@ export const WORKFLOW = 'bus-timetable.yml';
 const DEPLOY = 'live-worker.yml';
 const CONTEXT = /^[a-f0-9]{12}:[a-f0-9]{64}$/, VERSION = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const TRIES = 3;
-/** A job may last six hours, and the work itself takes about 15 minutes. */
-const LONGEST_WAIT = 315 * MINUTE;
+/** A job may last six hours, and the work itself up to an hour when GitHub is slow. */
+const LONGEST_WAIT = 240 * MINUTE;
 
 const at = (ymd, hour, minute) => zonedWallTime(+ymd.slice(0, 4), +ymd.slice(4, 6), +ymd.slice(6), hour, minute, EASTERN);
 
 /**
  * Which night a start at this moment works for, or nothing. GitHub starts timed runs 3 to 8 hours late here, so one that
- * starts from 8:45 PM on waits for 2 AM, and one after 3:30 AM is too late to finish by 4.
+ * starts from 10 PM on waits for 2 AM, and one after 3:30 AM is too late to finish by 4.
  */
 export function nightOf(now) {
   const today = localYmd(now, EASTERN);
@@ -74,9 +74,12 @@ async function patiently(read, sleep, tries = 5) {
 }
 
 /** One run of the deploy workflow, to its end. The start itself is never repeated: a second one could switch twice. */
-async function deploy(gh, mode, pins, { sleep, clock, say }) {
+async function deploy(gh, mode, pins, { sleep, clock, say, own }) {
+  // One run goes and one waits; a third would push out the one waiting, which may be somebody's own deploy.
+  if ((await patiently(() => gh.runs(DEPLOY), sleep)).some((run) => run.status !== 'completed' && !own.has(run.id))) throw new Error('another deploy is running');
   const id = await gh.start(DEPLOY, { history_collection: mode, ...pins });
   if (!Number.isSafeInteger(id)) throw new Error(`GitHub did not say which run ${mode} is`);
+  own.add(id);
   say(`${mode}: run ${id}`);
   for (const until = clock() + 45 * MINUTE; ;) {
     const { status, conclusion } = await patiently(() => gh.run(id), sleep);
@@ -101,7 +104,8 @@ async function answer(gh, id, label, sleep) {
 /** `true` when a new timetable went in, `false` when there was nothing to do. Anything else is thrown, and the old timetable stays. */
 export async function takeNewTimetable({ gh, runId, clock = Date.now, sleep = (ms) => new Promise((done) => setTimeout(done, ms)), say = console.log }) {
   const mine = await patiently(() => gh.run(runId), sleep), byHand = mine.event === 'workflow_dispatch';
-  const turn = byHand ? undefined : nightOf(Date.parse(mine.created_at));
+  const turn = nightOf(Date.parse(mine.created_at));
+  let failedBefore = false;
   if (!byHand) {
     if (!turn) { say('Outside the night hours: nothing to do.'); return false; }
     while (clock() < turn.opens) await sleep(Math.min(turn.opens - clock(), 10 * MINUTE));
@@ -109,17 +113,22 @@ export async function takeNewTimetable({ gh, runId, clock = Date.now, sleep = (m
     if (looks.some(({ conclusion }) => conclusion === 'success')) { say('Already looked tonight.'); return false; }
     if (looks.length >= TRIES) throw new Error(`${TRIES} looks failed tonight`);
     if (clock() > turn.closes) throw new Error('too late tonight to finish by 4 AM');
+    failedBefore = looks.length > 0;
   }
-  const steps = { sleep, clock, say };
+  const steps = { sleep, clock, say, own: new Set() };
   const check = await answer(gh, await deploy(gh, 'schedule-check', {}, steps), 'Schedule check (aggregate counts and dates only)', sleep);
   if (typeof check.sameSourceFile !== 'boolean' || !CONTEXT.test(check.deployedContext)) throw new Error('the check gave no readable answer');
-  if (check.sameSourceFile) { say('Riders already have NJ Transit\'s newest timetable.'); return false; }
+  // After a failed look the file can be in while its switch went wrong, so the server is asked too: this run is red unless it is well.
+  if (check.sameSourceFile && !failedBefore) { say('Riders already have NJ Transit\'s newest timetable.'); return false; }
   const { pins } = await answer(gh, await deploy(gh, 'qualify-enabled', {}, steps), 'Enabled qualification observation', sleep);
   if (!CONTEXT.test(pins?.canonicalContext) || !VERSION.test(pins?.versionId)) throw new Error('the server\'s version could not be read');
   if (pins.canonicalContext !== check.deployedContext) throw new Error('the timetable changed while it was being checked');
-  // The switch takes about five minutes and must not slide into the morning: neither by a slow check, nor behind somebody's own deploy.
-  if (turn && clock() > turn.lastSwitch) throw new Error('too late tonight to switch by 4 AM');
-  if ((await patiently(() => gh.runs(DEPLOY), sleep)).some(({ status }) => status !== 'completed')) throw new Error('another deploy is running');
+  if (check.sameSourceFile) { say('Riders already have NJ Transit\'s newest timetable, and the server is well.'); return false; }
+  // The switch takes about five minutes and must not slide into the morning, however slow the checks were. A hand start only looks by day.
+  if (!turn || clock() < turn.opens || clock() > turn.lastSwitch) {
+    if (byHand) { say('NJ Transit has a new timetable. It goes in tonight.'); return false; }
+    throw new Error('too late tonight to switch by 4 AM');
+  }
   await deploy(gh, 'rollover-enabled', { canonical_context_key: pins.canonicalContext, expected_worker_version: pins.versionId }, steps);
   say('NJ Transit\'s new timetable is in.');
   return true;

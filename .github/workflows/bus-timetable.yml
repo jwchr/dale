@@ -1,9 +1,9 @@
 name: Bus timetable
 # Takes NJ Transit's new bus timetable by itself, between 2 and 4 AM Eastern (D145). It starts the reviewed runs of
 # live-worker.yml (schedule-check, qualify-enabled, rollover-enabled) and holds no NJ Transit or Cloudflare secret.
-# GitHub starts timed runs 3 to 8 hours late here, so there are many: one that starts in the evening waits for 2 AM, one
+# GitHub starts timed runs 3 to 8 hours late here, so there are many: one that starts from 10 PM on waits for 2 AM, one
 # outside the night hours stops at once, and after a finished look the rest of that night's stop too. Started by hand it
-# looks right away. A red run changed nothing or says which step to read; `npm run check:real` turns red with it.
+# looks right away, and switches only in those hours. A red run changed nothing or says which step to read; `npm run check:real` turns red with it.
 on:
   schedule:
     - cron: '17,47 19-23 * * *'
@@ -18,7 +18,7 @@ jobs:
   take:
     if: github.ref == 'refs/heads/main' && github.repository == 'jwchr/dale'
     runs-on: ubuntu-latest
-    # Up to five and a quarter hours of waiting, then about 15 minutes of work.
+    # Up to four hours of waiting, then about 15 minutes of work.
     timeout-minutes: 360
     permissions:
       contents: read

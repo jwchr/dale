@@ -33,21 +33,21 @@ function harness({ created, now = created, event = 'schedule', earlier = [] as R
 }
 
 describe('the night hours', () => {
-  it('work for the coming night from 8:45 PM, and for tonight until 3:30 AM', () => {
-    expect([['2027-01-04T20:44'], ['2027-01-04T20:45'], ['2027-01-05T00:10'], ['2027-01-05T03:30'], ['2027-01-05T03:31'], ['2027-01-05T14:00']].map(([clock]) => nightOf(est(clock!))?.night))
+  it('work for the coming night from 10 PM, and for tonight until 3:30 AM', () => {
+    expect([['2027-01-04T21:59'], ['2027-01-04T22:00'], ['2027-01-05T00:10'], ['2027-01-05T03:30'], ['2027-01-05T03:31'], ['2027-01-05T14:00']].map(([clock]) => nightOf(est(clock!))?.night))
       .toEqual([undefined, '20270105', '20270105', '20270105', undefined, undefined]);
   });
   it('never ask for a longer wait than a job may last when the clocks change', () => {
-    // Nov 7, 2027 has 1 AM twice, so the wait from 8:45 PM would be over six hours. Mar 14, 2027 has no 2 AM, and 3 AM stands for it.
-    expect(nightOf(Date.parse('2027-11-06T21:44:00-04:00'))).toBeUndefined();
-    expect(nightOf(Date.parse('2027-11-06T21:45:00-04:00'))).toMatchObject({ night: '20271107', opens: Date.parse('2027-11-07T02:00:00-05:00') });
-    expect(nightOf(Date.parse('2027-03-13T22:00:00-05:00'))).toMatchObject({ night: '20270314', opens: Date.parse('2027-03-14T03:00:00-04:00') });
+    // Nov 7, 2027 has 1 AM twice, so four hours before 2 AM is 11 PM. Mar 14, 2027 has no 2 AM, and 3 AM stands for it.
+    expect(nightOf(Date.parse('2027-11-06T22:59:00-04:00'))).toBeUndefined();
+    expect(nightOf(Date.parse('2027-11-06T23:00:00-04:00'))).toMatchObject({ night: '20271107', opens: Date.parse('2027-11-07T02:00:00-05:00') });
+    expect(nightOf(Date.parse('2027-03-13T22:30:00-05:00'))).toMatchObject({ night: '20270314', opens: Date.parse('2027-03-14T03:00:00-04:00') });
   });
 });
 
 describe('taking a new timetable', () => {
   it('waits for 2 AM, then checks, reads the version and switches with exactly those pins', async () => {
-    const h = harness({ created: est('2027-01-04T21:30') });
+    const h = harness({ created: est('2027-01-04T22:30') });
     expect(await h.take()).toBe(true);
     expect(h.modes()).toEqual(['schedule-check', 'qualify-enabled', 'rollover-enabled']);
     expect(h.started[0]!.at).toBe(est('2027-01-05T02:00'));
@@ -66,6 +66,10 @@ describe('taking a new timetable', () => {
     expect(timed.modes()).toEqual([]);
     await byHand.take();
     expect(byHand.modes()).toEqual(['schedule-check']);
+    // By day it finds the new file and leaves the switch to the night.
+    const found = harness({ created, event: 'workflow_dispatch' }), late = harness({ created: est('2027-01-04T23:00'), event: 'workflow_dispatch' }), atNight = harness({ created: est('2027-01-05T02:20'), event: 'workflow_dispatch' });
+    expect([await found.take(), await late.take(), await atNight.take()]).toEqual([false, false, true]);
+    expect([found, late].map(h => h.modes())).toEqual(Array(2).fill(['schedule-check', 'qualify-enabled']));
   });
   it('looks once a night, tries a failed look again, and stops after three', async () => {
     const created = est('2027-01-05T02:50'), before = (n: number, conclusion: string, event?: string) => run(10 + n, est('2027-01-05T02:00') - n * 60 * MINUTE, conclusion, event);
@@ -75,6 +79,11 @@ describe('taking a new timetable', () => {
     // Cancelled runs, a start by hand and last night's look do not count.
     const again = harness({ created, earlier: [before(0, 'failure'), before(1, 'cancelled'), before(2, 'success', 'workflow_dispatch'), run(9, est('2027-01-04T02:10'))] });
     expect(await again.take()).toBe(true);
+    // The switch can go in and then fail its proof: the next look is green only when the server is well.
+    const after = { created, same: true, earlier: [before(0, 'failure')] }, well = harness(after), sick = harness({ ...after, ends: { 'qualify-enabled': 'failure' } });
+    expect(await well.take()).toBe(false);
+    expect(well.modes()).toEqual(['schedule-check', 'qualify-enabled']);
+    await expect(sick.take()).rejects.toThrow('qualify-enabled ended with failure');
     const enough = harness({ created, earlier: [before(0, 'failure'), before(1, 'failure'), before(2, 'timed_out')] });
     await expect(enough.take()).rejects.toThrow('3 looks failed');
     expect(enough.modes()).toEqual([]);
@@ -96,7 +105,7 @@ describe('taking a new timetable', () => {
     expect(await quick.take()).toBe(true);
     const busy = harness({ created: est('2027-01-05T02:00'), deploying: true });
     await expect(busy.take()).rejects.toThrow('another deploy');
-    expect(busy.modes()).not.toContain('rollover-enabled');
+    expect(busy.modes()).toEqual([]);
   });
   it('gives up on a run that never ends', async () => {
     const h = harness({ created: est('2027-01-05T02:00'), ends: { 'schedule-check': null } });

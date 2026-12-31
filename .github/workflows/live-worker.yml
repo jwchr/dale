@@ -1,5 +1,6 @@
 name: Deploy live bus pilot
-# Owner-initiated only, after exact-head CI and independent review/merge. No PR secrets or auto deployment.
+# Started by hand after exact-head CI and independent review/merge, or at night by bus-timetable.yml for NJ Transit's new
+# timetable (D145). No PR secrets, and nothing starts it for a code change.
 on:
   workflow_dispatch:
     inputs:
