@@ -16,14 +16,14 @@ const at = (ymd, hour, minute) => zonedWallTime(+ymd.slice(0, 4), +ymd.slice(4, 
 
 /**
  * Which night a start at this moment works for, or nothing. GitHub starts timed runs 3 to 8 hours late here, so one that
- * starts from 10 PM on waits for 2 AM, and one after 3:20 AM is too late to finish by 4. The
- * last switch begins at 3:35: a deploy takes under seven minutes here (Dec 30, 2026), and may take 20.
+ * starts from 10 PM on waits for 2 AM, and one after 3:20 AM is too late to finish by 4. No switch starts after 3:35, and
+ * live-worker.yml itself changes nothing from 3:50 on: from there a deploy takes about six minutes (Dec 30, 2026).
  */
 export function nightOf(now) {
   const today = localYmd(now, EASTERN);
   for (const night of [today, addDays(today, 1)]) {
     const opens = at(night, 2, 0), closes = at(night, 3, 20);
-    if (now >= opens - LONGEST_WAIT && now <= closes) return { night, opens, closes, lastSwitch: closes + 15 * MINUTE };
+    if (now >= opens - LONGEST_WAIT && now <= closes) return { night, opens, closes, lastSwitch: closes + 15 * MINUTE, lastUpload: closes + 30 * MINUTE };
   }
 }
 
@@ -131,7 +131,7 @@ export async function takeNewTimetable({ gh, runId, clock = Date.now, sleep = (m
     if (byHand) { say('NJ Transit has a new timetable. It goes in tonight.'); return false; }
     throw new Error('too late tonight to switch by 4 AM');
   }
-  await deploy(gh, 'rollover-enabled', { canonical_context_key: pins.canonicalContext, expected_worker_version: pins.versionId }, steps);
+  await deploy(gh, 'rollover-enabled', { canonical_context_key: pins.canonicalContext, expected_worker_version: pins.versionId, upload_before: String(turn.lastUpload / 1000) }, steps);
   say('NJ Transit\'s new timetable is in.');
   return true;
 }

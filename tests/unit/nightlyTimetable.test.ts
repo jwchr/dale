@@ -51,7 +51,7 @@ describe('taking a new timetable', () => {
     expect(await h.take()).toBe(true);
     expect(h.modes()).toEqual(['schedule-check', 'qualify-enabled', 'rollover-enabled']);
     expect(h.started[0]!.at).toBe(est('2027-01-05T02:00'));
-    expect(h.started[2]!.pins).toEqual({ canonical_context_key: OLD, expected_worker_version: VERSION });
+    expect(h.started[2]!.pins).toEqual({ canonical_context_key: OLD, expected_worker_version: VERSION, upload_before: String(est('2027-01-05T03:50') / 1000) });
     expect(h.started[0]!.pins).toEqual({});
   });
   it('goes at once inside the hours, and changes nothing when riders have the newest file', async () => {

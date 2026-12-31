@@ -162,6 +162,19 @@ test('an omitted Worker dispatch mode selects read-only qualification', () => {
     "inputs.history_collection == 'disabled'");
 });
 
+test('a night switch that arrives too late is stopped after everything is prepared and before anything is uploaded', () => {
+  const steps = workflow('live-worker.yml').jobs.deploy.steps, limit = steps.findIndex(step => step.if === "inputs.upload_before != ''");
+  assert.equal(steps[limit - 1].run, 'npm run worker:prepare');
+  assert.match(steps[limit + 1].if, /rollover-enabled/);
+  assert.equal(steps[limit + 1].run, 'node scripts/deploy-live-worker.mjs');
+  assert.deepEqual(steps[limit].env, { UPLOAD_BEFORE: '${{ inputs.upload_before }}' });
+  const now = Math.floor(Date.now() / 1000);
+  for (const [UPLOAD_BEFORE, goes] of [[now + 60, true], [now - 1, false], ['soon', false]]) {
+    const { status } = spawnSync('bash', ['-e', '-c', steps[limit].run], { env: { ...process.env, UPLOAD_BEFORE: String(UPLOAD_BEFORE) } });
+    assert.equal(status === 0, goes, String(UPLOAD_BEFORE));
+  }
+});
+
 test('CI installs the headless Chromium shell and keeps every test command', () => {
   const { unit, browser } = workflow('ci.yml').jobs;
   const commands = unit.steps.map(step => step.run), pages = browser.steps.map(step => step.run);

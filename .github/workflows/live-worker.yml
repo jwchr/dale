@@ -26,6 +26,10 @@ on:
         description: 'rollback-enabled only: the reference digest printed with that prior independently qualified reference'
         type: string
         required: false
+      upload_before:
+        description: 'rollover-enabled by the night timer only: change nothing from this moment on (seconds since 1970)'
+        type: string
+        required: false
       backfill_first_day:
         description: 'backfill-dry-run/backfill-apply/backfill-check only: start at this day (YYYY-MM-DD) instead of 2026-11-08, to carry on where an earlier one stopped'
         type: string
@@ -109,6 +113,11 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           NJT_API_USERNAME: ${{ secrets.NJT_API_USERNAME }}
           NJT_API_PASSWORD: ${{ secrets.NJT_API_PASSWORD }}
+      - name: Stop a night switch that got here too late, before anything is changed
+        if: inputs.upload_before != ''
+        run: '[ "$(date +%s)" -lt "$UPLOAD_BEFORE" ] || { echo "Too late tonight. Nothing was changed."; exit 1; }'
+        env:
+          UPLOAD_BEFORE: ${{ inputs.upload_before }}
       - name: Deploy the reviewed private relay and verify an actual matched bus
         if: inputs.history_collection == 'enabled' || inputs.history_collection == 'restore-disabled' || inputs.history_collection == 'preserve-enabled' || inputs.history_collection == 'rollover-enabled'
         run: node scripts/deploy-live-worker.mjs
