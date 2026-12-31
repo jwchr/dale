@@ -5,8 +5,8 @@ import { standInEarth } from './earthStandIn';
 
 // Google's 3D scene (D138) on a made-up piece of ground. Nothing here asks Google.
 test.use({ serviceWorkers: 'block' });
-// The middle of the screen when the map opens, a park. A driving bus needs a street in the map: the nearest is 750 m away, close enough for the same tap.
-const MIDDLE = [40.9273, -74.0829] as const, STREET = [40.93, -74.075] as const, NOW = '2026-12-22T18:59';
+// The middle of the screen when the map opens. A driving bus needs a street of the map right under it: this one is close enough for the same tap.
+const MIDDLE = [40.917, -74.0829] as const, STREET = [40.92, -74.085] as const, NOW = '2026-12-22T18:59';
 
 async function openMap(page: Page, { member = true, answer = {} as { root?: number; tile?: number; streetsAfter?: number }, driving = false } = {}) {
   test.setTimeout(90_000); // GitHub's computers draw without a graphics chip

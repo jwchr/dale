@@ -4,7 +4,7 @@ import { strings, type Lang } from '../../src/ui/i18n';
 import { liveMapStrings } from '../../src/ui/liveMapStrings';
 
 /** The middle of the screen when the map opens, on the whole of Bergen County (the Pixel 7 these tests use). */
-const MIDDLE = { lat: 40.9273, lon: -74.0829 };
+const MIDDLE = { lat: 40.917, lon: -74.0829 };
 const AT = Date.parse('2026-12-22T23:58:00Z');
 const fleet: FleetPacket = {
   v: 1, source: 'NJ Transit BUSDV2', receivedAt: AT, sourceAt: AT,

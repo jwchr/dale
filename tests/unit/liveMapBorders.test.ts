@@ -31,6 +31,10 @@ describe('the live map\'s borders', () => {
     for (const [lon, lat] of NJ_BORDERS.bergen.flat()) expect(lon >= west && lon <= east && lat >= south && lat <= north).toBe(true);
     expect(east - west).toBeLessThan(0.5);
   });
+  it('keeps the area clear of the buttons, taller with enlarged text', () => {
+    expect(areaView('nj', 118).fitBoundsOptions.padding.bottom).toBe(158);
+    expect(areaView('nj', 190).fitBoundsOptions.padding.bottom).toBe(226);
+  });
   it('leaves nothing dimmed or drawn over the photos up close', () => {
     for (const layer of BORDER_LAYERS) {
       const paint = layer.paint as Record<string, unknown>, opacity = paint['fill-opacity'] ?? paint['line-opacity'];
@@ -40,6 +44,6 @@ describe('the live map\'s borders', () => {
   });
   it('cuts New Jersey out of what is dimmed', () => {
     const data = bordersSource.data as unknown as { features: { properties: { area: string }; geometry: { coordinates: unknown[] } }[] };
-    expect(data.features.find(({ properties }) => properties.area === 'outside')!.geometry.coordinates.slice(1)).toEqual(NJ_BORDERS.nj);
+    expect(data.features.find(({ properties }) => properties.area === 'around-nj')!.geometry.coordinates.slice(1)).toEqual(NJ_BORDERS.nj);
   });
 });

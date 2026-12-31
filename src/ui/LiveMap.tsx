@@ -13,7 +13,7 @@ import { inkOn, railLineByCode } from '../domain/railLines';
 import { formatTime12 } from '../domain/time';
 import type { Dataset } from '../domain/types';
 import type { EarthScene } from '../earth/earthScene';
-import { AREA_LINE, areaView, BORDER_LAYERS, bordersSource, type Area } from './liveMapBorders';
+import { AREA_LAYERS, areaFilter, areaView, BORDER_LAYERS, bordersSource, type Area } from './liveMapBorders';
 import type { Lang } from './i18n';
 import { liveMapStrings } from './liveMapStrings';
 import { BUILDINGS, BUILDINGS_UNDER_PHOTO, CLOSE_ZOOM, drawSign, enlarged, loadPhoto, photoAt, photoSource, REAL_SIZE, signImage, signLayer, withPhoto } from './liveMapUpClose';
@@ -166,7 +166,7 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
     try {
       m = new MapLibreMap({
         container: mapElement.current,
-        ...areaView('bergen'),
+        ...areaView('bergen', bottom.current?.offsetHeight),
         minZoom: 5, maxZoom: MAX_ZOOM, maxPitch: 78, dragRotate: false, touchPitch: false, renderWorldCopies: false,
         // Clamp the center, so even a wide, short window can show the whole state.
         transformConstrain: (center, zoom) => ({ center: new LngLat(
@@ -457,8 +457,8 @@ export default function LiveMap({ ds, api, lang, now }: { ds: Dataset; api: stri
     const duration = reduced ? 0 : 650;
     setPick(undefined);
     m.setPadding(NO_PADDING);
-    if (m.getLayer(AREA_LINE)) m.setFilter(AREA_LINE, ['==', ['get', 'area'], next]);
-    const { bounds, fitBoundsOptions } = areaView(next);
+    for (const layer of AREA_LAYERS) if (m.getLayer(layer)) m.setFilter(layer, areaFilter(layer, next));
+    const { bounds, fitBoundsOptions } = areaView(next, bottom.current?.offsetHeight);
     m.fitBounds(bounds, { ...fitBoundsOptions, duration, bearing: 0 });
   }
 
