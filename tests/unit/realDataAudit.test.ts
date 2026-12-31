@@ -77,6 +77,9 @@ it('takes a holiday that is an ordinary day plus a few buses, and not one with a
   expect(plusExtras(day, [...day, ...extra(11)])).toBe(false);
   expect(plusExtras(day, [...day.slice(1), ...extra(8)])).toBe(false);
   expect(plusExtras([...day, '0 1'], [...day, ...extra(8)])).toBe(false);
+  const hundred = Array.from({ length: 100 }, (_, i) => `0 ${i}`);
+  expect(plusExtras(hundred, [...hundred, ...extra(15)])).toBe(true);
+  expect(plusExtras(hundred, [...hundred, ...extra(16)])).toBe(false);
   expect(plusExtras([], extra(1))).toBe(false);
 });
 

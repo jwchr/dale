@@ -51,7 +51,7 @@ export function sameService(a: readonly string[], b: readonly string[], allowed 
 /** Every one of an ordinary day's trips, and at most 15% more: New Year's Day 2027 is a Saturday plus the small-hours buses of the 128. */
 export function plusExtras(ordinary: readonly string[], trips: readonly string[]): boolean {
   const left = [...trips];
-  return ordinary.length > 0 && trips.length <= ordinary.length * 1.15
+  return ordinary.length > 0 && trips.length * 100 <= ordinary.length * 115
     && ordinary.every((trip) => { const at = left.indexOf(trip); if (at >= 0) left.splice(at, 1); return at >= 0; });
 }
 
