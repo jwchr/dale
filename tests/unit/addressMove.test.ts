@@ -10,7 +10,8 @@ const trip = (id: string, label = id) => ({ id, label, fromStopId: '1', toStopId
 const text = (...items: unknown[]) => JSON.stringify(items);
 function memory(start: Record<string, string> = {}, full: (name: string) => boolean = () => false) {
   const items = new Map(Object.entries(start));
-  return { items, getItem: (name: string) => items.get(name) ?? null, setItem: (name: string, value: string) => { if (full(name)) throw new Error('full'); items.set(name, value); } };
+  return { items, getItem: (name: string) => items.get(name) ?? null, setItem: (name: string, value: string) => { if (full(name)) throw new Error('full'); items.set(name, value); },
+    removeItem: (name: string) => { items.delete(name); } };
 }
 const asked = (start: Record<string, string> = {}) => memory({ [STATE]: JSON.stringify({ tries: 1, number: N }), ...start });
 const sent = (data: unknown, number = N) => `#dale-move=${number}.${encodeURIComponent(JSON.stringify(data))}`;
@@ -24,12 +25,12 @@ function bring(saved: Record<string, string>, hash = `#${N}`): URL {
 }
 function page(over: Partial<Page> = {}) {
   const went: string[] = [], cleared = vi.fn();
-  return { went, cleared, page: { origin: NEW, search: '', hash: '', icon: false, store: memory(), sendOn: false, answers: async () => true, number: () => N, clearHash: cleared, go: (url: string) => { went.push(url); }, ...over } satisfies Page };
+  return { went, cleared, page: { origin: NEW, search: '', hash: '', icon: false, store: memory(), sendOn: false, shown: async () => {}, answers: async () => true, number: () => N, clearHash: cleared, go: (url: string) => { went.push(url); }, ...over } satisfies Page };
 }
 
 describe('trips from the old address', () => {
   it('arrive whole, settings and filters with them', () => {
-    const saved = { [TRIPS]: text(trip('a', '50% & <b>é</b> "home" #1')), [SETTINGS]: '{"count":5}', 'arriba.backups.v1': text({ id: 'p1', plan: '167' }), [HISTORY]: text({ id: 'r1' }), 'dale.charge.v1': '{"limit":15}' };
+    const saved = { [TRIPS]: text(trip('a', '50% & <b>é</b> "home" #1')), [SETTINGS]: '{"count":5}', 'arriba.backups.v1': text({ id: 'p1', plan: '167' }), [HISTORY]: text({ id: 'r1' }), 'dale.charge.v1': '{"limit":15}', 'arriba.penn-guide.v1': '{"walks":{"anderson":9}}' };
     const url = bring(saved), store = asked();
     expect(url.origin + url.pathname + url.search).toBe(`${NEW}/`);
     expect(takeMoved(url.hash, store)).toBe(true);
@@ -117,6 +118,14 @@ describe('opening the new address', () => {
     for (let i = 0; i < 5; i++) expect(await bringTrips(page({ store, answers: async () => false }).page)).toBe(false);
     expect(await bringTrips(page({ store }).page)).toBe(true);
   });
+  it('spends no try on a page Chrome opens ahead of time', async () => {
+    let seen = () => {};
+    const store = memory(), one = page({ store, shown: () => new Promise<void>(done => { seen = done; }) }), going = bringTrips(one.page);
+    await new Promise(done => setTimeout(done));
+    expect([one.went, store.getItem(STATE)]).toEqual([[], null]);
+    seen();
+    expect(await going).toBe(true);
+  });
   it('gives up after three trips that brought nothing', async () => {
     const store = memory(), tried = [];
     for (let i = 0; i < 5; i++) tried.push(await bringTrips(page({ store }).page));
@@ -141,6 +150,16 @@ describe('opening the old address', () => {
   const old = (over: Partial<Page> = {}) => page({ origin: OLD, sendOn: true, ...over });
   it('sends a browser tab on', async () => {
     for (const search of ['', '?go=1']) { const one = old({ search }); await moveOn(one.page, () => true); expect(one.went).toEqual([`${NEW}/`]); }
+  });
+  it('stays while a ride is locked there, and goes once it is over', async () => {
+    const lock = (phase: string, arrivesEnd: number) => JSON.stringify({ v: 1, session: { id: 'r', phase }, dep: { arrivesEnd } }), soon = Date.now() + 1_800_000;
+    for (const [value, stays] of [[lock('riding', soon), true], [lock('left', soon), false], [lock('riding', soon - 24 * 3_600_000), false], ['broken', false]] as const) {
+      for (const key of ['arriba.lock.v1', 'arriba.lock.v1.g2']) {
+        const one = old({ store: memory({ [key]: value }) });
+        await moveOn(one.page, () => true);
+        expect(one.went.length).toBe(stays ? 0 : 1);
+      }
+    }
   });
   it.each<[string, Partial<Page>, boolean]>([
     ['before the switch', { sendOn: false }, true], ['from an icon', { icon: true }, true], ['when the new address does not answer', { answers: async () => false }, true],

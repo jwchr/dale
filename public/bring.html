@@ -12,8 +12,9 @@
         const HOME = 'https://dale.jeffchristman.com/', MOST = 200000;
         const number = /^#([\w-]{20,64})$/.exec(location.hash);
         // The trip history can be long, so it comes last and is the one left behind when there is too much.
-        // Not sent: the Charge sign-in, stop alerts, the clock check and the saved home, each made anew at the new address.
-        const names = ['arriba.favorites.v1.g2', 'arriba.favorites.v1', 'arriba.settings.v1', 'arriba.source.v1', 'arriba.printedMoveDone.v1', 'arriba.backups.v1', 'arriba.backupAfter.v1',
+        // Not sent: the Charge sign-in, stop alerts and the clock check, made anew at the new address, and the saved home: this address can stay
+        // in the browser's history, where no one's home belongs. One tap saves it again.
+        const names = ['arriba.favorites.v1.g2', 'arriba.favorites.v1', 'arriba.settings.v1', 'arriba.source.v1', 'arriba.printedMoveDone.v1', 'arriba.backups.v1', 'arriba.backupAfter.v1', 'arriba.penn-guide.v1',
           'dale.charge.v1', 'dale.charge.guest.v1', 'dale.charge.seen.v1', 'dale.charge.off.v1', 'arriba.history.clearedAt.v1', 'arriba.history.v1'];
         const sent = {};
         let size = 0;

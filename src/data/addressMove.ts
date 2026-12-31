@@ -1,14 +1,16 @@
 // Dale lives at dale.jeffchristman.com (D147, docs/plans/2026-12-31-own-address.md). A browser keeps saved trips per address, so on its
 // first opening there Dale goes to a small page of the old address (public/bring.html), which sends them back after the #, where no server sees them.
+import { LIVE_LOCK_KEY, LOCK_KEY, savedLockSessionId } from '../domain/lockStore';
+
 export const NEW = 'https://dale.jeffchristman.com', OLD = 'https://jwchr.github.io', BRING = OLD + '/dale/bring.html';
 const MARK = '#dale-move=', STATE = 'dale.move.v1', TRIES = 3;
 /** Lists of things with an `id`. What came joins what is here; the rest is taken only where there is nothing. */
 const LISTS = ['arriba.favorites.v1.g2', 'arriba.favorites.v1', 'arriba.backups.v1', 'arriba.history.v1'];
-const SINGLES = ['arriba.settings.v1', 'arriba.source.v1', 'arriba.printedMoveDone.v1', 'arriba.backupAfter.v1', 'arriba.history.clearedAt.v1',
+const SINGLES = ['arriba.settings.v1', 'arriba.source.v1', 'arriba.printedMoveDone.v1', 'arriba.backupAfter.v1', 'arriba.penn-guide.v1', 'arriba.history.clearedAt.v1',
   'dale.charge.v1', 'dale.charge.guest.v1', 'dale.charge.seen.v1', 'dale.charge.off.v1'];
 const MOST = 200_000;
 
-type Store = Pick<Storage, 'getItem' | 'setItem'>;
+type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 /** `number` is the one the old address must send back, so no other page can plant trips here. */
 interface Move { done?: true; tries?: number; number?: string }
 function readMove(store: Store): Move {
@@ -65,6 +67,8 @@ export interface Page {
   store: Store | undefined;
   /** The old address sends browser tabs on (VITE_OWN_ADDRESS). */
   sendOn: boolean;
+  /** Settles once the rider sees the page. Chrome opens some ahead of time and drops them when they leave for another site. */
+  shown(): Promise<unknown>;
   answers(url: string, ms: number): Promise<boolean>;
   number(): string;
   clearHash(): void;
@@ -76,7 +80,9 @@ export async function bringTrips(page: Page): Promise<boolean> {
   const { store } = page;
   if (page.hash.startsWith(MARK)) { takeMoved(page.hash, store); page.clearHash(); return false; }
   const { done, tries = 0 } = readMove(store);
-  if (done || tries >= TRIES || page.icon || page.hash || !(await page.answers(BRING, 4000))) return false;
+  if (done || tries >= TRIES || page.icon || page.hash) return false;
+  await page.shown();
+  if (!(await page.answers(BRING, 4000))) return false;
   const number = page.number();
   // Where nothing can be saved, nothing could be brought either, and it would ask for ever.
   if (!keep(store, STATE, JSON.stringify({ tries: tries + 1, number } satisfies Move))) return false;
@@ -86,6 +92,9 @@ export async function bringTrips(page: Page): Promise<boolean> {
 /** At the old address, beside the app as it starts: without signal it stays the Dale it was. */
 export async function moveOn(page: Page, untouched: () => boolean): Promise<void> {
   if (!page.sendOn || page.origin !== OLD || page.icon || page.hash || (page.search && page.search !== '?go=1')) return;
+  await page.shown();
+  // A ride in progress stays where its lock and stop alerts are.
+  if ([LOCK_KEY, LIVE_LOCK_KEY].some(key => savedLockSessionId(page.store, Date.now(), key))) return;
   if (await page.answers(`${NEW}/manifest.webmanifest`, 3000) && untouched()) page.go(`${NEW}/`);
 }
 
@@ -96,6 +105,7 @@ function thisPage(): Page {
     origin: location.origin, search: location.search, hash: location.hash, store,
     icon: matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true,
     sendOn: import.meta.env.VITE_OWN_ADDRESS === '1',
+    shown: async () => { if ((document as { prerendering?: boolean }).prerendering) await new Promise(seen => document.addEventListener('prerenderingchange', seen, { once: true })); },
     answers, number: () => crypto.randomUUID(),
     clearHash: () => history.replaceState(history.state, '', location.pathname + location.search),
     go: url => location.replace(url),
