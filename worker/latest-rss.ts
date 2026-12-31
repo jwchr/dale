@@ -1,4 +1,4 @@
-const FIELDS = ['title', 'description', 'pubDate', 'link'];
+const FIELDS = ['title', 'description', 'pubDate', 'link', 'georss:point'];
 const invalidEntity = /&(?!amp;|lt;|gt;|quot;|apos;|#\d+;|#x[\da-fA-F]+;)/;
 type RssItem = Record<string, string>;
 

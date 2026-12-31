@@ -67,6 +67,11 @@ describe('Saved data parser', () => {
     }]);
   });
 
+  it('keeps the place of a report, only when it reads as one', () => {
+    const item = (point: string) => `<item><title>I-80 : Crash</title><georss:point>${point}</georss:point></item>`;
+    const xml = rss(['40.8512345 -73.9512345', '40.85', 'somewhere', '40.8,-73.9'].map(item).join('')).replace('<rss ', '<rss xmlns:georss="urn:geo" ');
+    expect(parseLatestReading('incidents', xml)!.map(({ point }) => point)).toEqual(['40.85123 -73.95123', undefined, undefined, undefined]);
+  });
   it.each(['incidents', 'njtBusAdvisories'])('keeps only RSS item text and approved HTTPS links in %s', name => {
     const xml = rss('<webMaster>Private Webmaster</webMaster><managingEditor>Private Editor</managingEditor>'
       + '<item><title>Road &amp; rail</title><description><![CDATA[<b>Delay</b> westbound staff@example.invalid]]></description>'

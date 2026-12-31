@@ -1,5 +1,6 @@
 import { FEED_RULES } from '../../worker/data-checks';
 import { ROOTS_PER_DAY, ROOTS_PER_MONTH } from '../../worker/earth';
+import { LOOKS_PER_DAY } from '../../worker/road-ahead';
 // Checks of what Dale says against NJ Transit's real files, tables and live feeds. Pure: the caller fetches. Every
 // problem is one plain sentence with counts, lines and dates only, never a trip, a vehicle or a position, because the
 // check's log is public. tests/unit/realDataAudit.test.ts plants each mistake these were written for.
@@ -273,6 +274,7 @@ export interface LimitHealth {
     droppedBatches?: { count: number; lastAt: number | null };
     roadTimes?: { lastRefusal?: Refusal | null; unavailable?: boolean };
     earth?: { month?: number; day?: number; unavailable?: boolean };
+    roadAhead?: { day?: number; unavailable?: boolean };
     lastLimit?: (Refusal & { job: string }) | null;
   };
 }
@@ -492,6 +494,9 @@ function addRecentLimits(problems: string[], limits: NonNullable<LimitHealth['li
   if (earth?.unavailable) problems.push('Dale could not read how many of Google’s free 3D openings are used.');
   if (earth?.month !== undefined && earth.month >= 0.8 * ROOTS_PER_MONTH) problems.push(`${earth.month} of Google’s ${ROOTS_PER_MONTH.toLocaleString('en-US')} free 3D openings were used in 31 days; at the limit the map shows free photos instead.`);
   if (earth?.day !== undefined && earth.day >= 0.8 * ROOTS_PER_DAY) problems.push(`${earth.day} of Dale’s ${ROOTS_PER_DAY} Google 3D openings a day were used in the last 24 hours.`);
+  const { roadAhead } = limits;
+  if (roadAhead?.unavailable) problems.push('Dale could not read how many looks at the live traffic are used today.');
+  if (roadAhead?.day !== undefined && roadAhead.day >= 0.8 * LOOKS_PER_DAY) problems.push(`${roadAhead.day} of Dale’s ${LOOKS_PER_DAY} looks a day at the live traffic were used today (the count starts again at midnight UTC); at the limit the Car page’s traffic picture stops until then.`);
   const event = limits.lastLimit;
   if (event && recent(event.at) && !(event.job === 'earlier-buses' && event.at === earlier?.at)) {
     const job = Object.hasOwn(LIMIT_JOBS, event.job) ? LIMIT_JOBS[event.job] : 'A saving job';

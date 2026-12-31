@@ -1,16 +1,20 @@
 import type { DriveDirection } from '../domain/crossingForecast';
 import { drivingNow, type Crossing, type DriveReport } from '../domain/driving';
+import { insidePhoto, isRoadAhead, ROAD_AHEAD_PATH } from '../domain/roadAhead';
 import { addDays, formatTime12, localYmd, tzOffsetMinutes } from '../domain/time';
 import { carStrings } from './carStrings';
 import { CrossingForecast } from './CrossingForecast';
 import { readingTime } from './dataFormat';
 import type { Lang } from './i18n';
-import { useLatest } from './useLatest';
+import { RoadAhead } from './RoadAhead';
+import { useLatest, usePolled } from './useLatest';
 import './carTab.css';
 
 const EASTERN = 'America/New_York';
 /** Port Authority measures each crossing about once a minute. */
 const REFRESH_MS = 60_000;
+/** Each look at the live traffic is one of the server's 120 a day. */
+const TRAFFIC_MS = 3 * 60_000;
 const SHOWN = 4;
 
 /** Google works out the drive from the phone's own location; Dale never sees it. The bridge is a stop on the way, so the route keeps to it.
@@ -60,11 +64,14 @@ function postedWhen(posted: number, now: number, lang: Lang) {
   return day === addDays(today, -1) ? `${carStrings[lang].yesterday}, ${time}` : new Date(posted).toLocaleDateString(lang === 'es' ? 'es-US' : 'en-US', { timeZone: EASTERN, month: 'short', day: 'numeric' });
 }
 
-function Reports({ reports, lang, now, s }: { reports: DriveReport[]; lang: Lang; now: number; s: Strings }) {
+/** The reports pinned on the photo, in the order of their numbers. */
+const pinned = (reports: DriveReport[]) => reports.filter(({ spot }) => spot && insidePhoto(spot));
+
+function Reports({ reports, lang, now, s, pins = [] }: { reports: DriveReport[]; lang: Lang; now: number; s: Strings; pins?: DriveReport[] }) {
   const row = (report: DriveReport) => {
     const what = headline(report, s);
     return <li key={report.id}>
-    <div className="car-report-head"><span className="car-road">{report.road}</span>
+    <div className="car-report-head">{pins.includes(report) && <span className="road-pin">{pins.indexOf(report) + 1}</span>}<span className="car-road">{report.road}</span>
       {what ? <strong>{what}</strong> : /\w/.test(report.kind) && !/^other$/i.test(report.kind) && <strong lang="en">{report.kind}</strong>}</div>
     <p lang="en">{report.text}</p>
     {report.posted !== undefined && <span className="small muted">{s.posted(postedWhen(report.posted, now, lang))}</span>}
@@ -81,25 +88,37 @@ function Reports({ reports, lang, now, s }: { reports: DriveReport[]; lang: Lang
 export function CarTab({ api, lang, now, direction, onDirection }: { api: string; lang: Lang; now: number; direction: DriveDirection; onDirection: (way: DriveDirection) => void }) {
   const s = carStrings[lang];
   const [data, refresh, read] = useLatest(api, REFRESH_MS, { keepLast: true });
+  const [traffic, lookAgain, looking] = usePolled(direction === 'ToNY' ? api + ROAD_AHEAD_PATH : undefined, isRoadAhead, TRAFFIC_MS, { keepLast: true });
   const road = data && drivingNow(data, direction, now, Math.floor(now / 60_000 + tzOffsetMinutes(now, EASTERN)) % 1440);
   const at = road && (road.upper.at ?? road.lower.at ?? road.lincoln.at ?? road.holland.at), backup = road?.reports.find(report => report.miles);
+  const pins = direction === 'ToNY' && road ? pinned(road.reports) : [];
+  /** What is posted on the way: under the photo on the way in, in a panel of its own on the way home. */
+  const onTheWay = (Heading: 'h2' | 'h3') => road && <>
+    <div className="car-head"><Heading id="car-way" className="car-title">{s.onTheWay}</Heading><span className="small muted">{[...new Set(road.reports.length ? road.reports.map(report => report.source) : ['511NJ'])].join(', ')}</span></div>
+    {road.reports.length > 0 ? <Reports reports={road.reports} lang={lang} now={now} s={s} pins={pins} /> : !road.reportsUnavailable && !road.reportsCut && <p className="car-clear">{s.clear[direction]}</p>}
+    {road.reportsUnavailable && <p className="small muted">{s.reportsDown}</p>}
+    {road.reportsCut && <p className="small muted">{s.reportsCut}</p>}
+  </>;
   // Also there when the minutes are not: that is when a look at the bridge helps most.
   const cameras = <a className="car-cameras" href={BRIDGE_CAMERAS} target="_blank" rel="noreferrer">
     <strong>{s.cameras}</strong><span className="car-usual">{s.camerasNote}<span aria-hidden="true"> ›</span></span><span className="sr-only"> ({s.camerasTab})</span></a>;
+  const ahead = <RoadAhead data={traffic} looking={looking === 'reading'} lang={lang} now={now} shut={road ? { local: road.lower.closed, express: road.upper.closed } : undefined} known={!!road && road.closuresKnown} pins={pins}>{onTheWay('h3')}</RoadAhead>;
   return <div className="car-tab">
     <h1 className="sr-only">{s.title}</h1>
     <div className="dash-panel dash-direction"><div className="dash-direction-buttons" role="group" aria-label={s.directions}>
       {(['ToNY', 'ToNJ'] as const).map(way => <button type="button" key={way} className="dash-dir" aria-pressed={direction === way} onClick={() => onDirection(way)}>
         <span className="dash-dir-label">{way === 'ToNY' ? s.toNY : s.toNJ}</span></button>)}
     </div></div>
-    {!road ? <section className="dash-panel" aria-live="polite">
+    {!road ? <><section className="dash-panel" aria-live="polite">
       <p>{data === null ? s.failed : s.loading}</p>
       {data === null && <button type="button" onClick={refresh}>{s.retry}</button>}
       {cameras}
-    </section> : <>
+    </section>
+      {direction === 'ToNY' && data === null && traffic && ahead}
+    </> : <>
       <section className="dash-panel" aria-labelledby="car-now">
         <div className="car-head"><h2 id="car-now" className="dash-title">{s.rightNow}</h2>
-          <button type="button" className="link car-refresh" onClick={refresh}>
+          <button type="button" className="link car-refresh" onClick={() => { refresh(); lookAgain(); }}>
             {read === 'reading' ? s.checking : [read === 'failed' && s.checkFailed, at && s.at(readingTime(at, lang))].filter(Boolean).join(' · ')}
             <span aria-hidden="true"> ↻</span><span className="sr-only">. {s.refresh}</span></button></div>
         <div className="car-signs">
@@ -117,13 +136,9 @@ export function CarTab({ api, lang, now, direction, onDirection }: { api: string
           <span className="car-road">{backup.road}</span> {headline(backup, s)}<span aria-hidden="true"> ›</span></button>}
         {cameras}
       </section>
+      {direction === 'ToNY' && ahead}
       <CrossingForecast api={api} lang={lang} now={now} direction={direction} live={{ upper: road.upper, lower: road.lower, lincoln: road.lincoln, holland: road.holland }} />
-      <section className="dash-panel" aria-labelledby="car-way">
-        <div className="car-head"><h2 id="car-way" className="car-title">{s.onTheWay}</h2><span className="small muted">{[...new Set(road.reports.length ? road.reports.map(report => report.source) : ['511NJ'])].join(', ')}</span></div>
-        {road.reports.length > 0 ? <Reports reports={road.reports} lang={lang} now={now} s={s} /> : !road.reportsUnavailable && !road.reportsCut && <p className="car-clear">{s.clear[direction]}</p>}
-        {road.reportsUnavailable && <p className="small muted">{s.reportsDown}</p>}
-        {road.reportsCut && <p className="small muted">{s.reportsCut}</p>}
-      </section>
+      {direction === 'ToNJ' && <section className="dash-panel" aria-labelledby="car-way">{onTheWay('h2')}</section>}
       <section className="dash-panel" aria-labelledby="car-door">
         <h2 id="car-door" className="car-title">{s.door}</h2>
         <p className="car-stretch">{s.doorNote}</p>

@@ -20,6 +20,8 @@ Design: `docs/LOCKED_STOP_ALERTS.md`. Code: `ride-alerts.ts` (rules, ride table,
 
 Google's 3D tiles (`earth.ts`, plan `docs/plans/2026-12-29-google-earth-map.md`) need the owner-set secret `GOOGLE_TILES_KEY`; without it both routes answer 503 and nothing is asked of Google.
 
+The road into the city (`road-ahead.ts`, D144) needs the owner-set secret `TOMTOM_KEY`; without it `GET /v1/road-ahead` answers 503 and nothing is asked of TomTom. One look is two TomTom routing requests, along the local and the express roadway of `src/domain/roadLines.json`, passed straight on and never saved or shared between people (TomTom's terms, 11.4). At most 120 looks a UTC day, counted in a Durable Object before TomTom is asked; `/v1/collection` shows the count. TomTom's free 20,000 a month are shared with Dale Drive.
+
 Owner-set secrets for the alerts, by name only: `VAPID_PRIVATE_KEY` (P-256 private JWK) and `HOUSEHOLD_CODE_HASH` (SHA-256 hex of the normalized household code). Without both, every ride route answers 503 and config says not available. Rides live in the same SQLite object; health shows only the count of active rides. With history collection off, an alarm runs only while a ride is active or pending, polls no faster than the shared 30-second pace and stops when no ride remains; with collection on, rides use the collector's own polls.
 
 Actual live readiness and real-ride acceptance must be checked separately from compilation, tests and merging. See issue #89's deployment evidence for current status.

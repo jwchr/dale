@@ -68,8 +68,8 @@ async function run() {
   const knownMigrations = [{ tag: 'v1', new_sqlite_classes: ['BusFeed'] }, { tag: 'v2', new_sqlite_classes: ['RoutingGate'] }];
   // "How sure are we?" counts are public (owner decision D73, Nov 20, 2026): the only accepted value is 'public', as a plain variable.
   const arrivalConfidenceOk = bindings => bindings.filter(b => b.name === 'ARRIVAL_CONFIDENCE').every(b => b.type === 'plain_text' && b.text === 'public');
-  // The owner-set secrets (docs/LOCKED_STOP_ALERTS.md; GOOGLE_TILES_KEY is worker/earth.ts) are optional and must be secrets; deploys keep them.
-  const ownerSecrets = ['VAPID_PRIVATE_KEY', 'HOUSEHOLD_CODE_HASH', 'OWNER_HISTORY_SECRET', 'GOOGLE_TILES_KEY'];
+  // The owner-set secrets (docs/LOCKED_STOP_ALERTS.md; GOOGLE_TILES_KEY is worker/earth.ts, TOMTOM_KEY worker/road-ahead.ts) are optional and must be secrets; deploys keep them.
+  const ownerSecrets = ['VAPID_PRIVATE_KEY', 'HOUSEHOLD_CODE_HASH', 'OWNER_HISTORY_SECRET', 'GOOGLE_TILES_KEY', 'TOMTOM_KEY'];
   if (config.upload_source_maps !== false || config.name !== 'dale-live' || config.main !== 'index.ts' || config.vars?.HISTORY_COLLECTION !== 'disabled' || config.vars?.ARRIVAL_CONFIDENCE !== 'public' || !['off', 'enabled'].includes(config.vars?.LIVE_GATES) || !gateSwitchOk(before.bindings)
     || Object.keys(config.vars ?? {}).some(name => !['HISTORY_COLLECTION', 'ARRIVAL_CONFIDENCE', 'LIVE_GATES', 'EARLIER_BUSES', 'TRANSIT_TROUBLE', 'SECOND_FEED_GPS', ...RAW_SWITCHES].includes(name)) || !arrivalConfidenceOk(before.bindings)
     || ![undefined, 'public'].includes(config.vars?.EARLIER_BUSES) || !earlierBusesOk(before.bindings)

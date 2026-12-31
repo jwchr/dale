@@ -15,6 +15,7 @@ import { byId } from '../../src/domain/datasetIndex';
 import { withHolidayCorrections } from '../../src/domain/holidayCorrections';
 import { isNjtHoliday } from '../../src/domain/holidays';
 import { parseRailSchedule } from '../../src/domain/railSchedule';
+import { isRoadAhead, ROAD_AHEAD_PATH, type RoadAheadAnswer } from '../../src/domain/roadAhead';
 import { departuresOn } from '../../src/domain/schedule';
 import { addDays, localYmd, weekdayType } from '../../src/domain/time';
 import type { Dataset, Departure } from '../../src/domain/types';
@@ -209,4 +210,14 @@ it('works out road times for "Get me to New York"', async () => {
   expect(stops[0]!.driveMeters).toBeGreaterThan(1_000);
   expect(stops[0]!.driveMeters).toBeLessThan(5_000);
   expect(stops[0]!.driveMin).toBeGreaterThan(0);
+});
+
+// One look of the server's 120 a day. TomTom draws its roads anew now and then, and a road it no longer reads as ours is left out.
+it('has the live traffic on both roadways into the city', async () => {
+  const response = await fetch(api + ROAD_AHEAD_PATH, { headers: { origin: 'https://jwchr.github.io' }, signal: AbortSignal.timeout(45_000) });
+  expect(response.status, 'The Car page has no live traffic picture').toBe(200);
+  const answer: unknown = await response.json();
+  expect(isRoadAhead(answer), 'The Car page cannot read the live traffic').toBe(true);
+  const { local, express } = answer as RoadAheadAnswer;
+  expect({ local: Boolean(local), express: Boolean(express) }, 'TomTom no longer reads this roadway the way Dale draws it').toEqual({ local: true, express: true });
 });
