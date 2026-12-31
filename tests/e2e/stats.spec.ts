@@ -306,3 +306,24 @@ test('before 5 AM the hour chart says when it starts instead of "Not available y
   await expect(stats.locator('.sm-section').filter({ hasText: 'Today by hour' })).toContainText('The hours start at 5 AM.');
   await expect(stats.locator('.sm-section').filter({ hasText: 'Today by hour' })).not.toContainText('Not available yet');
 });
+
+for (const [width, scale, rows] of [[320, 100, 2], [390, 100, 1], [390, 200, 2]] as const) test(`the four pages behind Stats stay easy to tap and their titles do not jump at ${width} px, ${scale}% text`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 820 });
+  const { link } = await openHome(page, 'en', statsSample());
+  await link.click();
+  await page.evaluate(s => { document.documentElement.style.fontSize = `${s}%`; }, scale);
+  const pages = page.locator('.data-tabs button'), title = page.locator('main h1');
+  await expect(pages).toHaveText(['Stats', 'Recorded', 'Saved data', 'Storm']);
+  const tops: number[] = [];
+  for (const name of ['Stats', 'Recorded', 'Saved data', 'Storm']) {
+    await pages.filter({ hasText: name }).click();
+    await expect(pages.filter({ hasText: name })).toHaveAttribute('aria-pressed', 'true');
+    await expect(title).toHaveText(new RegExp({ Stats: 'Stats', Recorded: 'Everything we record', 'Saved data': 'Saved data', Storm: 'Storm center' }[name]!));
+    tops.push((await title.boundingBox())!.y);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${name} fits`).toBe(true);
+  }
+  expect(Math.max(...tops) - Math.min(...tops), JSON.stringify(tops)).toBeLessThanOrEqual(1);
+  const boxes = await pages.evaluateAll(items => items.map(item => { const r = item.getBoundingClientRect(); return { top: Math.round(r.top), width: r.width, height: r.height, cut: item.scrollWidth > item.clientWidth }; }));
+  expect(new Set(boxes.map(box => box.top)).size).toBe(rows);
+  expect(boxes.every(box => box.width >= 44 && box.height >= 44 && !box.cut), JSON.stringify(boxes)).toBe(true);
+});

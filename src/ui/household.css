@@ -234,7 +234,7 @@
 
 /* Bottom tab bar: frosted cream, dark outline icons, the open tab in dark green with a short underline. */
 :root[data-look='household'] .tab-bar { background: rgba(233, 240, 251, 0.94); border-block-start: 1px solid rgba(15, 47, 92, 0.1); box-shadow: 0 -4px 18px rgba(10, 28, 60, 0.12); }
-:root[data-look='household'] .tab { color: #33475f; font-size: .68em; font-weight: 500; padding-inline: 0; letter-spacing: -0.01em; }
+:root[data-look='household'] .tab { color: #33475f; font-size: .68em; font-weight: 500; padding-inline: 2px; letter-spacing: -0.01em; }
 :root[data-look='household'] .tab[aria-current='page'] { color: #0057a8; font-weight: 700; }
 :root[data-look='household'] .tab[aria-current='page']::after { inset-inline: 18%; block-size: 3px; background: #0057a8; }
 
