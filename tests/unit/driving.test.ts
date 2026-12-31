@@ -134,7 +134,8 @@ describe('reports on the way', () => {
     expect(closed('The GWB Upper to NJ is closed until 5am. The GWB Lower to NY is closed until 5am.')).toEqual([false, true]);
     expect(closed('The GWB Upper to NY is closed and the Lower to NY is closed.')).toEqual([true, true]);
     expect(closed('The GWB Upper to NY is open. The Lower to NJ is closed.')).toEqual([false, false]);
-    expect(closed('The GWB Lower to NY is closed and the Upper to NY is closed for trucks.')).toEqual([false, true]);
+    for (const some of ['for trucks', 'to trucks', 'to buses'])
+      expect(closed(`The GWB Lower to NY is closed and the Upper to NY is closed ${some}.`), some).toEqual([false, true]);
     expect(closed('The GWB Upper and Lower Levels to NY are closed.')).toEqual([true, true]);
   });
   it('knows when a closed level opens again, across midnight, and never guesses at a day', () => {
