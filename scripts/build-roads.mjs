@@ -505,10 +505,13 @@ function encodeRoads(header, nodes, roads, turns) {
   return Buffer.concat([size, json, Uint8Array.from(writer.bytes)]);
 }
 
-/** The same roads without the local streets that have no mapped point inside `box`. */
+/** The same roads without the local streets that have no mapped point inside `box`. A street in the middle of an only-turn stays: without it nobody
+ *  could tell at which end of the road before it the rule holds. */
 export function mainRoadsBeyond(osm, [south, west, north, east] = BOX) {
   const near = new Set(osm.elements.filter(({ type, lat, lon }) => type === 'node' && lat > south && lat < north && lon > west && lon < east).map(({ id }) => id));
-  const elements = osm.elements.filter(({ type, tags, nodes }) => type !== 'way' || !LOCAL.has(tags?.highway) || nodes.some(id => near.has(id)));
+  const middle = new Set(osm.elements.filter(({ type, tags }) => type === 'relation' && Object.values(tags ?? {}).some(value => value.startsWith('only_')))
+    .flatMap(({ members = [] }) => members.filter(({ type, role }) => type === 'way' && role === 'via').map(({ ref }) => ref)));
+  const elements = osm.elements.filter(({ type, id, tags, nodes }) => type !== 'way' || !LOCAL.has(tags?.highway) || middle.has(id) || nodes.some(node => near.has(node)));
   const used = new Set(elements.flatMap(({ type, nodes }) => type === 'way' ? nodes : []));
   return { ...osm, elements: elements.filter(({ type, id }) => type !== 'node' || used.has(id)) };
 }

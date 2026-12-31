@@ -165,3 +165,11 @@ it('keeps every street inside the box and only through roads beyond it', () => {
   expect(kept.osm3s.timestamp_osm_base).toBe(osmBase);
   expect(kept.elements.map(({ type, id }: { type: string; id: number }) => `${type} ${id}`)).toEqual(['node 1', 'node 2', 'node 4', 'way 1', 'way 3', 'relation 9']);
 });
+
+it('keeps the street an only-turn passes through, so the rule holds at its own corner and nowhere else', () => {
+  const wide = (tags: Record<string, string>) => mainRoadsBeyond(osm(node(1, 0), node(2, 500), node(3, 1000), node(4, 1500), way(1, [1, 2], { highway: 'tertiary' }), way(2, [2, 3]), way(3, [3, 4], { highway: 'tertiary' }),
+    { type: 'relation', id: 9, tags: { type: 'restriction', ...tags }, members: [{ role: 'from', type: 'way', ref: 1 }, { role: 'via', type: 'way', ref: 2 }, { role: 'to', type: 'way', ref: 3 }] }), [41, -73, 41.1, -72.9]);
+  const ways = (kept: { elements: { type: string; id: number }[] }) => kept.elements.filter(({ type }) => type === 'way').map(({ id }) => id);
+  expect(ways(wide({ restriction: 'only_straight_on' }))).toEqual([1, 2, 3]);
+  expect(ways(wide({ restriction: 'no_u_turn' }))).toEqual([1, 3]);
+});
