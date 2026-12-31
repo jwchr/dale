@@ -332,6 +332,15 @@ it.each([['at speed', 0.002, false], ['in slow traffic', 0.0002, false], ['with 
     expect(bused(noon + 240_000)).toEqual([]);
   });
 
+it('does not take the list\'s old place for a new one when both feeds answer at the same millisecond', () => {
+  const tally = createStatsTally({ now: noon });
+  tally.addVehicleRows(rows(0.1), noon);
+  tally.addOwnPlaces([own(0.103, noon)], noon + 1_000);
+  // The main feed reported this bus 30 seconds ago; the list, always behind, has it further back.
+  tally.addVehicleRows(rows(0.101), noon + 30_000);
+  expect(tally.fleet(noon + 31_000)!.vehicles.filter(v => v.kind === 'bus')).toMatchObject([{ lon: 0.103, at: noon }]);
+});
+
 it('keeps every bus on the map from the halfway answers alone while the polls between them fail (CodeRabbit on #706)', () => {
   const tally = createStatsTally({ now: noon });
   tally.addVehicleRows(rows(0.1), noon);

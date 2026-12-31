@@ -11,7 +11,8 @@ import type { TrainFleet } from './train-fleet';
 import { CLOCK_SKEW_MS } from './normalize';
 import { placesBefore, servedPlaces } from './vehicle-trail';
 
-const NORTH = new Set(['bergen', 'essex', 'hudson', 'morris', 'passaic', 'sussex', 'union', 'warren']);
+/** Jeff's four counties (D142). */
+const NORTH = new Set(['bergen', 'passaic', 'hudson', 'essex']);
 // Poll-time jitter of about 15 s on a 30 s step can inflate highway speeds; real teleports are far above 100 mph.
 const MIN_FIX_GAP = 10_000, MAX_FIX_GAP = 180_000, MAX_MPH = 100;
 /** How far a place on the list can trail its answer: NJ Transit's buses report about every 30 seconds. */
@@ -206,8 +207,11 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
    *  report, so that one is left to age: the list repeats a silent vehicle for hours. */
   function followOnList(id: string, before: Fix | undefined, { lat, lon, route }: { lat: number; lon: number; route?: string }, at: number) {
     const held = owns.get(id);
-    if (!held || !before || (held.at !== before.at && at - held.at < OWN_QUIET_MS)) return;
-    if ([before, held].some(was => round5(was.lat) === round5(lat) && round5(was.lon) === round5(lon))) return;
+    if (!held || !before) return;
+    const same = (a: { lat: number; lon: number }, b: { lat: number; lon: number }) => round5(a.lat) === round5(b.lat) && round5(a.lon) === round5(b.lon);
+    // The last place is the main feed's, or one already followed, only when both the time and the spot agree: the two feeds can answer at the same millisecond.
+    if (!(held.at === before.at && same(held, before)) && at - held.at < OWN_QUIET_MS) return;
+    if ([before, held].some(was => same(was, { lat, lon }))) return;
     owns.set(id, { lat: round5(lat), lon: round5(lon), at, route: route ?? held.route, was: placesBefore(held, at) });
   }
 
