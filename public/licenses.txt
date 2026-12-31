@@ -14,6 +14,10 @@ OpenStreetMap (https://build.protomaps.com/20261104.pmtiles), see map/README.txt
 The air photos on the live map are the State of New Jersey's 2020 natural color imagery, served by the
 New Jersey Office of Information Technology, Office of GIS (https://maps.nj.gov), and are not kept by Dale.
 
+The borders of New Jersey, North Jersey and Bergen County on the live map are simplified from the US Census Bureau's 2024
+cartographic boundary file for counties (https://www2.census.gov/geo/tiger/GENZ2024/shp/cb_2024_us_county_500k.zip), a
+US government work in the public domain. See scripts/build-nj-borders.mjs.
+
 WALKING DISTANCES
 -----------------
 public/data/walks.json contains stop-to-stop walking distances derived from mapped streets
@@ -23,10 +27,10 @@ See the file's osmBase for the source snapshot and scripts/build-walks.mjs for t
 
 DRIVING ROADS
 -------------
-public/data/roads.dat contains roads and turn restrictions derived from map data
+public/data/roads.dat and roads-wide.dat contain roads and turn restrictions derived from map data
 © OpenStreetMap contributors. The road dataset is available under ODbL 1.0:
 https://www.openstreetmap.org/copyright  https://opendatacommons.org/licenses/odbl/1-0/
-See the file's header for the source snapshot and scripts/build-roads.mjs for the build query.
+See each file's header for the source snapshot and scripts/build-roads.mjs for the build query.
 
 TOWN BORDERS
 ------------

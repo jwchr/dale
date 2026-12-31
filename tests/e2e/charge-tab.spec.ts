@@ -18,7 +18,7 @@ const named: Charger[] = [
 test.use({ ...devices['Pixel 7'], viewport: { width: 390, height: 820 }, serviceWorkers: 'block' });
 
 async function openCharge(page: Page, { rows = named as Charger[], status = 200, phone = true, theme = 'light', tap = true, roads = 200, as = 'member' as 'member' | 'guest' | 'ask', at = '/?printed=1&now=2026-12-28T07:00' } = {}) {
-  const asked: ChargerQuery[] = [], routed: { origin: unknown }[] = [], reply = { status, roads, change: 200, keys: [KEY], gone: [] as string[] };
+  const asked: ChargerQuery[] = [], routed: { origin: unknown }[] = [], reply = { status, roads, change: 200, keys: [KEY], gone: [] as string[], roadsAfter: undefined as Promise<void> | undefined };
   // The one shared list, as Dale Drive keeps it.
   const changes: ChargerChange[] = [], mine: Record<string, SeenPrice> = {}, off = new Set<string>();
   if (phone) { await page.context().grantPermissions(['geolocation']); await page.context().setGeolocation({ ...here, accuracy: 10 }); }
@@ -57,15 +57,16 @@ async function openCharge(page: Page, { rows = named as Charger[], status = 200,
   // Google's sign-in, or rather Dale Drive's page behind it.
   const proofs: string[] = [];
   await page.route('https://drive.jeffchristman.com/dale?*', route => { proofs.push(new URL(route.request().url()).searchParams.get('proof')!); return route.fulfill({ contentType: 'text/html', body: '<h1>Pretend sign-in</h1>' }); });
-  await page.route(api + '/v1/road-times', route => {
+  await page.route(api + '/v1/road-times', async route => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ headers: cors });
     const { origin, stops } = route.request().postDataJSON() as { origin: unknown; stops: { id: string }[] };
     routed.push({ origin });
+    await reply.roadsAfter;
     if (reply.roads !== 200) return route.fulfill({ status: reply.roads, headers: cors, json: {} });
     return route.fulfill({ headers: cors, json: { askedAt: LIST_AT, source: 'FOSSGIS OSRM', stops: stops.map(({ id }, i) => ({ id, driveMin: 9, driveMeters: 3000 + i * 100, driveMiles: 2, walkMin: null })) } });
   });
   // The road map on the phone: missing, so every drive comes from the made-up road service above.
-  await page.route('**/data/roads.dat*', route => route.fulfill({ status: 404 }));
+  await page.route('**/data/roads*.dat*', route => route.fulfill({ status: 404 }));
   await page.goto(at);
   if (tap) await page.getByRole('navigation', { name: strings.en.journey.compare }).getByRole('button', { name: 'Charge', exact: true }).click();
   return { asked, routed, reply, changes, mine, signs, proofs };
@@ -169,6 +170,28 @@ test('shows road miles or none, never a straight line, and measures again on a t
   await page.getByRole('button', { name: s.retry }).click();
   await expect(cards(page).first()).toContainText(/\d\.\d mi/);
   await expect(page.getByText(s.someMissing)).toHaveCount(0);
+});
+
+test('shows the list while the drives are still being measured, and the miles fill in (Jeff, Dec 30, 2026: "I have to wait and wait")', async ({ page }) => {
+  const { reply } = await openCharge(page, { tap: false });
+  let arrive = () => {};
+  reply.roadsAfter = new Promise(resolve => { arrive = resolve; });
+  await page.getByRole('navigation', { name: strings.en.journey.compare }).getByRole('button', { name: 'Charge', exact: true }).click();
+  await expect(cards(page)).toHaveCount(3, { timeout: 4000 });
+  const before = await companies(page);
+  await expect(cards(page).first()).toContainText(s.soon);
+  await expect(page.locator('.charge-list')).not.toContainText(/\d mi\b/);
+  await expect(page.locator('.charge-list[inert]')).toHaveCount(0); // ready to use already
+  await expect(page.getByText(s.someMissing)).toHaveCount(0); // nothing has failed
+  await cards(page).nth(2).locator('summary').click();
+  await cards(page).nth(2).getByRole('button', { name: s.markOff }).click();
+  await expect(cards(page).nth(2)).toContainText('is off the list for everyone.');
+  await cards(page).nth(1).locator('summary').click();
+  arrive();
+  await expect(cards(page).first()).toContainText(/\d\.\d mi/);
+  await expect(cards(page).nth(2)).toContainText('is off the list for everyone.'); // and so is its Put back
+  expect(await companies(page)).toEqual(before.slice(0, 2)); // nothing moved under the thumb
+  await expect(cards(page).nth(1).locator('details')).toHaveAttribute('open', '');
 });
 
 test('starts from Hackensack when the phone won’t say, and moves when it does', async ({ page }) => {

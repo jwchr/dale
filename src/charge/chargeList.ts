@@ -110,11 +110,12 @@ export interface Listed { row: Charger; cost: Cost; miles: number | undefined }
 
 /** The stations in order. A longer drive than the limit is left out; one with no known drive goes last, since it may be one. */
 export function listed(rows: readonly Charger[], drives: ReadonlyMap<string, number>, { miles: limit, order }: { miles: number; order: ChargerOrder }, now: number,
-  yours: SeenPrices = {}, /** The prices the order goes by, so a card stays put under the thumb that just saved one. */ placed = yours, account = false): Listed[] {
+  yours: SeenPrices = {}, /** The prices the order goes by, so a card stays put under the thumb that just saved one. */ placed = yours, account = false,
+  /** Some drives are still being measured: by price, those places keep their spots meanwhile. */ measuring = false): Listed[] {
   const costs = (row: Charger, mine: SeenPrices) => costNow(row, now, mine[row.id], account);
   return rows.map(row => ({ row, cost: costs(row, yours), rank: costs(row, placed).rank, miles: drives.get(row.id) })).filter(({ miles }) => miles === undefined || miles <= limit)
     // Two without a price are equal: Infinity minus Infinity is no order at all.
-    .sort((a, b) => Number(a.miles === undefined) - Number(b.miles === undefined)
+    .sort((a, b) => (measuring && order === 'cheapest' ? 0 : Number(a.miles === undefined) - Number(b.miles === undefined))
       || (order === 'cheapest' && a.rank !== b.rank ? a.rank - b.rank : 0) || (a.miles ?? 0) - (b.miles ?? 0))
     .map(({ row, cost, miles }) => ({ row, cost, miles }));
 }

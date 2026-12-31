@@ -21,11 +21,14 @@
 :root[data-look] .app-live-map .top .wordmark { padding-inline: 6px 14px; }
 .app-live-map .top .icon-btn { display: grid; place-items: center; inline-size: 44px; block-size: 44px; padding: 0; font-size: min(1.5rem, 30px); line-height: 1; }
 
-/* Clear of the logo above and the buttons below, at the thumb. */
-.live-map .maplibregl-ctrl-top-right { inset-block-start: 50%; transform: translateY(-50%); }
+/* Clear of the logo above and the buttons below, at the thumb, and beside Bergen rather than on it. A followed vehicle's card needs the room. */
+.live-map .maplibregl-ctrl-top-right { inset-block-start: 68%; transform: translateY(-50%); }
+.live-map:has(.live-map-follow) .maplibregl-ctrl-top-right { inset-block-start: 50%; }
 .live-map .maplibregl-ctrl-right .maplibregl-ctrl { margin-inline-end: 16px; }
 .live-map-bottom { position: relative; z-index: 1; inline-size: 100%; max-inline-size: 620px; margin-inline: auto; padding-block-end: calc(46px + env(safe-area-inset-bottom)); }
-.live-map-bottom .choice-list { gap: 6px; margin: 0 0 6px; }
+/* The row is as wide as the screen: only its buttons take a tap, so on a phone held sideways the zoom buttons beside them still work. */
+.live-map-bottom .choice-list { gap: 6px; margin: 0 0 6px; pointer-events: none; }
+.live-map-bottom .choice-list .chip { pointer-events: auto; }
 /* The three stay in one row with enlarged text too, so they never cover a second strip of map. */
 .live-map-bottom .chip { font-size: min(1rem, 4.9vw); padding-inline: min(14px, 3.4vw); background: #fff; color: #14213d; box-shadow: 0 2px 8px rgb(0 0 0 / .22); }
 .live-map-bottom .chip[aria-pressed='true'] { background: #0057a8; color: #fff; }

@@ -81,17 +81,28 @@ export interface Drive {
   readonly metres: number;
 }
 
+export interface DriveOptions {
+  readonly heading?: number;
+  readonly maxSeconds?: number;
+  /** A place with no road at hand, such as the back of a parking lot, is taken to the nearest road a car can stop on within this many meters,
+   *  and the way to it is counted. */
+  readonly reachM?: number;
+}
+
+const MPH_TO_MPS = 0.44704;
 const SNAP_M = 60;
 // Two roads this close to equally near cannot be told apart by phone GPS.
 const UNSURE_M = 10;
 const MAX_STARTS = 8;
+// Off the map's roads a car crosses parking lots and side streets: about this much longer than a straight line, at about 15 mph.
+const OFF_ROAD_FACTOR = 1.3;
+const OFF_ROAD_MPS = 15 * MPH_TO_MPS;
 // Roads that cross the edge of the map reach about 0.03 degrees past it.
 const BOX_MARGIN = 0.1;
 // The map is one region. A damaged box could be wide enough for one road to fill the grid and freeze the phone.
 const MAX_BOX_DEGREES = 2;
 const METRES_PER_DEGREE = Math.PI * 6_371_000 / 180;
 const RADIANS = Math.PI / 180;
-const MPH_TO_MPS = 0.44704;
 const CELL_DEGREES = 0.001;
 const cell = (degrees: number) => Math.floor(degrees / CELL_DEGREES);
 const GRID_WIDTH = 360_003;
@@ -430,20 +441,27 @@ export function driveFrom(
   graph: RoadGraph,
   from: RoadPoint,
   stops: readonly (RoadPoint | undefined)[],
-  opts: { readonly heading?: number; readonly maxSeconds?: number } = {},
+  opts: DriveOptions = {},
 ): (Drive | undefined)[] {
   const results = Array<Drive | undefined>(stops.length).fill(undefined);
   const limit = opts.maxSeconds ?? 45 * 60;
   const headingFits = (bearing: number) => !Number.isFinite(opts.heading) || angleBetween(opts.heading!, bearing) <= 90;
-  const starts = carStarts(graph, from, headingFits);
+  let starts = carStarts(graph, from, headingFits);
+  const offRoad = Array<number>(stops.length).fill(0);
+  let startM = 0;
+  if (!starts.length && opts.reachM) {
+    starts = matchRoads(graph, from, opts.reachM, true).slice(0, 1);
+    startM = starts[0]?.metres ?? 0;
+  }
   if (!starts.length || starts.length > MAX_STARTS || !Number.isFinite(limit) || limit < 0) return results;
 
   const arcs = new Map<number, { index: number; fraction: number }[]>();
   const vertices = new Map<number, number[]>();
   let found = 0;
   for (const [index, stop] of stops.entries()) {
-    const snap = stop && matchRoads(graph, stop, SNAP_M, true)[0];
+    const snap = stop && (matchRoads(graph, stop, SNAP_M, true)[0] ?? (opts.reachM ? matchRoads(graph, stop, opts.reachM, true)[0] : undefined));
     if (!snap) continue;
+    if (snap.metres > SNAP_M) offRoad[index] = snap.metres;
     found++;
     const edge = graph.edges[snap.edge]!;
     if (snap.fraction === 0 || snap.fraction === 1) {
@@ -455,8 +473,11 @@ export function driveFrom(
   }
   if (!found) return results;
   const [first, ...others] = starts.map(start => searchFrom(graph, start, { arcs, vertices, found, count: stops.length }, limit, headingFits));
-  return first!.map((drive, i) => others.reduce<Drive | undefined>((slowest, other) =>
-    slowest && other[i] && (other[i]!.seconds > slowest.seconds ? other[i] : slowest), drive));
+  return first!.map((drive, i) => {
+    const slowest = others.reduce<Drive | undefined>((so, other) => so && other[i] && (other[i]!.seconds > so.seconds ? other[i] : so), drive);
+    const off = (startM + offRoad[i]!) * OFF_ROAD_FACTOR;
+    return slowest && off ? { seconds: slowest.seconds + off / OFF_ROAD_MPS, metres: slowest.metres + off } : slowest;
+  });
 }
 
 /** The roads the car may be on: the nearest one its heading fits, and any other about as near. Roads that meet where the car is count once. */
