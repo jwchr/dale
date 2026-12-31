@@ -114,9 +114,12 @@ describe('reports on the way', () => {
       expect(read({ times, alerts: [{ ...lower, ...more }] }).lower.closed).toBe(false);
     // Closed to trucks is open to a car, and the bridge's whole name counts too.
     expect(read({ times, alerts: [{ ...lower, SentMessage: 'The GWB Lower to NY is closed to trucks.' }] }).lower.closed).toBe(false);
-    for (const some of ['to all trucks', 'for trucks', 'to all vehicles over 10 tons', 'until 5am to commercial traffic'])
+    for (const some of ['to all trucks', 'for trucks', 'to all vehicles over 10 tons', 'until 5am to commercial traffic', 'to tractor-trailers', 'until 5am for oversized loads'])
       expect(read({ times, alerts: [{ ...lower, SentMessage: `The GWB Lower to NY is closed ${some}. Use the Upper level.` }] }).lower.closed).toBe(false);
     expect(read({ times, alerts: [{ ...lower, SentMessage: 'The GWB Lower to NY is closed. Trucks use the Upper level.' }] }).lower.closed).toBe(true);
+    // A truck that caused it, or work "over the weekend", closes it to cars too.
+    for (const all of ['due to a disabled truck', 'due to an overturned tractor trailer', 'due to trucks blocking it', 'for removal of a commercial vehicle', 'for roadwork over the weekend', 'to traffic', 'to all vehicles'])
+      expect(read({ times, alerts: [{ ...lower, SentMessage: `The GWB Lower to NY is closed ${all}. Use the Upper level.` }] }).lower.closed, all).toBe(true);
     for (const SentMessage of ['The George Washington Bridge Lower Level to New York is closed to all traffic.', 'GWB Lower Level to NY is closed due to an accident.'])
       expect(read({ times, alerts: [{ ...lower, SentMessage }] }).lower).toMatchObject({ closed: true, until: undefined });
     // A message left up for hours loses to cars that are timed across; one from the last hour does not.
