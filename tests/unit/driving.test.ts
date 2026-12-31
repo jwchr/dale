@@ -114,7 +114,9 @@ describe('reports on the way', () => {
       expect(read({ times, alerts: [{ ...lower, ...more }] }).lower.closed).toBe(false);
     // Closed to trucks is open to a car, and the bridge's whole name counts too.
     expect(read({ times, alerts: [{ ...lower, SentMessage: 'The GWB Lower to NY is closed to trucks.' }] }).lower.closed).toBe(false);
-    expect(read({ times, alerts: [{ ...lower, SentMessage: 'The GWB Lower to NY is closed to all trucks.' }] }).lower.closed).toBe(false);
+    for (const some of ['to all trucks', 'for trucks', 'to all vehicles over 10 tons', 'until 5am to commercial traffic'])
+      expect(read({ times, alerts: [{ ...lower, SentMessage: `The GWB Lower to NY is closed ${some}. Use the Upper level.` }] }).lower.closed).toBe(false);
+    expect(read({ times, alerts: [{ ...lower, SentMessage: 'The GWB Lower to NY is closed. Trucks use the Upper level.' }] }).lower.closed).toBe(true);
     for (const SentMessage of ['The George Washington Bridge Lower Level to New York is closed to all traffic.', 'GWB Lower Level to NY is closed due to an accident.'])
       expect(read({ times, alerts: [{ ...lower, SentMessage }] }).lower).toMatchObject({ closed: true, until: undefined });
     // A message left up for hours loses to cars that are timed across; one from the last hour does not.
@@ -134,11 +136,12 @@ describe('reports on the way', () => {
   it('knows when a closed level opens again, across midnight, and never guesses at a day', () => {
     const until = (words: string, SentTime = '22:20:00') => read({ times: [], alerts: [{ SentMessage: `The GWB Lower to NY is closed ${words}.`, SentDate: '12/27/2026', SentTime, state: 'Open' }] }).lower.until;
     expect(until('until 5am for roadwork')).toBe(Date.parse('2026-12-28T05:00:00-05:00'));
+    expect(until('until 5 a.m')).toBe(Date.parse('2026-12-28T05:00:00-05:00'));
     expect(until('until 11:30 PM')).toBe(Date.parse('2026-12-27T23:30:00-05:00'));
     // Left up past its own time, it says nothing about when.
     expect(until('until 5pm', '18:20:00')).toBeUndefined();
     expect(until('until 12am')).toBe(Date.parse('2026-12-28T00:00:00-05:00'));
-    for (const words of ['until 5am Monday', 'until 5am on 12/30', 'until further notice', 'for roadwork', 'until 25am']) expect(until(words)).toBeUndefined();
+    for (const words of ['until 5am Monday', 'until 5am on 12/30', 'until 5 p.m. tomorrow', 'until 5am, Wednesday', 'until 5am the next day', 'until further notice', 'for roadwork', 'until 25am']) expect(until(words)).toBeUndefined();
   });
   it('says nothing is known about closures with no messages and no minutes', () => {
     const none = [bridge('Upper', 'ToNY', 12), bridge('Lower', 'ToNY', 0, { isDataAvailable: false })], old = 2 * 3_600_000;

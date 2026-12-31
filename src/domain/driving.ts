@@ -117,12 +117,17 @@ function roadReports(data: LatestResponse, direction: DriveDirection, now: numbe
   return { reports, unavailable: feeds.some(feed => feed.state !== 'current'), cut: feeds.some(cut) };
 }
 
-/** "The GWB Lower to NY is closed until 5am for roadwork." Never "will be closed", nor "closed to trucks". */
+/** "The GWB Lower to NY is closed until 5am for roadwork." Never "will be closed", nor closed to some: "to trucks". */
 const IS_CLOSED = /\b(?:(?:GWB|George Washington Bridge)(?: (Upper|Lower)(?: (?:and|&) (?:Upper|Lower))?)?|(Upper|Lower))(?: Levels?)? (?:in)?to (NY|NJ|New York|New Jersey) (?:is|are) closed\b(?! to (?!all (?:traffic|vehicles)\b))/gi;
+
+/** What makes a closure one for some vehicles only, read up to the end of its sentence. */
+const NOT_A_CAR = /\b(?:trucks?|trailers?|tons?|commercial|oversized?|over|wide|width|height)\b/i;
+const DAY_NEXT = /^,? ?(?:on|next|the next|tomorrow|(?:sun|mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?)(?:day)?|\d\S*)\b/i;
 
 /** The levels one message closes this way over the bridge: it can name both levels, or each way over, in one go. */
 function closedLevels(text: string, direction: DriveDirection): ('upper' | 'lower')[] {
-  return [...text.matchAll(IS_CLOSED)].filter(([, , , to]) => /^n(?:y|ew york)$/i.test(to!) === (direction === 'ToNY')).flatMap(([words, bridge, level]) => {
+  return [...text.matchAll(IS_CLOSED)].filter(({ 0: words, 3: to, index }) => /^n(?:y|ew york)$/i.test(to!) === (direction === 'ToNY')
+    && !NOT_A_CAR.test(text.slice(index + words.length).split(/[.;] /)[0]!)).flatMap(([words, bridge, level]) => {
     const one = (bridge ?? level)?.toLowerCase() as 'upper' | 'lower' | undefined;
     return !one || / (?:and|&) /i.test(words) ? ['upper' as const, 'lower' as const] : [one];
   });
@@ -130,8 +135,8 @@ function closedLevels(text: string, direction: DriveDirection): ('upper' | 'lowe
 
 /** The next time after the message that the clock in New York reads its "until 5am". One with a day beside it, or two of them, is not guessed at. */
 function closedUntil(text: string, posted: number): number | undefined {
-  const [end, another] = [...text.matchAll(/\buntil (\d{1,2})(?::(\d{2}))? ?([ap])\.?m\b\.?(?!,? (?:on |next |tomorrow|(?:sun|mon|tues?|wed|thu|fri|sat)|\d))/gi)];
-  if (!end || another || +end[1]! < 1 || +end[1]! > 12 || +(end[2] ?? 0) > 59) return;
+  const [end, another] = [...text.matchAll(/\buntil (\d{1,2})(?::(\d{2}))? ?([ap])\.?m\b\.?/gi)];
+  if (!end || another || DAY_NEXT.test(text.slice(end.index + end[0].length)) || +end[1]! < 1 || +end[1]! > 12 || +(end[2] ?? 0) > 59) return;
   const [y, m, d] = parseYmd(localYmd(posted, EASTERN));
   return [0, 1].map(more => zonedWallTime(y, m, d + more, +end[1]! % 12 + (end[3]!.toLowerCase() === 'p' ? 12 : 0), +(end[2] ?? 0), EASTERN)).find(at => at > posted);
 }
