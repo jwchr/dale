@@ -114,7 +114,7 @@ describe('reports on the way', () => {
       expect(read({ times, alerts: [{ ...lower, ...more }] }).lower.closed).toBe(false);
     // Closed to trucks is open to a car, and the bridge's whole name counts too.
     expect(read({ times, alerts: [{ ...lower, SentMessage: 'The GWB Lower to NY is closed to trucks.' }] }).lower.closed).toBe(false);
-    for (const some of ['to all trucks', 'for trucks', 'to all vehicles over 10 tons', 'until 5am to commercial traffic', 'to tractor-trailers', 'until 5am for oversized loads'])
+    for (const some of ['to all trucks', 'for trucks', 'to all vehicles over 10 tons', 'until 5am to commercial traffic', 'to tractor-trailers', 'until 5am for oversized loads', 'to all vehicles weighing over 10 tons', 'to all traffic except passenger cars'])
       expect(read({ times, alerts: [{ ...lower, SentMessage: `The GWB Lower to NY is closed ${some}. Use the Upper level.` }] }).lower.closed).toBe(false);
     expect(read({ times, alerts: [{ ...lower, SentMessage: 'The GWB Lower to NY is closed. Trucks use the Upper level.' }] }).lower.closed).toBe(true);
     // A truck that caused it, or work "over the weekend", closes it to cars too.
@@ -134,6 +134,7 @@ describe('reports on the way', () => {
     expect(closed('The GWB Upper to NJ is closed until 5am. The GWB Lower to NY is closed until 5am.')).toEqual([false, true]);
     expect(closed('The GWB Upper to NY is closed and the Lower to NY is closed.')).toEqual([true, true]);
     expect(closed('The GWB Upper to NY is open. The Lower to NJ is closed.')).toEqual([false, false]);
+    expect(closed('The GWB Lower to NY is closed and the Upper to NY is closed for trucks.')).toEqual([false, true]);
     expect(closed('The GWB Upper and Lower Levels to NY are closed.')).toEqual([true, true]);
   });
   it('knows when a closed level opens again, across midnight, and never guesses at a day', () => {

@@ -121,13 +121,14 @@ function roadReports(data: LatestResponse, direction: DriveDirection, now: numbe
 const IS_CLOSED = /\b(?:(?:GWB|George Washington Bridge)(?: (Upper|Lower)(?: (?:and|&) (?:Upper|Lower))?)?|(Upper|Lower))(?: Levels?)? (?:in)?to (NY|NJ|New York|New Jersey) (?:is|are) closed\b(?! to (?!(?:all )?(?:traffic|vehicles)\b))/gi;
 
 /** Who a closure is for, when it is not for cars: "to all vehicles over 10 tons", never the "disabled truck" that caused it. */
-const NOT_CARS = /(?<!\bdue )\b(?:to|for) (?:all |any )?(?:(?:large |heavy )?(?:tractor[- ])?(?:trucks|trailers)|commercial|oversized?|over-?(?:size|width|height|weight)|wide|vehicles (?:over|above|wider|taller|higher|longer|heavier))\b/i;
+const NOT_CARS = /(?<!\bdue )\b(?:to|for) (?:all |any )?(?:(?:large |heavy )?(?:tractor[- ])?(?:trucks|trailers)|commercial|oversized?|over-?(?:size|width|height|weight)|wide|vehicles (?:weighing )?(?:over|above|wider|taller|higher|longer|heavier))\b|\bexcept (?:for )?(?:passenger )?(?:cars|vehicles|autos)\b/i;
 const DAY_NEXT = /^,? ?(?:on|next|the next|tomorrow|(?:sun|mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?)(?:day)?|\d\S*)\b/i;
 
 /** The levels one message closes this way over the bridge: it can name both levels, or each way over, in one go. */
 function closedLevels(text: string, direction: DriveDirection): ('upper' | 'lower')[] {
-  return [...text.matchAll(IS_CLOSED)].filter(({ 0: words, 3: to, index }) => /^n(?:y|ew york)$/i.test(to!) === (direction === 'ToNY')
-    && !NOT_CARS.test(text.slice(index + words.length).split(/[.;] /)[0]!)).flatMap(([words, bridge, level]) => {
+  const found = [...text.matchAll(IS_CLOSED)];
+  return found.filter(({ 0: words, 3: to, index }, i) => /^n(?:y|ew york)$/i.test(to!) === (direction === 'ToNY')
+    && !NOT_CARS.test(text.slice(index + words.length, found[i + 1]?.index).split(/[.;] /)[0]!)).flatMap(([words, bridge, level]) => {
     const one = (bridge ?? level)?.toLowerCase() as 'upper' | 'lower' | undefined;
     return !one || / (?:and|&) /i.test(words) ? ['upper' as const, 'lower' as const] : [one];
   });
