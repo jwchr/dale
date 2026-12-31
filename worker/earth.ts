@@ -1,3 +1,4 @@
+import { allowedOrigin, isDaleOrigin } from './origins';
 import { readCapped } from './bounded-body';
 import type { ChargersEnv } from './chargers';
 import { tooManyRequests } from './read-limit';
@@ -10,7 +11,6 @@ import { tooManyRequests } from './read-limit';
 export const EARTH_ROOT = '/v1/earth/root';
 export const EARTH_TILES = '/v1/earth/tile/';
 const GOOGLE = 'https://tile.googleapis.com/';
-const DALE_ORIGIN = 'https://jwchr.github.io';
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 /** The longest month, and a minute for a request saved in one month that reaches Google in the next. */
 const MONTH = 31 * DAY + MINUTE;
@@ -72,7 +72,7 @@ async function signedIn(env: EarthEnv, key: string): Promise<boolean> {
 /** Opens a scene: `{ key }` from the Google sign-in in, the root of Google's tiles and a pass for the rest of them out. */
 export async function earthRoot(request: Request, env: EarthEnv, clock: Clock = Date.now): Promise<Response> {
   if (request.method !== 'POST') return error(405, 'earth_method');
-  if (request.headers.get('origin') !== DALE_ORIGIN) return error(403, 'earth_origin');
+  if (!isDaleOrigin(request.headers.get('origin'))) return error(403, 'earth_origin');
   if (await tooManyRequests(request, env.PUBLIC_READS, { name: 'earth', delta: 30 })) return error(429, 'earth_limit');
   const google = googleKey(env), counter = gate(env);
   if (!google || !counter) return error(503, 'earth_off');
@@ -100,10 +100,10 @@ export function createEarthTiles(fetchImpl: typeof fetch = fetch, clock: Clock =
   let minute = 0;
   const asked = new Map<string, number>();
   return async (request: Request, env: EarthEnv): Promise<Response> => {
-    const headers = new Headers({ 'access-control-allow-origin': DALE_ORIGIN, vary: 'Origin', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+    const headers = new Headers({ 'access-control-allow-origin': allowedOrigin(request.headers.get('origin')), vary: 'Origin', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
     const refuse = (status: number, code: string) => error(status, code, headers);
     if (request.method !== 'GET') return refuse(405, 'earth_method');
-    if (request.headers.get('origin') !== DALE_ORIGIN) return refuse(403, 'earth_origin');
+    if (!isDaleOrigin(request.headers.get('origin'))) return refuse(403, 'earth_origin');
     const google = googleKey(env), url = new URL(request.url), path = url.pathname.slice(EARTH_TILES.length), kind = TILE.exec(path)?.[1];
     if (!google) return refuse(503, 'earth_off');
     const session = url.searchParams.get('session') ?? '', names = [...url.searchParams.keys()].sort().join();

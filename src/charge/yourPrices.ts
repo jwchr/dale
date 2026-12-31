@@ -20,11 +20,12 @@ export const forgetKey = () => { keep(KEY, undefined); keep(GUEST, undefined); }
 
 const text64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 /** Where to go to sign in, or nothing when this phone can't keep the secret the way back needs. Only the secret's hash leaves. */
-export async function signInPage(): Promise<string | undefined> {
+export async function signInPage(from = globalThis.location?.origin): Promise<string | undefined> {
   const secret = text64(crypto.getRandomValues(new Uint8Array(32)));
   if (!keep(SECRET, secret)) return undefined;
   const proof = text64(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret))));
-  return `https://drive.jeffchristman.com/dale?proof=${proof}`;
+  // Dale Drive sends the code back to one of Dale's two addresses, both written down there (D147).
+  return `https://drive.jeffchristman.com/dale?proof=${proof}${from === 'https://dale.jeffchristman.com' ? '&home=own' : ''}`;
 }
 
 const post = (api: string, path: string, body: unknown, fetchImpl: typeof fetch) => fetchImpl(new URL(path, api), { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' },

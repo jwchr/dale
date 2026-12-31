@@ -1,3 +1,4 @@
+import { isDaleOrigin } from './origins';
 import { chargerAnswer, chargerChange, chargerChanged, chargerQuery, chargerSignedIn, chargerSignIn, chargerSignOut, CHARGER_CHANGE_PATH, CHARGER_SIGN_IN_PATH, CHARGER_SIGN_OUT_PATH, CHARGERS_PATH,
   type ChargerChange, type ChargerQuery, type ChargerSignIn } from '../src/domain/chargers';
 import { readCapped } from './bounded-body';
@@ -9,7 +10,6 @@ export interface ChargersEnv {
   PUBLIC_READS?: RateLimiter;
 }
 
-const DALE_ORIGIN = 'https://jwchr.github.io';
 const MAX_BYTES = 2048; // the longest price there is, with twelve parts and their hours, is about 1,000
 /** 30 of the 300 a minute in wrangler.jsonc: 10 answers a minute. */
 const share = (name: string) => ({ name, delta: 30 });
@@ -32,7 +32,7 @@ export const chargerRoutes: Readonly<Record<string, typeof chargers>> = { [CHARG
 
 async function answer<Ask, Answer>(request: Request, env: ChargersEnv, name: string, read: (value: unknown) => Ask | undefined, ask: (drive: NonNullable<ChargersEnv['CHARGERS']>, asked: Ask) => Promise<unknown>, check: (value: unknown) => Answer | undefined): Promise<Response> {
   if (request.method !== 'POST') return error(405, 'chargers_method');
-  if (request.headers.get('origin') !== DALE_ORIGIN) return error(403, 'chargers_origin');
+  if (!isDaleOrigin(request.headers.get('origin'))) return error(403, 'chargers_origin');
   if (await tooManyRequests(request, env.PUBLIC_READS, share(name))) return error(429, 'chargers_limit');
 
   let timer: ReturnType<typeof setTimeout> | undefined;

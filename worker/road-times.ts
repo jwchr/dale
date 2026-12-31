@@ -1,3 +1,4 @@
+import { isDaleOrigin } from './origins';
 import pkg from '../package.json' with { type: 'json' };
 import { ROAD_BATCH_SIZE, ROAD_WORKER_DEADLINE, WALK_METERS, type Coordinates, type RoadAnswer, type RoadStop, type RoadTime } from '../src/domain/nyNow';
 import { inServedArea } from '../src/domain/chargers';
@@ -5,8 +6,7 @@ import { EarthGate, type EarthEnv } from './earth';
 import { RoadAheadGate } from './road-ahead';
 
 export const ROAD_PATH = '/v1/road-times';
-const DALE_ORIGIN = 'https://jwchr.github.io';
-const DALE_URL = DALE_ORIGIN + '/dale/';
+const DALE_URL = 'https://jwchr.github.io/dale/';
 /** The free routing service in use (D93). It lives in code: as a server setting it was missed at release, and every search failed from Dec 22 to 26. */
 export const ROUTING_BASE = 'https://routing.openstreetmap.de/';
 const MAX_BYTES = 8192;
@@ -90,7 +90,7 @@ export function createRoadTimesHandler(clock = Date.now) {
   const attempts = new Map<string, number[]>();
   return async (request: Request, env: RoutingEnv) => {
     if (request.method !== 'POST') return error(405, 'routing_method');
-    if (request.headers.get('origin') !== DALE_ORIGIN) return error(403, 'routing_origin');
+    if (!isDaleOrigin(request.headers.get('origin'))) return error(403, 'routing_origin');
     const now = clock(), deadline = now + DEADLINE;
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(DEADLINE)]);
     const ip = request.headers.get('cf-connecting-ip') ?? '';

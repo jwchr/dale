@@ -282,6 +282,10 @@ it('signs in with a secret that never leaves the phone before the code is back',
   const hash = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret))).toString('base64url');
   expect([...page.searchParams]).toEqual([['proof', hash]]);
   expect(page.href).not.toContain(secret);
+  // From Dale's own address the way back leads there (D147).
+  const own = new URL((await signInPage('https://dale.jeffchristman.com'))!);
+  expect([...own.searchParams.keys(), own.searchParams.get('home')]).toEqual(['proof', 'home', 'own']);
+  store.set('dale.charge.secret.v1', secret);
   const fetched = reply(200, { ok: true, key: KEY });
   expect(await finishSignIn('https://dale.test', CODE, fetched)).toBe(true);
   const [url, init] = fetched.mock.calls[0] as unknown as [URL, RequestInit];

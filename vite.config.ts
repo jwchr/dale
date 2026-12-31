@@ -17,7 +17,7 @@ const commit = (() => {
 })();
 
 const SW_SMALL_BYTES = 100_000;
-// BASE is set by the GitHub Pages workflow ("/dale/"); local dev and tests use "/".
+// BASE is "./" for riders and for the tests, so one build works at any address; local dev uses "/".
 // Laptop only: `npm run dev` with DALE_LIVE_PROXY_TARGET (the Worker address) and
 // VITE_LIVE_API_URL set to the address `npm run dev` prints (for example http://localhost:5173)
 // in a git-ignored .env.development.local shows real buses.
