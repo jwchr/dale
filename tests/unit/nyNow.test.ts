@@ -270,8 +270,18 @@ it('validates mixed evidence on each stop before collapsing to one card, includi
       row.dep.stopIndex === 0 ? { kind: 'live', boarding: prediction(nyAt(60), 0) } : { kind: 'boarding-skipped' };
     const result = nyNowOptions(candidates, nowWindow, roadMap, lateBoarding);
     expect(named(result)).toEqual(['known', 't']);
-    expect(result[1]).toMatchObject({ boarding: nyAt(60), arrival: undefined, total: undefined, liveBoarding: true, liveArrival: false });
-    expect(named(nyNowOptions(candidates, nyNowWindow('arrive', NY_NOW, nyAt(100))!, roadMap, lateBoarding))).toEqual(['known']);
+    // Thirty minutes late at the stop with no time for the terminal: about thirty late there (48 + 30), an estimate, never the timetable's 48.
+    expect(result[1]).toMatchObject({ boarding: nyAt(60), arrival: nyAt(78), arrivalEstimated: true, liveBoarding: true, liveArrival: false });
+    expect(named(nyNowOptions(candidates, nyNowWindow('arrive', NY_NOW, nyAt(100))!, roadMap, lateBoarding))).toEqual(['t', 'known']);
+    // An arrive-by the timetable time would meet and the late bus will not: it is left out (it was kept, as arriving at 48).
+    const at = (minute: number) => (row: NyNowDeparture): DepartureEvidence | undefined => row.dep.tripId !== 't' ? undefined :
+      row.dep.stopIndex === 0 ? { kind: 'live', boarding: prediction(nyAt(minute), 0) } : { kind: 'boarding-skipped' };
+    expect(nyNowOptions(candidates, nowWindow, roadMap, at(40)).find(row => row.dep.tripId === 't')).toMatchObject({ boarding: nyAt(40), arrival: nyAt(58), arrivalEstimated: true });
+    expect(named(nyNowOptions(candidates, nyNowWindow('arrive', NY_NOW, nyAt(50))!, roadMap, at(40)))).toEqual([]);
+    // Early or on time at the stop, the timetable's arrival stands and is not called an estimate.
+    const early = nyNowOptions(candidates, nowWindow, roadMap, at(29)).find(row => row.dep.tripId === 't');
+    expect(early).toMatchObject({ boarding: nyAt(29), arrival: nyAt(48), liveArrival: false });
+    expect(early?.arrivalEstimated).toBeUndefined();
   }
 });
 
