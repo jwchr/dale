@@ -49,7 +49,7 @@ says "Not available yet", never a guess. English and Spanish, 12-hour times, Eas
   Morris, Passaic, Sussex, Union and Warren counties. Counties come from US Census cartographic boundary polygons
   (public domain), simplified and committed as a small static file (the 2024 1:20M county file; Jeff OK'd the download
   Dec 8). At that scale a fix lands in the right county about 98% of the time in Bergen, 99% in Essex, 94% in
-  Passaic and 83% in Hudson (the Hudson waterfront is weakest); a finer file would need a new download OK. It ships in the same release as the stats code, so no counted answer is ever left without a county and no
+  Passaic and 83% in Hudson (the Hudson waterfront is weakest); since Dec 31, 2026 the 1:500,000 file the live map already uses replaces it. It ships in the same release as the stats code, so no counted answer is ever left without a county and no
   day's regional totals can start partway through it (a later boundary update only moves answers between counties,
   it never leaves some uncounted). If the file is ever
   missing, North Jersey and Bergen are returned as null, never 0, and their tiles say "Not available yet". Each fix is
@@ -189,7 +189,7 @@ The stats code writes no logs, so the checkpoint and its IDs never reach Worker 
   prefilter does the job, with unit tests.
 - County shapes: US Census 2024 cartographic boundary county file, 1:20,000,000
   (https://www2.census.gov/geo/tiger/GENZ2024/shp/cb_2024_us_county_20m.zip; public domain, 17 U.S.C. 105; primary
-  government source; Jeff OK'd the download on Dec 8, 2026).
+  government source; Jeff OK'd the download on Dec 8, 2026). Since Dec 31, 2026: `cb_2024_us_county_500k.zip`, same source.
 - Storage: the existing BusFeed Durable Object, its SQLite storage and `reserveSpareWrites` budget; no new service.
 
 ## Not in this plan
