@@ -329,12 +329,13 @@ export const timetableRoom = (bytes: number): string[] => bytes >= TIMETABLE_BYT
  */
 export const TERMINAL_SHARE = 0.7;
 /**
- * Yesterday's trips timed at Port Authority's entrance (D148), on an ordinary weekday. Nothing is said before the count has an earlier day:
- * yesterday may be the day it began.
+ * Yesterday's trips timed at Port Authority's entrance (D148), on an ordinary weekday. Nothing is said about the days before the first whole one:
+ * an earlier date in the count proves nothing, since the archive's past days are counted there too.
  */
-export function terminalProblems(ds: Dataset, timed: Record<string, number> | undefined, now: number): string[] {
+export const TERMINAL_SINCE = '20270104';
+export function terminalProblems(ds: Dataset, timed: Record<string, number> | undefined, now: number, since = TERMINAL_SINCE): string[] {
   const date = addDays(localYmd(now - 6 * 3600_000, ds.meta.timezone), -1);
-  if (!timed || weekdayType(date) !== 'weekday' || isNjtHoliday(date) || !Object.keys(timed).some(day => day < date)) return [];
+  if (!timed || weekdayType(date) !== 'weekday' || isNjtHoliday(date) || date < since) return [];
   const { patterns, stops } = byId(ds);
   const trips = ds.trips.filter(trip => {
     const calendar = ds.calendars[trip.serviceId];
