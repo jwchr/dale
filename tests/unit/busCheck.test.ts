@@ -75,18 +75,26 @@ describe('road speed from official GPS', () => {
   });
 
   it('includes a top reading at the 15-minute edge, with an earlier anchor, and ignores a faster reading before it', () => {
-    const list = build([at(-40, 6), at(-10, 5.5), at(0, 5.375), at(720, 4), at(840, 3.5), at(900, 3.35)]);
+    const list = build([at(-70, 6.5), at(-30, 5.75), at(0, 5.375), at(720, 4), at(840, 3.5), at(900, 3.35)]);
     expect(roadSpeeds(list, T0 + 900_000)).toMatchObject({ nowMph: 9, topMph: 45, topMinutes: 15 });
   });
 
   it('shares the current-speed pair rule, skips a refused 120 mph pair, and never puts top below now', () => {
     const list = build([at(0, 5), at(30, 4), at(35, 3.99), at(60, 3.9), at(90, 3.7)]);
     expect(roadSpeeds(list, T0 + 90_000, 0)).toEqual({ nowMph: 24, topMph: 24, topMinutes: 1 });
-    expect(roadSpeeds(list.slice(0, -1), T0 + 60_000)).toEqual({ nowMph: 13 }); // only one usable pair
+    expect(roadSpeeds(list.slice(0, -1), T0 + 60_000)).toEqual({ nowMph: 12 }); // only one usable pair, from the fix 30 s back
     const brief = build([at(0, 3), at(30, 2.875), at(35, 2.75)]);
     expect(roadSpeeds(brief, T0 + 35_000)).toEqual({ nowMph: 26, topMph: 26, topMinutes: 1 }); // last two fixes are only 5 s apart
     const stopped = build([at(0, 3), at(60, 3), at(175, 3)]);
     expect(roadSpeeds(stopped, T0 + 175_000)).toMatchObject({ nowMph: 0, topMph: 0, topMinutes: 2 });
+  });
+
+  it('does not read a stamp that slipped ten seconds as twice the speed (Jan 1, 2027)', () => {
+    // A steady 30 mph. Its third report is stamped 30 s though the bus was there at 40 s, as NJ Transit's stamps do.
+    const mph30 = (stamped: number, really = stamped) => at(stamped, 5 - really / 120);
+    const list = build([mph30(0), mph30(20), mph30(30, 40), mph30(60), mph30(90)]);
+    // Between the fixes stamped 20 s and 30 s it covered 20 seconds of road: 60 mph. Measured over 30 seconds or more the slip is 40 at most.
+    expect(roadSpeeds(list, T0 + 90_000)).toEqual({ nowMph: 30, topMph: 40, topMinutes: 1 });
   });
 });
 

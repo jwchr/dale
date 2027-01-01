@@ -12,6 +12,10 @@ export const SPEED_WINDOW_MS = 5 * 60_000;
 export const ESTIMATE_WINDOW_MS = 15 * 60_000;
 /** Two fixes closer than this are too noisy for a speed; farther apart and "now" is no longer now. */
 export const MIN_GAP_MS = 10_000, MAX_GAP_MS = 3 * 60_000;
+/** A speed is measured between fixes at least this far apart. NJ Transit's stamps slip by seconds from one report to the next, so two
+ *  fixes 10 seconds apart can have a bus at twice its speed: on Jan 1, 2027, 1 to 2 PM, the top speed of 691 buses over that hour was a
+ *  median 59 mph, and 70 mph or more for 29 in 100 of them, from fixes 10 seconds apart; from fixes 30 seconds apart, 47 mph and 16. */
+export const SPEED_GAP_MS = 30_000;
 /** The average needs at least this much time between its two ends. */
 export const MIN_AVERAGE_MS = 2 * 60_000;
 /** GPS can wobble backwards a little at a stop; more than this means the fixes disagree, so no speed. */
@@ -40,7 +44,7 @@ function speedPair(samples: readonly RoadSample[], index: number): { from: RoadS
   // Use the newest earlier fix far enough back to measure, even if other fixes are closer.
   for (let i = index - 1; i >= 0; i--) {
     const from = samples[i]!, gap = to.observedAt - from.observedAt;
-    if (gap < MIN_GAP_MS) continue;
+    if (gap < SPEED_GAP_MS) continue;
     if (gap > MAX_GAP_MS) return;
     const speed = mph(from, to);
     return speed === undefined ? undefined : { from, speed };
