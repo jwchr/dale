@@ -7,7 +7,7 @@ import { gzipSync } from 'node:zlib';
 import { describe, expect, it, vi } from 'vitest';
 import { FOLD_MS } from '../../worker/arrival-confidence';
 import { parseBackfillLease } from '../../src/domain/backfillLease';
-import { ArrivalBackfill } from '../../worker/arrival-backfill';
+import { ArrivalBackfill, BACKFILL_B_LIMIT, BACKFILL_STEP_OBJECTS } from '../../worker/arrival-backfill';
 import { createFeedClass, createRouter } from '../../worker/service';
 import { cellId, type ArrivalEvent, type ConfidenceCell, type ConfidenceKey } from '../../src/domain/arrivalConfidence';
 import { packArrival } from '../../src/domain/arrivalDays';
@@ -452,6 +452,26 @@ describe('archive backfill (manual, bounded, idempotent)', () => {
     h.db.prepare('INSERT INTO dale_archive_days(day,class_a,class_b) VALUES(?,?,?)').run(new Date(LATER).toISOString().slice(0, 10), A_LIMIT / 2 + 1000, 0);
     await runToEnd(backfill, h.spare);
     expect(a.counts().lists).toBeGreaterThan(0);
+  });
+  it('keeps backfilling once live saving has used more than half of the Class B cap, and stops at three quarters (Jan 1, 2027)', async () => {
+    // On Jan 1, 2027 live saving alone had read 4,500,211 of 9,000,000, and the fill of past days stood still at half.
+    const today = new Date(LATER).toISOString().slice(0, 10), lease = `apply:${LATER + 24 * 3600_000 + 5}`;
+    const h = harness(), a = archive();
+    a.putBatch(at('20261109', '07:04'), [record('T1@20261109', at('20261109', '07:04'), [0, '1'])], 'ctx');
+    const backfill = new ArrivalBackfill(h.storage, h.confidence, a.reader, ds, 'ctx', lease);
+    h.db.prepare('INSERT INTO dale_archive_days(day,class_a,class_b) VALUES(?,?,?)').run(today, 0, B_LIMIT / 2 + 1000);
+    await runToEnd(backfill, h.spare);
+    expect(a.counts().lists).toBeGreaterThan(0);
+    // A quarter is always left to live saving: one read short of three quarters, a step's 201 reads no longer fit.
+    const full = harness(), b = archive(), stopped = vi.fn();
+    b.putBatch(at('20261109', '07:04'), [record('T1@20261109', at('20261109', '07:04'), [0, '1'])], 'ctx');
+    const held = new ArrivalBackfill(full.storage, full.confidence, b.reader, ds, 'ctx', lease, undefined, stopped);
+    full.db.prepare('INSERT INTO dale_archive_days(day,class_a,class_b) VALUES(?,?,?)').run(today, 0, BACKFILL_B_LIMIT - BACKFILL_STEP_OBJECTS);
+    await held.step(LATER, full.spare);
+    await held.step(LATER + 1, full.spare);
+    expect(b.counts().lists).toBe(0);
+    expect(stopped).toHaveBeenCalledWith('r2-budget', expect.any(Number));
+    expect(BACKFILL_B_LIMIT).toBe(6_750_000);
   });
   it('a finished or expired lease never restarts; a lease beyond 48 hours or malformed never starts', async () => {
     const h = harness(), a = archive();
