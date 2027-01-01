@@ -2,7 +2,7 @@
  *  (Jeff, Dec 28, 2026: "on its current speed and destination"). NJ Transit's list of every bus names a route, not a trip,
  *  so the shape is the one both of the bus's last two places lie on. Pure and deterministic. */
 import { routeNumber } from './busLines.ts';
-import { DRIVE_ENDS_MS, drivenMs, spotAt, type Line, type Spot } from './deadReckon';
+import { DRIVE_ENDS_MS, onwardMs, spotAt, type Line, type Spot } from './deadReckon';
 import { distanceM } from './direction';
 import { roadProgress, type RouteGeometry } from './routeDistance';
 import type { Dataset } from './types';
@@ -50,7 +50,7 @@ export const keptRoads = (roads: readonly OnRoad[], to: Spot, straight: number, 
 /** How far along the first shape the others go the same way. Past there Dale cannot tell which one the bus takes. */
 export function forkAhead([road, ...others]: readonly OnRoad[]): number {
   if (!road || !others.length) return Infinity;
-  const ahead = road.metersPerMs * drivenMs(DRIVE_ENDS_MS);
+  const ahead = road.metersPerMs * onwardMs(DRIVE_ENDS_MS);
   for (let on = 0; on < ahead;) {
     on = Math.min(on + LOOK_M, ahead);
     const place = spotAt(road.line, road.meters + on);

@@ -1,5 +1,5 @@
 import { average, joinWay, wayBearing, wayOn, waySpot, type Way } from './busWay';
-import { AVERAGE_MS, CLOSE_MS, drivenMs, openShare, type Closing } from './deadReckon';
+import { AVERAGE_MS, drivenMs, openShare, PLACE_AGE_MS, type Closing } from './deadReckon';
 import { distanceM } from './direction';
 import { FLEET_LIMIT_MS, fleetLimitMs, readAnyFleet, type FleetKind, type FleetPacket2, type FleetVehicle2 } from './fleet';
 import { bearingBetween } from './mapTilt';
@@ -9,6 +9,8 @@ import type { MapRoads } from './mapRoads';
 const EASE_BACK_MS = 2_000;
 /** A train's estimate stops a minute after its report (D118). */
 const TRAIN_DRIVES_MS = 60_000;
+/** A gap in a train's estimate is closed over this long. */
+const CLOSE_MS = 45_000;
 const MAX_FIX_GAP_MS = 180_000;
 /** Faster than this between two reports is a bad report, not motion. Trains reach 125 mph on the Northeast Corridor. */
 const MAX_TRAIN_M_PER_MS = 130 * 1609.344 / 3_600_000;
@@ -78,7 +80,8 @@ function advance(track: Track | undefined, fix: FleetVehicle2, now: number, { pr
   if (track && fix.at <= track.fix.at) return track;
   if (fix.kind === 'train') return alongRail(track?.way ? undefined : track, fix, now, prior, from);
   const before = track?.way ?? (prior && prior.at < fix.at ? wayOn(undefined, prior, prior.at, prior.route) : undefined);
-  const next = wayOn(before, fix, fix.at, fix.route, roads), way = from && isFreshFleetFix(from.at, now, from.kind) ? joinWay(next, from, now) : { ...next, ahead: undefined, aside: undefined };
+  // Light rail comes from another of NJ Transit's feeds, whose times were not measured, so it is taken at its word.
+  const next = { ...wayOn(before, fix, fix.at, fix.route, roads), placeAge: fix.kind === 'bus' ? PLACE_AGE_MS : 0 }, way = from && isFreshFleetFix(from.at, now, from.kind) ? joinWay(next, from, now) : { ...next, ahead: undefined, aside: undefined };
   return { fix, way, ...(way.line && { metersPerMs: way.metersPerMs }) };
 }
 

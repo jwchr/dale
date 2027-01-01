@@ -23,13 +23,21 @@ export function drivenMs(ageMs: number): number {
   return over <= 0 ? ageMs : FULL_PACE_MS + over - over * over / (2 * (DRIVE_ENDS_MS - FULL_PACE_MS));
 }
 
+/** NJ Transit stamps a whole batch of buses with one time, and that time is newer than the places: on Dec 31, 2026 buses passed 8,268
+ *  stops a median of 20 seconds before their stamped places did, by the feed's own times at those stops, at every speed and 4 seconds
+ *  either way for one bus. So a bus is already this far past the place it is given. */
+export const PLACE_AGE_MS = 20_000;
+/** How long the bus has driven on from the place in its report. */
+export const onwardMs = (ageMs: number): number => PLACE_AGE_MS + drivenMs(ageMs);
+
 /** How a gap between the drawn place and a new report's own estimate is closed: evenly over `length` ms from `from`, counted in ms the
  *  bus has driven, so it slows together with the bus, or on the clock for a bus with no pace. */
 export interface Closing { from: number; length: number; standing: boolean }
-/** A gap is closed over about this long, so the change of pace is hardly seen. */
-export const CLOSE_MS = 45_000;
+/** A gap is closed over about this long. Over 45 seconds, with reports every 15, the drawn bus never caught up: on Dec 31, 2026 it
+ *  passed stops a median of 13 seconds later than its own reports had it. */
+const CLOSE_MS = 15_000;
 /** The most a bus drawn behind speeds up, or a bus drawn ahead slows down, as a share of its own pace. */
-const FASTER = 0.5, SLOWER = 0.65;
+const FASTER = 1, SLOWER = 0.65;
 /** A slow bus may still catch up at this pace, about 9 mph. A standing one eases to its place over this long. */
 const LEAST_PACE = 0.004, STANDING_MS = 90_000;
 /** `aheadM` is above zero when the bus is drawn ahead of the estimate: it goes on more slowly, never back. A bus seen standing only
@@ -52,7 +60,9 @@ export const aheadMeters = (gap: Spot, lat: number, bearing: number) => {
 /** One road or straight line, as [lat, lon, meters along it]. */
 export type Line = readonly (readonly [number, number, number])[];
 /** What the last report says about the bus: how far along its line it was, how fast it was going, and when. */
-export interface Heading { line: Line; meters: number; metersPerMs: number; at: number; /** Standing, but seen so for less than a minute and a half. */ briefly?: boolean }
+export interface Heading { line: Line; meters: number; metersPerMs: number; at: number;
+  /** How much older than its time the place is: a report's, not one worked out from the timetable for that very time. */ placeAge?: number;
+  /** Standing, but seen so for less than a minute and a half. */ briefly?: boolean }
 
 export function spotAt(line: Line, meters: number): Spot {
   const first = line[0]!, last = line[line.length - 1]!, m = Math.min(last[2], Math.max(first[2], meters));
@@ -70,7 +80,7 @@ export function lineBearing(line: Line, meters: number): number {
 export interface Drive extends Closing { to: Heading; /** Gap left to close: along the same road, or across the map. */ gapM?: number; gap?: Spot }
 const PER_DEGREE = 111_320;
 const metersBetween = (a: Spot, b: Spot) => Math.hypot((b.lat - a.lat) * PER_DEGREE, (b.lon - a.lon) * PER_DEGREE * Math.cos(a.lat * Math.PI / 180));
-const expected = (h: Heading, now: number) => h.meters + h.metersPerMs * drivenMs(now - h.at);
+const expected = (h: Heading, now: number) => h.meters + h.metersPerMs * ((h.placeAge ?? 0) + drivenMs(now - h.at));
 /** A bigger gap than this is not a drive anyone saw: the bus is drawn at its new place at once. */
 export const JUMP_M = 1_500;
 
@@ -132,7 +142,7 @@ export function roadHeading(line: Line, endMeters: number, samples: readonly Roa
   const to = samples[samples.length - 1];
   if (!to || line.length < 2) return;
   const meters = endMeters - to.meters;
-  return { line, meters, ...pace(samples, timetablePace(meters, stops)), at: to.observedAt };
+  return { line, meters, ...pace(samples, timetablePace(meters, stops)), at: to.observedAt, placeAge: PLACE_AGE_MS };
 }
 /** Without a road to follow: straight on, the way it went between its last two reports, at its average speed. */
 export function straightHeading(reports: readonly (Spot & { observedAt: number })[]): Heading | undefined {
@@ -141,6 +151,6 @@ export function straightHeading(reports: readonly (Spot & { observedAt: number }
   const drove = reports.slice(reports.indexOf(start)), from = [...drove].reverse().find(r => metersBetween(r, to) >= 5) ?? start;
   const meters = drove.reduce((sum, r, i) => i ? sum + metersBetween(drove[i - 1]!, r) : 0, 0), speed = meters / (to.observedAt - start.observedAt), step = metersBetween(from, to);
   if (speed * 1000 > MAX_SPEED_MPS || step < 5) return;
-  const reach = speed * drivenMs(DRIVE_ENDS_MS), on = reach / step;
-  return { line: [[to.lat, to.lon, 0], [to.lat + (to.lat - from.lat) * on, to.lon + (to.lon - from.lon) * on, reach]], meters: 0, metersPerMs: speed, at: to.observedAt };
+  const reach = speed * onwardMs(DRIVE_ENDS_MS), on = reach / step;
+  return { line: [[to.lat, to.lon, 0], [to.lat + (to.lat - from.lat) * on, to.lon + (to.lon - from.lon) * on, reach]], meters: 0, metersPerMs: speed, at: to.observedAt, placeAge: PLACE_AGE_MS };
 }
