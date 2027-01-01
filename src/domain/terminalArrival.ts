@@ -68,7 +68,8 @@ export function terminalArrival(ends: { first: Place; last: Place }, fixes: read
     const wayInAt = out > FAR_M && out < metres(ends.first, fix) ? fix.at : state && fix.at - state[0] <= SILENT_MS ? state[1] : undefined;
     // Not on its way in, or too long ago: a bus waiting at the terminal for its next trip never counts.
     if (wayInAt === undefined || fix.at - wayInAt > WAY_IN_MS) { state = undefined; continue; }
-    if (spot !== 'building') { state = [fix.at, wayInAt, spot === 'ramps' ? 1 : 0, fix.at]; continue; }
+    // A late report never takes back how far the feed was heard: that would look like a gap.
+    if (spot !== 'building') { state = [fix.at, wayInAt, spot === 'ramps' ? 1 : 0, Math.max(fix.at, state?.[3] ?? 0)]; continue; }
     const before = state && fix.at - state[0] <= BRACKET_MS ? state[0] : undefined;
     // From the ramps it went in between the two reports. From farther away, only its first report inside says anything.
     const fromRamps = before !== undefined && state![2] === 1;

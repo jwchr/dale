@@ -58,6 +58,12 @@ describe('when a bus reached Port Authority', () => {
   it('counts a bus once', () => {
     expect(terminalArrival(ends, [fix(ACROSS, 0), fix(RAMP, 100), fix(INSIDE, 140), fix(LAST, 180), fix(RAMP, 240)], others(100, 900))).toEqual({ pass: { at: 120 * S, notBefore: 100 * S, notAfter: 140 * S } });
   });
+  it('does not take a late report of its own for a gap in the feed', () => {
+    // Others were heard up to 220 when its report from 120 comes in, and go on at 230.
+    const carry: TerminalCarry = [100 * S, 0, 1, 220 * S];
+    expect(terminalArrival(ends, [fix(RAMP, 120)], others(230, 630), carry).pass).toEqual({ at: 137 * S, notBefore: 120 * S });
+    expect(terminalArrival(ends, [fix(RAMP, 120)], others(320, 900), carry).pass).toBeUndefined();
+  });
   it('ignores a report older than the newest one it has', () => {
     const carry: TerminalCarry = [200 * S, 0, 1, 200 * S];
     expect(terminalArrival(ends, [fix(INSIDE, 150)], [], carry)).toEqual({ carry });
