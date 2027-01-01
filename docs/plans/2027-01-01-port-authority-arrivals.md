@@ -59,8 +59,10 @@ No extra NJ Transit request, no new database table, nothing new stored about a r
 
 ## Way back
 The rule sits behind one constant. Off, the last stop counts as it does today, and entries under `t` are left out of answers by their letter
-at once. The history keeps one entry per stop and day, so a `t` may have replaced a rare GPS arrival at the gate itself. Those come back by
-running the same archive backfill (step 4) with the rule off; the originals are never touched.
+at once. The history keeps one entry per stop and day, the best-ranked one, so a `t` may have taken the place of a GPS arrival at the gate
+itself (40 of 1,366 trips on the three days had such a report). So the constant also turns the ranking round: off, `t` ranks last. Running the
+same archive backfill (step 4) again then lets each of those GPS arrivals take its place back, through the same one function that adds every
+arrival. Nothing has to be deleted first, and the originals are never touched. A test does the whole round trip.
 
 ## Limits
 - Three weekdays, one of them New Year's Eve. Weekends and the new timetable are checked in step 3.
