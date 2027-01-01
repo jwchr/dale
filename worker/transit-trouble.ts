@@ -2,12 +2,12 @@ import { archiveUsage, debitArchiveUsage } from './archive-ledger';
 import { DATABASE_HEADROOM_BYTES } from './arrival-confidence';
 import { CLOCK_SKEW_MS } from './normalize';
 import type { Dataset } from '../src/domain/types';
-import { GHOST_AFTER_MS, GHOST_BEFORE_MS, RETIRED_HOLIDAY_DAYS, ghostBucket, appendGhostRuns, ghostRunsCurrent, restartGhostRuns, settleGhostPending, ghostFixRecorder, ghostSchedule, makeGhostRollup, sameGhostRuns, matchGhostBoards, reconcileGhostBoardGps,
+import { GHOST_AFTER_MS, GHOST_BEFORE_MS, RETIRED_HOLIDAY_DAYS, ghostBucket, appendGhostRuns, ghostRunsCurrent, restartGhostRuns, settleGhostPending, ghostFixRecorder, ghostSchedule, makeGhostRollup, otherGhostRuns, matchGhostBoards, reconcileGhostBoardGps,
   type GhostBoardWindow, type GhostRollup, type GhostRuns, type GhostRunsCheckpoint, type GhostTrips } from './ghost-rollup';
 import { BOARD_KEEP_MS, BOARD_LOOKBACK_MS, type GhostBoardStore, type RebuiltBoardSpan } from './ghost-board-store';
 import { GHOST_ROLLUP_MAX_BYTES, parseGhostRollup, readGhostRollupVersion, rollupKey, type GhostSkippedDay } from './owner-routes';
 import { LIVE_MAX_AGE_MS, validServiceDate } from '../src/domain/liveBus';
-import { addDays, localYmd } from '../src/domain/time';
+import { addDays, localYmd, serviceTimeToInstant } from '../src/domain/time';
 import { type ArchiveReader } from './arrival-backfill';
 import { A_LIMIT, B_LIMIT, CORRIDOR_RESERVE, type HistoryArchive, type HistoryBucket } from './history-archive';
 import { HISTORY_HOT_MS, type HistoryJournal, type HistoryStorage, type LimitReason } from './history-journal';
@@ -205,7 +205,7 @@ function noteGhostSkip(state: Control, date: string, reason: GhostSkippedDay['re
   state.ghostSkippedDays = [...days.filter(day => (typeof day === 'string' ? day : day.date) !== date).slice(1 - GHOST_SKIPS_KEPT),
     { date, reason, at: now, ...(typeof old === 'object' && old.retriedAt ? { retriedAt: old.retriedAt } : {}),
       ...(typeof old === 'object' && old.recounted ? { recounted: true as const } : {}),
-      ...(reason === 'schedule-context-unavailable' ? { schedulesCompared: true as const } : {}), ...(againAt === undefined ? {} : { againAt }) }];
+      ...(reason === 'schedule-context-unavailable' ? { schedulesCompared: 2 as const } : {}), ...(againAt === undefined ? {} : { againAt }) }];
 }
 /** The day's first count stays, so it is not a skipped day, but giving up its recount is still reported, and one the archive
  *  failed gets its one more turn like a skipped day (Codex and CodeRabbit on #569). */
@@ -284,7 +284,7 @@ interface GhostJobInputs {
 
 export class TransitTrouble {
   /** The last schedule comparison, because every batch after a switch asks the same question. */
-  private compared?: { ds: Dataset; date: string; ghostContext?: string; ghostFeedVersion?: string; same: boolean };
+  private compared?: { ds: Dataset; date: string; ghostContext?: string; ghostFeedVersion?: string; others: ReturnType<typeof otherGhostRuns> };
   private archive: TroubleArchive;
   private originals: GhostOriginals;
   private oldStep = false;
@@ -532,7 +532,13 @@ export class TransitTrouble {
     const probe = (day: ReturnType<typeof dayWindow>, matches?: (batch: TroubleBatch) => boolean) =>
       this.archive.firstContext(day.start, Math.min(day.end, now), deadline, matches);
     try {
-      const current = await probe(window);
+      // The day goes by the schedule in force once its own buses run: the nightly switch comes between 2 and 4 AM, and a new file can
+      // give the whole day new trip IDs. Without a receipt from 4 AM on, the first one of the day tells.
+      let current = await probe({ ...window, start: serviceTimeToInstant(date, 4 * 3600, EASTERN) });
+      if (current === undefined) {
+        if (!this.reserve(state, now, 2, 0, 4, 4, 0, true, true)) return;
+        current = await probe(window);
+      }
       if (current === null) { noteLimit(); return skip('context-limit'); }
       if (current === 'unavailable') return skip();
       const nextDate = addDays(date, 1), previousDate = addDays(date, -1);
@@ -1087,12 +1093,12 @@ export class TransitTrouble {
     if (!batch || !(attempt >= window.start && attempt < window.end || referencesServiceDate(batch, job.date))) return false;
     if (!context) return true;
     if (job.ghostContext ? batch.contextKey === job.ghostContext : batch.feedVersion === job.ghostFeedVersion) return false;
-    // The schedule was switched during the day. The day still counts when both schedules plan the same runs for it.
+    // The schedule was switched during the day. The day still counts when both schedules plan the same runs around the time of this
+    // poll: what the other one plans for an hour it was not in force for changes nothing.
     const { ds } = context, { date, ghostContext, ghostFeedVersion } = job, last = this.compared;
-    if (last?.ds === ds && last.date === date && last.ghostContext === ghostContext && last.ghostFeedVersion === ghostFeedVersion) return !last.same;
-    const same = sameGhostRuns(trips, ds, date);
-    this.compared = { ds, date, ghostContext, ghostFeedVersion, same };
-    return !same;
+    const known = last?.ds === ds && last.date === date && last.ghostContext === ghostContext && last.ghostFeedVersion === ghostFeedVersion;
+    if (!known) this.compared = { ds, date, ghostContext, ghostFeedVersion, others: otherGhostRuns(trips, ds, date) };
+    return this.compared!.others.some(([from, to]) => attempt >= from && attempt <= to);
   }
 
   private recountWaiting(date: string) {
@@ -1104,8 +1110,9 @@ export class TransitTrouble {
   private async refillGhost(state: Control, now: number, deadline: number) {
     const day = state.ghostSkippedDays?.filter((day): day is GhostSkippedDay => typeof day !== 'string' && !day.filled
       && (day.reason === 'archive-errors' ? !!day.againAt && now >= day.againAt
-        // Workers before Dec 26, 2026 skipped every day with a schedule switch, so such a day gets one try with the comparison.
-        : day.reason === 'schedule-context-unavailable' ? !day.schedulesCompared
+        // Workers before Dec 26, 2026 skipped every day with a schedule switch, and those before Jan 1, 2027 one whose new file
+        // changed a gate or a run at another hour, so such a day gets one try with the comparison of today.
+        : day.reason === 'schedule-context-unavailable' ? day.schedulesCompared !== 2
         : !day.recounted && (day.reason === 'prior-rollup-pending' || day.reason === 'storage-limit' || day.reason === 'context-limit')))
       .sort((a, b) => a.date.localeCompare(b.date))[0];
     if (day) {

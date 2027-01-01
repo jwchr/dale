@@ -811,7 +811,7 @@ it('reads four batches at once, hands them over in order, and reports a bad read
   expect(open).toBe(0);
 });
 
-it('starts both neighboring-date archive probes under one existing reservation', async () => {
+it('starts both neighboring-date archive probes together, after the day itself from 4 AM and from midnight', async () => {
   const h = jobHarness(), at = east('12:00:00', '2026-12-02');
   const archive = new HistoryArchive(h.storage, h.journal, h.r2.bucket);
   const board = new GhostBoardStore(h.storage, () => true, { since: at, failures: [] });
@@ -821,16 +821,14 @@ it('starts both neighboring-date archive probes under one existing reservation',
   const hold = new Promise<void>(resolve => { release = resolve; });
   const probe = vi.spyOn(TroubleArchive.prototype, 'firstContext').mockImplementation(async start => {
     queried.push(start);
-    if (queried.length > 1) await hold;
+    if (queried.length > 2) await hold;
     return undefined;
   });
   const run = job.step(at, 5000);
   try {
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(queried).toEqual(['20261201', '20261202', '20261130'].map(day => dayWindow(day).start));
-    expect(job.health(at)).toMatchObject({ budget: { classAReserved: 12, classBReserved: 12 } });
+    for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+    expect(queried).toEqual([east('04:00:00'), ...['20261201', '20261202', '20261130'].map(day => dayWindow(day).start)]);
+    expect(job.health(at)).toMatchObject({ budget: { classAReserved: 16, classBReserved: 16 } });
   } finally {
     release();
     await run;

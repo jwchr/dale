@@ -1858,8 +1858,8 @@ describe('Ghost rollup round seven', () => {
 
   it.each([
     ['the same runs', () => {}, true],
-    ['a run at another time', (ds: ReturnType<typeof schedule>) => { ds.trips[1]!.times = ds.trips[1]!.times.map(at => at + 60); }, false],
-    ['a run that ends later', (ds: ReturnType<typeof schedule>) => { ds.trips[1]!.times = ds.trips[1]!.times.map((at, i, all) => i === all.length - 1 ? at + 60 : at); }, false],
+    ['a run at another time', (ds: ReturnType<typeof schedule>) => { ds.trips[1]!.arrivals = ds.trips[1]!.times = ds.trips[1]!.times.map(at => at + 60); }, false],
+    ['a run that ends later', (ds: ReturnType<typeof schedule>) => { ds.trips[1]!.arrivals = ds.trips[1]!.times = ds.trips[1]!.times.map((at, i, all) => i === all.length - 1 ? at + 60 : at); }, false],
     ['a run dropped', (ds: ReturnType<typeof schedule>) => { ds.trips.pop(); }, false],
     ['a run added', (ds: ReturnType<typeof schedule>) => { ds.trips.push({ ...ds.trips[1]!, id: 'synthetic-extra' }); }, false],
     ['a run in the other direction', (ds: ReturnType<typeof schedule>) => {
@@ -1875,6 +1875,11 @@ describe('Ghost rollup round seven', () => {
       ds.stops.push({ ...ds.stops[1]!, id: 'synthetic-last' });
       ds.patterns[0]!.stopIds = [STOP, 'synthetic-last'];
     }, false],
+    ['another gate of the same terminal', (ds: ReturnType<typeof schedule>) => {
+      ds.stops.push({ ...ds.stops[1]!, id: 'synthetic-gate' });
+      ds.patterns[1]!.stopIds = ['synthetic-gate', STOP];
+    }, true],
+    ['a new trip ID for a run out at the time', (ds: ReturnType<typeof schedule>) => { ds.trips[1]!.id = 'synthetic-renamed'; }, false],
     ['a first stop moved 300 m', (ds: ReturnType<typeof schedule>) => { ds.stops[0]!.lat = latitudeFor500m * 0.6; }, false],
     ['a first stop without a place', (ds: ReturnType<typeof schedule>) => { delete ds.stops[0]!.lat; delete ds.stops[0]!.lon; }, false],
     ['another board number at the first stop', (ds: ReturnType<typeof schedule>) => { ds.stops[0]!.code = 'SYNTH_OTHER_CODE'; }, false],
@@ -1887,6 +1892,7 @@ describe('Ghost rollup round seven', () => {
     after.meta.feedVersion = 'synthetic-switch';
     after.meta.builtAt = new Date(nextMorning - MINUTE).toISOString();
     change(after);
+    expect(() => parseDataset(JSON.parse(JSON.stringify(after)))).not.toThrow();
     const h = replayHarness(after), sealOld = journalContext(before, h), sealNew = journalContext(after, h);
     sealOld(AT, batch(before, AT, [], [], { census: [{ ...point(AT), ...fix(AT, 0.6) }] }));
     for (const at of [AT + MINUTE, AT + 2 * MINUTE])
@@ -1897,7 +1903,36 @@ describe('Ghost rollup round seven', () => {
     // One run was seen before the switch and the other only after it.
     if (counts) expect(readRollup(h).trips.map(trip => trip.bucket)).toEqual(['moved', 'moved']);
     expect(h.control().ghostSkippedDays ?? []).toEqual(counts ? []
-      : [{ date: rollupDate, reason: 'schedule-context-unavailable', schedulesCompared: true, at: expect.any(Number) }]);
+      : [{ date: rollupDate, reason: 'schedule-context-unavailable', schedulesCompared: 2, at: expect.any(Number) }]);
+  });
+
+  it.each([['only in the new file', true, false], ['only in the old file', false, true], ['under another trip ID', true, true]] as const)(
+    'a schedule switched during the day still counts it when a run hours later is %s', async (_, isNew, isOld) => {
+      const before = schedule(), after = schedule(), reverse = Object.keys(planned()).find(id => id !== instance)!;
+      after.meta.feedVersion = 'synthetic-switch';
+      after.meta.builtAt = new Date(nextMorning - MINUTE).toISOString();
+      for (const [ds, has, id] of [[before, isOld, 'synthetic-late-old'], [after, isNew, 'synthetic-late-new']] as const)
+        if (has) ds.trips.push(service(12 * 3600, id, 'opposite'));
+      const h = replayHarness(after), sealOld = journalContext(before, h), sealNew = journalContext(after, h);
+      sealOld(AT, batch(before, AT, [], [], { census: [{ ...point(AT), ...fix(AT, 0.6) }] }));
+      for (const at of [AT + MINUTE, AT + 2 * MINUTE])
+        sealNew(at, batch(after, at, [], [], { census: [{ ...point(at), ...fix(at, at === AT + MINUTE ? 0 : 0.9, alternateBus, reverse) }] }));
+      await run(h);
+      expect(readRollup(h).trips.map(trip => trip.bucket)).toEqual(['moved', 'moved', ...isOld ? ['neither'] : []]);
+      expect(h.control().ghostSkippedDays ?? []).toEqual([]);
+    });
+
+  it('counts a day by the schedule that came on before its first buses, with new trip IDs in the new file', async () => {
+    const before = schedule(), after = schedule(), night = east('03:10:00');
+    before.trips.forEach(trip => { trip.id += '-old'; });
+    after.meta.feedVersion = 'synthetic-switch';
+    after.meta.builtAt = new Date(nextMorning - MINUTE).toISOString();
+    const h = replayHarness(after), sealOld = journalContext(before, h), sealNew = journalContext(after, h);
+    sealOld(night, batch(before, night));
+    for (const at of [AT, AT + MINUTE]) sealNew(at, batch(after, at, [], [], { census: [{ ...point(at), ...fix(at, at === AT ? 0 : 0.9) }] }));
+    await run(h);
+    expect(readRollup(h).trips.map(trip => trip.bucket).sort()).toEqual(['moved', 'neither']);
+    expect(h.control().ghostSkippedDays ?? []).toEqual([]);
   });
 
   it.each([false, true])('CR7-9 uses the archived service-date schedule after rollover (missing context %s)', async missing => {
@@ -1914,7 +1949,7 @@ describe('Ghost rollup round seven', () => {
     expect(await h.latest()).toBe(rollupDate);
     if (missing) {
       expect(h.available.has(rollupKey(rollupDate))).toBe(false);
-      expect(h.control().ghostSkippedDays).toContainEqual({ date: rollupDate, reason: 'schedule-context-unavailable', schedulesCompared: true, at: expect.any(Number) });
+      expect(h.control().ghostSkippedDays).toContainEqual({ date: rollupDate, reason: 'schedule-context-unavailable', schedulesCompared: 2, at: expect.any(Number) });
     } else {
       expect(readRollup(h).trips).toEqual([
         expect.objectContaining({ scheduledAt: AT, bucket: 'moved', key: expect.arrayContaining([STOP]) }),
@@ -3015,7 +3050,8 @@ describe('Ghost rollup round fourteen', () => {
     ['a schedule over the size limit on the next day', '2026-12-02', new ArchiveFailure('context-limit')],
     ['a schedule over the size limit on the day before', '2026-11-30', new ArchiveFailure('context-limit')],
   ] as const)('still counts a ghost day after %s', async (_, probed, answer) => {
-    const h = replayHarness(), at0 = dayWindow(probed.replaceAll('-', '')).start;
+    // The day's own schedule is looked for from 4 AM, after the nightly switch.
+    const h = replayHarness(), at0 = dayWindow(probed.replaceAll('-', '')).start + (probed === rollupDate ? 4 * 60 * MINUTE : 0);
     h.seal(AT, batch(h.ds, AT, [], [], { census: [{ ...point(AT), ...fix(AT, 0.6) }] }));
     const real = TroubleArchive.prototype.firstContext;
     let hit = 0;
@@ -4169,24 +4205,25 @@ describe('recount from saved originals', () => {
     expect(h.control().ghostSkippedDays).toEqual(state.ghostSkippedDays);
     expect(h.start().health(now).methodVersion).toBe(2);
   });
-  it.each([['the same runs', ''], ['other runs', 'runs'], ['no readable copy of the new schedule', 'copy']] as const)('a day an older Worker skipped for its schedule switch gets one more try: %s', async (_, differs) => {
+  it.each([['the same runs', ''], ['the same runs, compared by the old rule', 'compared'], ['other runs', 'runs'], ['no readable copy of the new schedule', 'copy']] as const)('a day an older Worker skipped for its schedule switch gets one more try: %s', async (_, differs) => {
     const after = schedule();
     after.meta.feedVersion = 'synthetic-switch';
     if (differs === 'runs') after.trips.pop();
     const h = replayHarness(), kept = new Set(h.available.keys()), sealNew = journalContext(after, h);
     if (differs === 'copy') for (const key of h.available.keys()) if (!kept.has(key)) h.available.delete(key);
     await old(h);
-    const skipped = { date: rollupDate, reason: 'schedule-context-unavailable', at: nextMorning, retriedAt: nextMorning, recounted: true };
+    const skipped = { date: rollupDate, reason: 'schedule-context-unavailable', at: nextMorning, retriedAt: nextMorning, recounted: true,
+      ...(differs === 'compared' ? { schedulesCompared: true } : {}) };
     setControl(h, { ...h.control(), ghostSkippedDays: [skipped] });
     h.seal(AT, batch(h.ds, AT, [], [], { census: [{ ...point(AT), ...fix(AT, 0) }] }));
     sealNew(AT + MINUTE, batch(after, AT + MINUTE, [], [], { census: [{ ...point(AT + MINUTE), ...fix(AT + MINUTE, 0.9) }] }));
     const day = () => h.control().ghostSkippedDays?.find((day: { date: string }) => day.date === rollupDate);
-    await ticks(h, oldNow, 40, () => h.available.has(rollupKey(rollupDate)) || !!day()?.schedulesCompared && !h.control().ghostOld);
-    if (!differs) {
+    await ticks(h, oldNow, 40, () => h.available.has(rollupKey(rollupDate)) || day()?.schedulesCompared === 2 && !h.control().ghostOld);
+    if (!differs || differs === 'compared') {
       expect((await read(h))?.trips.find(trip => trip.bucket === 'moved')).toMatchObject({ scheduledAt: AT });
       return;
     }
-    expect(day()).toMatchObject({ reason: 'schedule-context-unavailable', schedulesCompared: true });
+    expect(day()).toMatchObject({ reason: 'schedule-context-unavailable', schedulesCompared: 2 });
     const { at } = day();
     await ticks(h, oldNow + 60 * MINUTE, 20);
     expect(day().at).toBe(at);

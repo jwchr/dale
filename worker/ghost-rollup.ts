@@ -116,17 +116,26 @@ export function ghostSchedule(ds: Dataset, date: string): GhostTrips {
 
 /** A first stop whose GPS place was corrected by less than this is the same stop: a bus counts as moved from 500 m. */
 const SAME_ORIGIN_M = 100;
-/** True when another saved schedule plans the same runs, under the same trip IDs, for this date, so the day's runs can be
- *  counted with either one. The weekly schedule switch comes in the middle of a day, and the new file normally repeats that
- *  day unchanged. Everything the count reads from a run is compared; stop names are only shown. */
-export function sameGhostRuns(trips: GhostTrips, ds: Dataset, date: string) {
-  const other = ghostSchedule(ds, date), ids = Object.keys(trips);
-  return ids.length === Object.keys(other).length && ids.every(id => {
-    const trip = trips[id]!, match = Object.hasOwn(other, id) ? other[id]! : undefined;
-    return match?.scheduledAt === trip.scheduledAt && match.endsAt === trip.endsAt && match.key.every((part, i) => part === trip.key[i])
-      && match.boardStops.join() === trip.boardStops.join()
-      && (match.origin && trip.origin ? distanceM(match.origin, trip.origin) < SAME_ORIGIN_M : match.origin === trip.origin);
+/** When another saved schedule plans other runs than this one for this date, as [from, to] around each run that differs: one only
+ *  one of them has, or one with another trip ID, time or place. Everything the count reads from a run is compared; stop names are
+ *  only shown. NJ Transit's new file normally repeats the day it comes on, but on Dec 31, 2026 it moved 24 late buses to other
+ *  gates of the same terminal, and it gave 34 of the next day's runs new trip IDs. */
+export function otherGhostRuns(trips: GhostTrips, ds: Dataset, date: string): [from: number, to: number][] {
+  const other = ghostSchedule(ds, date);
+  const same = (trip: GhostTrip, match: GhostTrip) => match.scheduledAt === trip.scheduledAt && match.endsAt === trip.endsAt
+    && match.key.every((part, i) => i === 2 || part === trip.key[i]) && sameStart(trip, match)
+    && (match.origin && trip.origin ? distanceM(match.origin, trip.origin) < SAME_ORIGIN_M : match.origin === trip.origin);
+  const around = ({ scheduledAt, endsAt }: GhostTrip): [number, number] =>
+    [scheduledAt - GHOST_BEFORE_MS - LIVE_MAX_AGE_MS, Math.max(endsAt, scheduledAt + GHOST_AFTER_MS) + LIVE_MAX_AGE_MS];
+  return [...new Set([...Object.keys(trips), ...Object.keys(other)])].flatMap(id => {
+    const trip = Object.hasOwn(trips, id) ? trips[id] : undefined, match = Object.hasOwn(other, id) ? other[id] : undefined;
+    return trip && match && same(trip, match) ? [] : [trip, match].flatMap(run => run ? [around(run)] : []);
   });
+}
+/** The same first stop, or another gate of the same terminal: its boards are read for the terminal as a whole. */
+function sameStart(a: GhostTrip, b: GhostTrip) {
+  const [first, ...boards] = a.boardStops, [otherFirst, ...otherBoards] = b.boardStops;
+  return boards.join() === otherBoards.join() && a.key[2] === first && b.key[2] === otherFirst && (first === otherFirst || boards.includes('PABT'));
 }
 
 export function matchGhostBoards(trips: GhostTrips, sightings: BoardSighting[]) {
