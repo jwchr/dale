@@ -22,7 +22,7 @@ import { isRoadAhead, ROAD_AHEAD_PATH, type RoadAheadAnswer } from '../../src/do
 import { departuresOn } from '../../src/domain/schedule';
 import { addDays, localYmd, weekdayType } from '../../src/domain/time';
 import type { Dataset, Departure } from '../../src/domain/types';
-import { agencyGaps, catchingUp, covers, dayTypeProblems, emptyAnswerProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, limitProblems, lostGateProblems, missingTables, stuckJobProblems, timetableRoom, tooEarlyProblems, type HistoryAnswer, type JobHealth, type LimitHealth } from './audit';
+import { agencyGaps, catchingUp, covers, dayTypeProblems, emptyAnswerProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, limitProblems, lostGateProblems, missingTables, stuckJobProblems, terminalProblems, timetableRoom, tooEarlyProblems, type HistoryAnswer, type JobHealth, type LimitHealth } from './audit';
 import { HOLIDAY_TABLES, KNOWN_DAY_TYPES } from './holidayTables';
 
 const api = process.env.DALE_WORKER_URL?.replace(/\/$/, '');
@@ -165,6 +165,11 @@ it('is still saving buses and finishing Stats days', async () => {
   const health = { ...await get('/v1/collection') as JobHealth, running: (await get('/v1/transit-trouble') as JobHealth).running };
   expect(health.running?.lastCompletedDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   expect(stuckJobProblems(health, Date.now())).toEqual([]);
+});
+
+it('timed most of yesterday\'s buses at Port Authority', async () => {
+  const health = await get('/v1/collection') as LimitHealth;
+  expect(terminalProblems(ds, health.arrivalConfidence?.days?.atTerminal, Date.now())).toEqual([]);
 });
 
 it('gives riders the train timetable NJ Transit publishes, for at least two more weeks', async () => {

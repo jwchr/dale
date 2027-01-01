@@ -6,6 +6,8 @@ import type { Dataset, Departure, Pattern, Trip } from './types';
 import { boardIndex, placeIndex, samePlace } from './place';
 import { GPS_CONTINUITY_MS, busTag, gpsPasses, standInPositions, stopsKey, validFix, type GpsCarry, type GpsFix } from './gpsArrivals';
 import { onTripRun } from './tripProgress';
+import { hasCoordinates } from './direction';
+import { TERMINAL_ARRIVALS, terminalArrival, type TerminalCarry } from './terminalArrival';
 
 export interface EarlierQuery { route: string; stop: string; direction: 0 | 1 }
 export interface EarlierTime {
@@ -34,6 +36,8 @@ export interface EarlierTrip {
   /** gpsPasses carry of each bus reporting the trip, by `busTag`: a time, a position along the trip and the highest
    * stop counted. Never coordinates. */
   fixes?: Record<string, GpsCarry>;
+  /** The same for a bus on its way into Port Authority: times and one flag (`terminalArrival.ts`). */
+  terminal?: Record<string, TerminalCarry>;
   /** The one carry kept before buses were told apart (Dec 2026); the first bus seen takes it over. */
   fix?: GpsCarry;
   predictions: Record<string, LivePrediction>;
@@ -98,7 +102,7 @@ export function createEarlierDomain(ds: Dataset) {
     return Object.fromEntries(Object.entries(rows).flatMap(([id, row]) => {
       if (row.run === undefined || row.run !== runKey(id)) return [];
       const kept = { ...row };
-      delete kept.fix; delete kept.fixes;
+      delete kept.fix; delete kept.fixes; delete kept.terminal;
       return [[id, kept]];
     }));
   }
@@ -186,6 +190,7 @@ export function createEarlierDomain(ds: Dataset) {
       const kept = Object.entries(saved).filter(([, c]) => newest - c[0] <= GPS_CONTINUITY_MS);
       if (kept.length) row.fixes = Object.fromEntries(kept); else delete row.fixes;
     }
+    if (TERMINAL_ARRIVALS) terminalPasses(state, fixes, keep);
     for (const u of batch.tripChanges ?? []) {
       if (typeof u.tripInstanceId !== 'string' || !validAt(u.observedAt)) continue;
       const m = keep(u.tripInstanceId); if (!m) continue;
@@ -206,6 +211,29 @@ export function createEarlierDomain(ds: Dataset) {
       }
     }
     if (pruneAfter) state.trips = prune(state.trips, now);
+  }
+  /** When a bus reached Port Authority, where it loses GPS before its last stop. Also for a bus this batch does not report:
+   * its silence is the evidence. */
+  function terminalPasses(state: EarlierState, fixes: Map<string, Map<string, GpsFix[]>>, keep: ReturnType<typeof keepAt>) {
+    const heard = [...new Set([...fixes.values()].flatMap(buses => [...buses.values()].flatMap(list => list.map(f => f.at))))].sort((a, b) => a - b);
+    for (const [id, row] of Object.entries(state.trips)) {
+      const buses = fixes.get(id);
+      if (!buses && !row.terminal) continue;
+      const m = keep(id), line = m?.pattern.stopIds.map(s => stopById.get(s)), first = line?.[0], last = line?.at(-1);
+      if (!m || !line || !hasCoordinates(first) || !hasCoordinates(last) || !pabt.has(last.id)) { delete row.terminal; continue; }
+      const end = line.length - 1, startsAt = tripTimeAt(ds, m.trip, m.date, 0), endsAt = tripTimeAt(ds, m.trip, m.date, end), saved: Record<string, TerminalCarry> = {};
+      for (const bus of new Set([...Object.keys(row.terminal ?? {}), ...buses?.keys() ?? []])) {
+        const seen = (buses?.get(bus) ?? []).filter(f => onTripRun(f, startsAt, endsAt, last));
+        const { pass, carry } = terminalArrival({ first, last }, seen, heard, row.terminal?.[bus]);
+        if (carry && (heard.at(-1) ?? 0) - carry[0] <= GPS_CONTINUITY_MS) saved[bus] = carry;
+        if (!pass) continue;
+        const est = row.est ??= {};
+        est[end] = Math.min(est[end] ?? Infinity, pass.at);
+        dropStopPredictions(row, end);
+        if (!row.progress || end > row.progress[1]) row.progress = [pass.at, end];
+      }
+      if (Object.keys(saved).length) row.terminal = saved; else delete row.terminal;
+    }
   }
   function answer(state: EarlierState, query: EarlierQuery, now: number): EarlierAnswer {
     const today = localYmd(now, ds.meta.timezone);

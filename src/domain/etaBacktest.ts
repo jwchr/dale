@@ -16,7 +16,7 @@ export interface ObservedArrival {
   notBefore?: number;
   /** Later bounding fix for an interpolated GPS arrival. */
   notAfter?: number;
-  how?: 'at-stop' | 'between-fixes' | 'stop-call';
+  how?: 'at-stop' | 'between-fixes' | 'stop-call' | 'terminal';
 }
 
 /** Reconstruct arrivals from explicit official stop calls only. Positions without a stop call never become arrivals. */

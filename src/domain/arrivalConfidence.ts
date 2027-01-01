@@ -6,7 +6,8 @@ import { byId } from './datasetIndex.ts';
 // IDs, coordinates, trip IDs or per-trip rows; a cell holds only counts, a service-date set and three records.
 import { MIN_HISTORY, observedArrivals, type ObservedArrival } from './etaBacktest';
 import { GPS_CONTINUITY_MS, MAX_GPS_CONTINUITY, gpsPasses, stopsKey, validFix, type GpsCarry, type GpsFix, type GpsPass } from './gpsArrivals';
-import { onTripRun } from './tripProgress';
+import { hasLocations, onTripRun } from './tripProgress';
+import { TERMINAL_ARRIVALS, terminalArrival, type TerminalCarry } from './terminalArrival';
 import { tripNamesWrong } from './holidayCorrections';
 import { isNjtHolidayItself } from './holidays';
 import type { VehicleObservation } from './lock';
@@ -265,6 +266,45 @@ export function deriveArrivals(ds: Dataset, samples: readonly VehicleObservation
     if (later.length) arrivalEvents(ds, later, (event, a, scheduledAt) => observePass(event, a, scheduledAt, allPasses.get(a)!));
   }
   return { ...history, continuity: bounded(next, newest), gps: bounded(fromGps.gps, newest) };
+}
+
+/** Per trip and bus, a bus on its way into Port Authority. Times and one flag, never coordinates. Keyed like `GpsContinuity`. */
+export type TerminalContinuity = Record<string, TerminalCarry>;
+/**
+ * When buses reached Port Authority's entrance, for trips that end there. It runs next to `deriveArrivals`, on the same samples
+ * and with its own continuity, so whoever only wants the stops a bus was seen at does not get these. Every bus of a trip
+ * counts; the history keeps the first. A waiting bus is read on through batches it is not in: its silence is the evidence.
+ */
+export function deriveTerminalArrivals(ds: Dataset, samples: readonly VehicleObservation[], continuity: TerminalContinuity = {}) {
+  if (!TERMINAL_ARRIVALS) return { events: [], skipped: {}, continuity: {} };
+  const { trips, patterns, routes, stops } = byId(ds), fixes = new Map<string, GpsFix[]>();
+  const heard = [...new Set(samples.filter(s => Number.isSafeInteger(s.observedAt)).map(s => s.observedAt))].sort((a, b) => a - b);
+  const tripOf = (tripInstanceId: string) => {
+    const split = tripInstanceId.lastIndexOf('@'), trip = trips.get(tripInstanceId.slice(0, split)), pattern = trip && patterns.get(trip.patternId);
+    const route = pattern && routes.get(pattern.routeId), line = pattern?.stopIds.map(id => stops.get(id)), last = line?.at(-1);
+    return trip && route && last?.terminal === 'PABT' && onCorridorLine(route.shortName) && hasLocations(line!)
+      ? { trip, pattern: pattern!, date: tripInstanceId.slice(split + 1), ends: { first: line![0], last } as { first: { lat: number; lon: number }; last: { lat: number; lon: number } }, last } : undefined;
+  };
+  for (const s of samples) {
+    if (!validFix(s) || !Number.isSafeInteger(s.observedAt)) continue;
+    const found = tripOf(s.tripInstanceId);
+    if (!found) continue;
+    const fix = { at: s.observedAt, lat: s.lat, lon: s.lon }, end = found.pattern.stopIds.length - 1;
+    if (!onTripRun(fix, tripTimeAt(ds, found.trip, found.date, 0), tripTimeAt(ds, found.trip, found.date, end), found.last)) continue;
+    const key = `${s.tripInstanceId}\u0000${stopsKey(found.pattern.stopIds)}\u0000${s.vehicleId}`, list = fixes.get(key);
+    if (list) list.push(fix); else fixes.set(key, [fix]);
+  }
+  const arrivals: ObservedArrival[] = [], next: TerminalContinuity = {};
+  for (const key of new Set([...Object.keys(continuity), ...fixes.keys()])) {
+    const [tripInstanceId, stopIds] = key.split('\u0000') as [string, string], found = tripOf(tripInstanceId);
+    // Another schedule's stops: a carry saved under it says nothing here.
+    if (!found || stopsKey(found.pattern.stopIds) !== stopIds) continue;
+    const { pass, carry } = terminalArrival(found.ends, fixes.get(key) ?? [], heard, continuity[key]);
+    if (carry) next[key] = carry;
+    if (pass) arrivals.push({ tripInstanceId, stopIndex: found.pattern.stopIds.length - 1, stopId: found.last.id, observedAt: pass.at, how: 'terminal',
+      ...(pass.notBefore !== undefined ? { notBefore: pass.notBefore } : {}), ...(pass.notAfter !== undefined ? { notAfter: pass.notAfter } : {}) });
+  }
+  return { ...arrivalEvents(ds, arrivals), continuity: bounded(next, heard.at(-1) ?? 0) };
 }
 
 const better = (a: RecordTuple, b: RecordTuple, score: (t: RecordTuple) => number) =>

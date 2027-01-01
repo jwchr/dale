@@ -10,7 +10,7 @@ import { gunzipCapped } from './bounded-body';
 // the time a halfway wake has left: one list call and at most 200 object reads,
 // with R2 operations reserved in the archive's own ledger and SQLite writes from the spare daily margin only.
 // Replays are idempotent: every cell counts a service date once. Health shows counts only, never keys or samples.
-import { deriveArrivals, type ArrivalEvent, type Continuity, type GpsContinuity } from '../src/domain/arrivalConfidence';
+import { deriveArrivals, deriveTerminalArrivals, type ArrivalEvent, type Continuity, type GpsContinuity, type TerminalContinuity } from '../src/domain/arrivalConfidence';
 import { noOldNew, noReplayCheck, type OldNew, type ReplayCheck } from '../src/domain/arrivalDaysCompare';
 import { parseDataset } from '../src/domain/dataset';
 import { GPS_CONTINUITY_MS } from '../src/domain/gpsArrivals';
@@ -66,7 +66,7 @@ interface BackfillState extends Counters {
   /** An Eastern date whose batches are all read, and its schedules still to be noted. */
   noting?: { date: string; contexts: string[]; incomplete: boolean; covered: boolean };
   check?: CheckState;
-  continuity: Continuity; gps?: GpsContinuity; startedAt: number; lastStepAt?: number; finishedAt?: number; retryAt?: number;
+  continuity: Continuity; gps?: GpsContinuity; terminal?: TerminalContinuity; startedAt: number; lastStepAt?: number; finishedAt?: number; retryAt?: number;
 }
 const ymd = (day: string) => day.replaceAll('-', '');
 const utcDay = (now: number) => new Date(now).toISOString().slice(0, 10);
@@ -240,10 +240,10 @@ export class ArrivalBackfill {
           if (!ds) next.contextUnavailable++;
           else {
             try {
-              const samples = arrivalSamples(body), derived = deriveArrivals(ds, samples, next.continuity, next.gps ?? {});
+              const samples = arrivalSamples(body), derived = deriveArrivals(ds, samples, next.continuity, next.gps ?? {}), atTerminal = deriveTerminalArrivals(ds, samples, next.terminal);
               next.batchesReplayed++; next.samples += samples.length;
-              next.continuity = derived.continuity; next.gps = derived.gps; if (Number(BATCH_KEY.exec(key)![2]) >= (next.countFrom ?? 0)) events.push(...derived.events);
-              for (const [reason, n] of Object.entries(derived.skipped)) next.skipped[reason] = (next.skipped[reason] ?? 0) + n;
+              next.continuity = derived.continuity; next.gps = derived.gps; next.terminal = atTerminal.continuity; if (Number(BATCH_KEY.exec(key)![2]) >= (next.countFrom ?? 0)) events.push(...derived.events, ...atTerminal.events);
+              for (const [reason, n] of [...Object.entries(derived.skipped), ...Object.entries(atTerminal.skipped)]) next.skipped[reason] = (next.skipped[reason] ?? 0) + n;
             } catch { next.unreadable++; }
           }
         }
@@ -384,7 +384,7 @@ export class ArrivalBackfill {
     const state = this.read();
     const diagnostic = this.stepError ? { error: 'step-failed', retryAt: this.nextStepAt } : {};
     if (!state) return { configured: parseBackfillLease(this.setting) !== undefined, state: 'not-started', ...diagnostic };
-    const { continuity: _c, gps: _g, startAfter: _s, lease: _l, dayContexts: _d, noting: _n, countFrom, check, ...counts } = state;
+    const { continuity: _c, gps: _g, terminal: _t, startAfter: _s, lease: _l, dayContexts: _d, noting: _n, countFrom, check, ...counts } = state;
     return { configured: parseBackfillLease(this.setting) !== undefined, ...counts, ...(check ? { check: this.checkResult(check, countFrom, state.state === 'done') } : {}), ...diagnostic };
   }
 }
