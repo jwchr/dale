@@ -19,17 +19,23 @@ All saved positions of 163, 164, 165 and 166 trips into New York (with their let
   seconds later in the middle case (14 to 54 seconds in the middle 80%, 238 trips, Dec 30), and 34 (14 to 64, 223 trips) on Dec 31. For
   the buses silent on the ramp, with the time worked out as below: 32 and 21 seconds (-12 to 78).
 
+The rule as written below, in Dale's own code, was then run over the same three days for every line Dale follows into the terminal: 2,045 arrivals
+on Dec 30 and 31 could be put beside NJ Transit's time, which is 33 seconds later in the middle case on both days (11 to 53 and 14 to 61 in the
+middle 80%; buses silent on the ramp: 32 and 24, -8 to 75). For 163 to 166 it counts 363, 373 and 354 trips, each within five of the counts above. 58 of
+3,777 trips were counted twice, by another bus or by a second way in, and keep the first.
+
 ## Rule
 **"At Port Authority" means the bus reached the terminal's entrance**, about half a minute before the gate by NJ Transit's clock. It is an
 estimate from GPS and is marked as one, like every other GPS arrival. It never says which gate, or when the doors opened.
 1. Only for a trip whose last stop is the terminal (by place, not by stop ID: the timetable has two IDs for it).
-2. The trip must be under way: the bus was last placed past the middle of its trip, more than 1 km from the terminal, no more than 30
-   minutes before. A bus waiting at the terminal for its next trip, still under the old number, never counts.
-3. **Entrance:** the first report inside the building's outline. With a report outside it in the 3 minutes before, the time is halfway
-   between the two and both are kept as bounds. Without one, it is the report's own time.
+2. The trip must be under way: in the 30 minutes before, the bus had a report more than 1 km from the terminal and nearer to it than to
+   the trip's first stop. A bus waiting at the terminal for its next trip, still under the old number, never counts.
+3. **Entrance:** the first report inside the building's outline. With a report on the ramps in the 3 minutes before, the time is halfway
+   between the two. Otherwise it is the report's own time. The report before it, when within 3 minutes, is kept as the earlier bound.
 4. **Silent on the ramp:** the last report is on the ramps and none follows for 3 minutes. The time is that report plus 17 seconds (half
    a usual wait between reports). It counts only when Dale kept hearing other buses the whole time, with no stretch over 90 seconds without
-   a new report from that last one through the end of the 3 minutes, so a feed that stopped is never read as buses arriving. A report that does come later from the ramps or the road starts the wait again.
+   a new report from that last one through the end of the 3 minutes, so a feed that stopped is never read as buses arriving. A report
+   that does come within them from the ramps or the road starts the wait again.
 5. The first bus of a trip to arrive counts, once. A real report at the last stop (the rule of today) no longer matters when rule 3 has
    counted the trip, since it comes later.
 6. The "drop off" stop just before the last one is not given a time by this rule.
@@ -54,8 +60,8 @@ them, arrivals drop, and the check below fails.
 4. Past days from the private archive, through the existing arrival backfill: dry run first, then apply, back to Nov 9, 2026.
 5. A line on Stats, such as how late each line really got to Port Authority, is a new thing on screen: a picture to Jeff first.
 
-No extra NJ Transit request, no new database table, nothing new stored about a rider. At most one more entry per trip and day: about
-430 to 490 a weekday for these lines.
+No extra NJ Transit request, no new database table, nothing new stored about a rider. At most one more entry per trip and day: 1,000 to 1,300
+a weekday over every line that ends at the terminal.
 
 ## Way back
 The rule sits behind one constant. Off, the last stop counts as it does today, and entries under `t` are left out of answers by their letter
