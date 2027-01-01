@@ -1,4 +1,4 @@
-import { AVERAGE_MS, closing, drivenMs, JUMP_M, lineBearing, openShare, spotAt, type Closing, type Line, type Spot } from './deadReckon';
+import { AVERAGE_MS, closing, drivenMs, eased, easing, JUMP_M, lineBearing, openShare, spotAt, type Closing, type Easing, type Line, type Spot } from './deadReckon';
 import { routeNumber } from './busLines.ts';
 import { distanceM } from './direction';
 import { bearingBetween } from './mapTilt';
@@ -29,6 +29,14 @@ const ON_M = 4000;
 const ASIDE_MS = 5_000;
 /** A bus drawn far beside it takes longer, at about 45 mph, but no more than 15 seconds unless it would then fly across the map. */
 const ASIDE_M_PER_MS = 0.02, ASIDE_MOST_MS = 15_000, ASIDE_MOST_M_PER_MS = 0.05;
+/** A bus whose road Dale does not know is drawn along the way its reports went, where its report's own time had it this long ago, and
+ *  only a short way straight on past its newest place. Guessed straight ahead for a minute, it left its road: on Jan 1, 2027, in 480
+ *  bus-hours of that day's answers, such a bus was drawn a median 18 m and one time in ten 289 m off the path it really drove, cut
+ *  corners, slid sideways onto each new report, and was drawn over 90 mph 3% of the time (a bus signed 190 on a highway leaped back over
+ *  a mile, twice). Drawn this way it is 1 m and 54 m off, and over 90 mph 0.2% of the time. (That count had only Dale's own routes'
+ *  roads. With every route's, as the map has them, such a bus is one off its route, 3 reports in 100: one time in ten it is 34 m off the
+ *  path it really drove, 124 m guessed straight ahead, and a median 239 m behind where it is, 102 m guessed.) */
+const TRAIL_MS = 30_000;
 
 interface Place extends Spot { at: number; /** How far it had driven by then. */ meters: number }
 /** The way one bus drove, from its reported places, and the way it goes on from the last: along its route's shape, or straight. */
@@ -47,7 +55,7 @@ export interface Way {
   /** How much older than its time the place in its report is. */
   placeAge?: number;
   /** Where it was drawn when that report came: this far ahead along its way, and this far beside it. */
-  ahead?: { meters: number } & Closing;
+  ahead?: ({ meters: number } & Closing) | Easing;
   aside?: Spot & { from: number; length: number };
 }
 
@@ -59,7 +67,12 @@ export function wayOn(way: Way | undefined, spot: Spot, at: number, route: strin
   if (!way) return start(spot, at, route);
   const last = way.places[way.places.length - 1]!, gap = at - last.at, straight = distanceM(last, spot);
   if (straight < WANDER_M) return { ...way, doubt: undefined, at, metersPerMs: busAverage(way.places, at) };
-  if (!(gap > 0) || gap > MAX_FIX_GAP_MS || tooFar(straight, gap)) return start(spot, at, route);
+  // Silence is the time since any report of the bus, not since it last moved: a bus that stood over three minutes, reporting all along,
+  // was forgotten as it drove off, so it leaped to its report, stood there until the next one, then raced. On Jan 1, 2027 that was 5 in
+  // 1,000 reports, 450 times in 400 bus-hours.
+  // And one that stood that long and is then reported further off than it can have driven since its last report there did not drive
+  // that way: 8 times that hour a bus was next reported a mile or more off, and was drawn chasing its place for minutes.
+  if (!(gap > 0) || at - way.at > MAX_FIX_GAP_MS || tooFar(straight, gap) || (gap > MAX_FIX_GAP_MS && tooFar(straight, at - way.at))) return start(spot, at, route);
   const back = !!way.line && turned(lineBearing(way.line, way.meters), bearingBetween(last, spot)) > BACK_DEG;
   if (back && straight < FAR_BACK_M && !(way.doubt && straight >= BACK_M && distanceM(last, way.doubt) >= WANDER_M))
     return { ...way, doubt: { lat: spot.lat, lon: spot.lon }, at, metersPerMs: busAverage(way.places, at) };
@@ -91,19 +104,30 @@ export function average(places: readonly { at: number; meters: number }[], at: n
 /** The same for a bus: with its times off by seconds, two reports close together can have it faster than any bus drives. */
 const busAverage = (places: readonly Place[], at: number) => Math.min(MAX_M_PER_MS, average(places, at));
 
-/** Where the last report says it should be by now: on at its average speed, and no further than a fork where Dale cannot tell which way it takes. */
-const expected = (way: Way, now: number) => Math.max(way.meters, Math.min(way.until, way.meters + way.metersPerMs * ((way.placeAge ?? 0) + drivenMs(now - way.at))));
+/** Where the last report says it should be by now: on at its average speed, and no further than a fork where Dale cannot tell which way it
+ *  takes. One with no road of its own is that of `TRAIL_MS` ago, back along the places it reported. */
+function expected(way: Way, now: number): number {
+  const driven = drivenMs(now - way.at);
+  if (way.line && !way.roads.length) return Math.max(way.line[0]![2], way.meters + way.metersPerMs * (driven - TRAIL_MS));
+  return Math.max(way.meters, Math.min(way.until, way.meters + way.metersPerMs * ((way.placeAge ?? 0) + driven)));
+}
 
 /** The bus is usually drawn a little ahead of or behind a new report's own estimate, or beside it. It works the difference in as it drives,
  *  along its way, so it never stops, leaps, cuts a corner, or hops back to the reported place (Jeff, Dec 28 and 29, 2026). */
-export function joinWay(way: Way, drawn: Spot, now: number): Way {
+export function joinWay(way: Way, drawn: Spot, now: number, speed?: number): Way {
   const { line } = way, plain = { ...way, ahead: undefined, aside: undefined };
   if (!line) return plain;
   // A bus first drawn where it was reported is as far behind as it has driven since: over a mile on a highway.
   const target = expected(way, now), reach = JUMP_M + target - way.meters, on = alongLine(line, drawn, target, reach), foot = spotAt(line, on), beside = distanceM(drawn, foot);
   if (beside > JUMP_M) return plain;
   const meters = on - target, length = Math.max(ASIDE_MS, Math.min(ASIDE_MOST_MS, beside / ASIDE_M_PER_MS), beside / ASIDE_MOST_M_PER_MS);
-  return { ...plain, ahead: { meters, ...closing(meters, Math.abs(meters), way.metersPerMs, drivenMs(now - way.at), now) },
+  // How fast its estimate itself moves from here on: none for a standing bus, and none for one waiting at a fork, whatever its pace. It is
+  // counted in the time the bus has driven, as the easing is: past 75 seconds a report's clock runs slow, and the drawn speed is turned into
+  // that time too, so the bus leaves the join as fast as it came (CodeRabbit on #740).
+  const driven = drivenMs(now - way.at), clock = (drivenMs(now + 200 - way.at) - driven) / 200, going = clock > 0 ? (expected(way, now + 200) - target) / (200 * clock) : 0;
+  // An estimate that stands has no pace to ease along: the gap closes on the clock, as it always did. Eased against the bus's pace, one
+  // waiting at a fork backed away from it at each new report (CodeRabbit on #740).
+  return { ...plain, ahead: going > 0 ? easing(meters, (speed === undefined ? going : speed / clock) - going, going, driven) : { meters, ...closing(meters, Math.abs(meters), way.metersPerMs, driven, now) },
     aside: { lat: drawn.lat - foot.lat, lon: drawn.lon - foot.lon, from: now, length } };
 }
 
@@ -121,7 +145,12 @@ function alongLine(line: Line, spot: Spot, near: number, reach: number): number 
   return best;
 }
 
-const drawnMeters = (way: Way, now: number) => expected(way, now) + (way.ahead ? way.ahead.meters * openShare(way.ahead, drivenMs(now - way.at), now) : 0);
+function drawnMeters(way: Way, now: number): number {
+  const { ahead } = way, driven = drivenMs(now - way.at);
+  return expected(way, now) + (!ahead ? 0 : 'rate' in ahead ? eased(ahead, driven) : ahead.meters * openShare(ahead, driven, now));
+}
+/** How fast it is drawn along its way right now, in meters a millisecond. */
+export const waySpeed = (way: Way, now: number) => way.line ? (drawnMeters(way, now) - drawnMeters(way, now - 200)) / 200 : undefined;
 export function waySpot(way: Way, now: number): Spot {
   const { line, aside } = way;
   if (!line) return way.places[way.places.length - 1]!;
