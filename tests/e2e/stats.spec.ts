@@ -237,6 +237,18 @@ for (const lang of ['en', 'es'] as const) test(`shows how good NJ Transit's arri
   await card.screenshot({ path: testInfo.outputPath(`estimates-${lang}-320-large.png`), animations: 'disabled' });
 });
 
+test('leaves the rush hour comparison out on a day that had none, such as a weekend', async ({ page }) => {
+  const sample = statsSample(), day = sample.yesterday!.routes['165']!;
+  day.normal = { runsChecked: day.runsChecked, late5: day.late5, late10: day.late10 };
+  day.rush = { runsChecked: 0, late5: 0, late10: 0 };
+  const { link, stats } = await openHome(page, 'en', sample);
+  await link.click();
+  const card = stats.locator('section').filter({ has: page.getByRole('heading', { name: 'Your lines yesterday' }) });
+  await expect(card).toContainText('Each trip counts once');
+  await expect(card).not.toContainText(/rush hour/i);
+  await expect(card).not.toContainText('Not available yet');
+});
+
 test('shows only the longer score while the day above it is not scored yet, and one box after the first day', async ({ page }) => {
   const sample = { ...statsSample(), estimates: { ...estimateStatsSample(), date: '2026-12-05' } };
   const { link, stats } = await openHome(page, 'en', sample);
