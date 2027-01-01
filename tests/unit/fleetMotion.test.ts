@@ -128,6 +128,37 @@ it('holds the newest measured place when speed exceeds 80 mph', () => {
   expect(fleetMotion(motion, fast.at + 10_000)).toEqual([fast]);
 });
 
+it('keeps a highway bus on its way when NJ Transit\'s times are off by seconds (Jeff, Jan 1, 2027)', () => {
+  // 66 mph all along, but each batch's time is up to 5 seconds off: between some reports it seems to do over 90.
+  const slips = [0, 4, -2, 3, -5, 2, 5, -4, 0, 3, -3], at = (i: number) => AT + i * 17_000 - slips[i]! * 1000, place = (i: number) => north(40.8 + i * 17 * 29.5 / 111_320, at(i));
+  const speeds = slips.slice(1).map((_, i) => 17 * 29.5 / ((at(i + 1) - at(i)) / 1000) * 2.237);
+  expect(Math.max(...speeds)).toBeGreaterThan(90);
+  let motion = startFleetMotion(packet([place(0)]), packet([place(1)]), at(1) + 20_000), drawn = fleetMotion(motion, at(1) + 20_000), last = drawn[0]!.lat;
+  for (let i = 2; i < slips.length; i++) {
+    for (let now = at(i - 1) + 21_000; now <= at(i) + 20_000; now += 1000) {
+      drawn = fleetMotion(motion, now);
+      const step = (drawn[0]!.lat - last) * 111_320;
+      // Forward every second, and never much over twice its speed.
+      expect(step).toBeGreaterThan(0);
+      expect(step).toBeLessThan(80);
+      last = drawn[0]!.lat;
+    }
+    motion = startFleetMotion(packet([place(i - 1)]), packet([place(i)]), at(i) + 20_000, motion, drawn);
+    expect(fleetBearing(motion.get('mock-a'), at(i) + 20_000)).toBeCloseTo(0, 5);
+    expect(motion.get('mock-a')!.metersPerMs! * 2237).toBeLessThanOrEqual(80.1);
+  }
+});
+
+it('catches up along its road, without a leap, when a highway bus was first drawn a mile behind', () => {
+  const first = north(40.8, AT), second = north(40.8 + 560 / 111_320, AT + 17_000), now = second.at + 45_000;
+  const waiting = startFleetMotion(undefined, packet([first]), now - 1000), drawn = fleetMotion(waiting, now - 1000);
+  expect(drawn).toEqual([first]);
+  const motion = startFleetMotion(packet([first]), packet([second]), now, waiting, drawn), plain = startFleetMotion(packet([first]), packet([second]), now);
+  expect((fleetMotion(plain, now)[0]!.lat - first.lat) * 111_320).toBeGreaterThan(1609);
+  expect((fleetMotion(motion, now)[0]!.lat - first.lat) * 111_320).toBeLessThan(1);
+  expect((fleetMotion(motion, now + 1000)[0]!.lat - first.lat) * 111_320).toBeLessThan(80);
+});
+
 it('lets a train move at 100 mph but holds it past 130 mph', () => {
   const v2 = (vehicles: unknown[], at: number) => ({ v: 2, receivedAt: at, sources: { train: { source: 'NJ Transit rail GTFS-RT', sourceAt: at } }, vehicles });
   const start = { key: 'mock-t', kind: 'train', route: 'NEC', lat: 40.9, lon: -74.07, at: AT };
@@ -136,8 +167,8 @@ it('lets a train move at 100 mph but holds it past 130 mph', () => {
     const motion = startFleetMotion(v2([start], AT), v2([next], next.at), next.at, undefined, [start as never]);
     expect(fleetMotion(motion, next.at + 25_000)[0]!.lat > next.lat).toBe(moves);
   }
-  // The same 100 mph step is still a bad report for a bus.
-  const bus = { ...SECOND, lat: FIRST.lat + 0.008, lon: FIRST.lon };
+  // A step a train may make is still a bad report for a bus, even with its time some seconds off.
+  const bus = { ...SECOND, lat: FIRST.lat + 0.0105, lon: FIRST.lon };
   expect(fleetMotion(startFleetMotion(previous, packet([bus]), bus.at, undefined, [FIRST]), bus.at + 10_000)).toEqual([bus]);
 });
 
