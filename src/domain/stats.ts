@@ -5,6 +5,8 @@ import { addDays, localHour, localYmd, parseYmd, zonedWallTime } from './time';
 export const STATS_PATH = '/v1/stats';
 // A CORS-safelisted Accept value lets older apps keep their exact bus-only response.
 export const STATS_TRAINS_ACCEPT = 'application/json;profile=dale-train-stats';
+/** Asks for the trains and, with them, how good NJ Transit's arrival estimates were. */
+export const STATS_ESTIMATES_ACCEPT = 'application/json;profile=dale-estimate-stats';
 export const STATS_ZONE = 'America/New_York';
 export const STATS_REGIONS = ['nj', 'north', 'bergen', 'lines'] as const;
 export const STATS_ROUTES = ['163', '164', '165', '166'] as const;
@@ -122,6 +124,27 @@ export function trainOnTimePercent(share: number) {
   if (share === 0 || share === 1) return share * 100;
   return Math.min(99, Math.max(1, Math.round(share * 100)));
 }
+/** What is checked on Stats: the arrivals NJ Transit said were this many minutes away. */
+export const ESTIMATE_LEAD = 10;
+/** Under this many checked arrivals a share is too rough to show. */
+export const ESTIMATE_MIN_CHECKED = 100;
+/** How many days, the newest one included, the longer score looks back. */
+export const ESTIMATE_DAYS = 28;
+export interface EstimateLine {
+  checked: number;
+  /** Of those, the arrivals within 3 minutes of what NJ Transit said, either way. */
+  within3: number;
+  /** The middle arrival in whole minutes, plus for later than it said; 0 is under a minute, 30 and -10 are that or more. */
+  usual: number | null;
+}
+export interface EstimateStats {
+  /** The newest scored day. */
+  date: string;
+  /** The first of the days in `recent`, and how many of them were scored. */
+  from: string;
+  days: number;
+  routes: Record<YesterdayRouteId, { day: EstimateLine | null; recent: EstimateLine | null }>;
+}
 export interface AvailableStats extends StatsSnapshot {
   sourceAt: number;
   since: string;
@@ -129,6 +152,7 @@ export interface AvailableStats extends StatsSnapshot {
   ghost: GhostStats | null;
   records: StatsRecords | null;
   trains?: TrainStats;
+  estimates?: EstimateStats;
 }
 export type StatsResponse = AvailableStats | { statsVersion: 1; state: 'off' };
 
@@ -193,13 +217,24 @@ function parseTrains(value: unknown): TrainStats | undefined {
     || (week.lines.length === 0 && week.unknownLine === 0)) return;
   return trains;
 }
+const estimateLine = shape({ checked: count, within3: count, usual: maybe(v => typeof v === 'number' && Number.isInteger(v) && v >= -10 && v <= 30) });
+const estimatesShape = shape({ date: isStatsDate, from: isStatsDate, days: bounded(1, ESTIMATE_DAYS),
+  routes: byKey(YESTERDAY_ROUTES, shape({ day: maybe(estimateLine), recent: maybe(estimateLine) })) });
+function parseEstimates(value: unknown): EstimateStats | undefined {
+  if (!estimatesShape(value)) return;
+  const estimates = value as EstimateStats;
+  const sound = (row: EstimateLine | null) => !row || (row.checked > 0 && row.within3 <= row.checked && row.usual !== null);
+  if (estimates.from > estimates.date || !Object.values(estimates.routes).every(({ day, recent }) => sound(day) && sound(recent)
+    && (!day || (recent !== null && recent.checked >= day.checked)))) return;
+  return estimates;
+}
 const available = shape({ ...snapshot, yesterday: maybe(yesterday), ghost: maybe(ghost), records: maybe(records) });
 const off = shape({ statsVersion: snapshot.statsVersion, state: v => v === 'off' });
 
 export function parseStats(value: unknown): StatsResponse | undefined {
   if (off(value)) return value as StatsResponse;
   if (!value || typeof value !== 'object' || Array.isArray(value)) return;
-  const { trains: rawTrains, ...bus } = value as Record<string, unknown>;
+  const { trains: rawTrains, estimates: rawEstimates, ...bus } = value as Record<string, unknown>;
   // Older version-1 snapshots and checkpoints have no restart note.
   if (!Object.hasOwn(bus, 'milesRestartAt')) bus.milesRestartAt = null;
   if (!available(bus)) return;
@@ -225,6 +260,7 @@ export function parseStats(value: unknown): StatsResponse | undefined {
   }
   const week = data.ghost?.week;
   if (week && week.moved + week.gpsNotMoved + week.boardNoGps + week.neither > week.scheduled) return;
-  const trains = parseTrains(rawTrains);
-  return trains ? { ...data, trains } : data;
+  // Either part can be missing or wrong without costing the page its bus numbers.
+  const trains = parseTrains(rawTrains), estimates = parseEstimates(rawEstimates);
+  return { ...data, ...(trains && { trains }), ...(estimates && { estimates }) };
 }

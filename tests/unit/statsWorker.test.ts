@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { gunzipSync } from 'node:zlib';
 import { afterEach, expect, it, vi } from 'vitest';
-import { parseStats, STATS_TRAINS_ACCEPT, YESTERDAY_ROUTES } from '../../src/domain/stats';
+import { ESTIMATE_MIN_CHECKED, parseStats, STATS_ESTIMATES_ACCEPT, STATS_TRAINS_ACCEPT, YESTERDAY_ROUTES } from '../../src/domain/stats';
 import { railLines } from '../../src/domain/railLines';
 import { createTrainLatenessState, finishTrainDay, type TrainDayRow } from '../../src/domain/trainLateness';
 import { FLEET2_PATH, FLEET3_PATH, FLEET_START_PATH, FLEET_CACHE_S, FLEET_SOURCE, FLEET_TRAIN_SOURCE, FLEET_MAX_AGE_MS, FLEET_PATH, readFleet, readFleet2 } from '../../src/domain/fleet';
@@ -261,6 +261,43 @@ it('keeps the last counted train day when newer days hold no train data', async 
   const { trains } = await (await h.request('/v1/stats', 'GET', STATS_TRAINS_ACCEPT)).json();
   expect(trains.yesterday).toMatchObject({ date: '2026-11-21', partial: false, lines: [{ line: 'NEC', measured: 5 }] });
   expect(trains.week).toMatchObject({ through: '2026-11-21', countedDays: 1 });
+});
+
+it('adds the estimate score only for an app that asks, as totals for the rider own lines', async () => {
+  const h = harness(STATS_NOW, false, false, false);
+  await h.alarm();
+  h.db.exec('CREATE TABLE dale_estimate_control(method INTEGER PRIMARY KEY, body TEXT)');
+  h.db.exec('CREATE TABLE dale_estimate_days(method INTEGER, day TEXT, body TEXT, PRIMARY KEY(method,day))');
+  const none = { late: [], early: [], within3: 0, unchecked: [0, 0, 0] };
+  const save = (date: string, routes: Record<string, [late: number[], early: number[], within3: number]>, more = {}) =>
+    h.db.prepare('INSERT INTO dale_estimate_days VALUES(1,?,?)').run(date, JSON.stringify({ date, saves: 9, unreadable: 0, withoutEstimates: 0, trips: 1, ofTrips: 9,
+      routes: Object.fromEntries(Object.entries(routes).map(([route, [late, early, within3]]) =>
+        [route, [none, { late, early, within3, unchecked: [1, 2, 3] }, none, none, none]])), ...more }));
+  const ask = async () => (await h.request('/v1/stats', 'GET', STATS_ESTIMATES_ACCEPT)).json();
+  expect((await ask()).estimates).toBeUndefined();
+  save('2026-11-01', { 165: [[500], [], 500] }); // 29 days before the newest one.
+  save('2026-11-28', { 165: [[0, 0, 300], [10], 310], 161: [[9], [], 9] });
+  save('2026-11-29', { 165: [[0, 0, 0, 0, 0, 0, 0, 500], [], 0] }, { leftOut: 'gap' });
+  save('2026-11-30', { 165: [[], [0, 0, 60], 60], 166: [[3], [], 3] });
+  h.time(STATS_NOW + 61_000);
+  const answer = await ask();
+  expect(parseStats(answer)).toEqual(answer);
+  expect(answer.estimates).toEqual({ date: '2026-11-30', from: '2026-11-28', days: 2, routes: {
+    163: { day: null, recent: null }, 164: { day: null, recent: null }, '165T': { day: null, recent: null },
+    165: { day: { checked: 60, within3: 60, usual: -1 }, recent: { checked: 370, within3: 370, usual: 1 } },
+    166: { day: { checked: 3, within3: 3, usual: 0 }, recent: { checked: 3, within3: 3, usual: 0 } },
+  } });
+  expect(ESTIMATE_MIN_CHECKED).toBe(100);
+  // Other apps keep their exact answers.
+  for (const accept of [STATS_TRAINS_ACCEPT, 'application/json']) expect(await (await h.request('/v1/stats', 'GET', accept)).json()).not.toHaveProperty('estimates');
+  // A wrong part never costs the page its bus numbers.
+  const wrong = structuredClone(answer);
+  wrong.estimates.routes[165].day.within3 = 61;
+  const { estimates: _, ...rest } = answer;
+  expect(parseStats(wrong)).toEqual(rest);
+  h.db.exec("UPDATE dale_estimate_days SET body='{'");
+  h.restart();
+  expect(await ask()).toEqual(rest);
 });
 
 it('bounds the train answer to the rail catalog and keeps buses if private train rows cannot be read', async () => {

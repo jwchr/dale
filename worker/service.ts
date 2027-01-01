@@ -57,8 +57,9 @@ import { chargerRoutes, type ChargersEnv } from './chargers';
 import { createEarthTiles, EARTH_ROOT, EARTH_TILES, earthHealth, earthRoot, type EarthEnv } from './earth';
 import { ROAD_AHEAD_PATH, roadAhead, roadAheadHealth, type RoadAheadEnv } from './road-ahead';
 import { createRoadTimesHandler, ROAD_PATH, roadTimesHealth, type RoutingEnv } from './road-times';
-import { STATS_PATH, STATS_TRAINS_ACCEPT, STATS_ZONE } from '../src/domain/stats';
+import { STATS_ESTIMATES_ACCEPT, STATS_PATH, STATS_TRAINS_ACCEPT, STATS_ZONE } from '../src/domain/stats';
 import { localHour } from '../src/domain/time';
+import { EstimateScore, estimateScoreHealth } from './estimate-score';
 import { TrainLateness, TRAIN_LATENESS_FEED, trainLatenessHealth } from './train-lateness';
 import { FLEET2_PATH, FLEET3_PATH, FLEET_CACHE_S, FLEET_PATH, FLEET_START_PATH, fleetMaxAgeMs } from '../src/domain/fleet';
 import { StatsStore, STATS_OFF } from './stats-store';
@@ -227,6 +228,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
     private backfill?: ArrivalBackfill;
     private trouble?: TransitTrouble;
     private trainLateness?: TrainLateness;
+    private estimateScore?: EstimateScore;
     private busAfterTrains = false;
     private stats?: StatsStore;
     private ghostBoard?: GhostBoardStore;
@@ -410,6 +412,9 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
                   (from, to) => !!packing?.holds(TRAIN_LATENESS_FEED, from, to) || !!held?.hasOverflowBetween(TRAIN_LATENESS_FEED, from, to)
                     || [...this.saved.rawArchive?.pending ?? [], ...this.saved.rawArchive?.stuck ?? []].some(({ manifest: { feed, receivedAt } }) =>
                       feed === TRAIN_LATENESS_FEED && receivedAt >= from && receivedAt <= to));
+                const { trouble } = this;
+                this.estimateScore = new EstimateScore(ctx.storage as RawHeldStorage, this.journal, reader as HistoryBucket & ArchiveReader,
+                  this.archive, trouble.archive, this.noteLimit('estimate-score'), (from, to) => trouble.hasUnarchived(from, to));
               }
             }
             // Statewide raw saving shares the 39 GB archive guard (D79) with corridor history, behind a
@@ -632,7 +637,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         } catch { /* Derived work cannot change collection or cause an alarm retry. */ }
       }
     }
-    /** True when the bus job can use another step at once. The train count keeps its own pace. */
+    /** True when the bus job can use another step at once. The train count and the estimate score keep their own pace. */
     private async historyRollupTurn(bus: TransitTrouble, now: number, left: number): Promise<boolean> {
       const trains = this.trainLateness;
       if (trains?.hasWork(now)) {
@@ -644,6 +649,9 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         }
       }
       this.busAfterTrains = false;
+      // After the trains, and only once the newest bus day is done: an unfinished recount keeps the most working space.
+      const estimates = this.estimateScore;
+      if (estimates?.hasWork(now) && bus.newestDayDone(now)) { await estimates.step(now, left); return false; }
       return bus.step(now, left);
     }
     private async watchRides(deadline: number | null) {
@@ -1195,8 +1203,8 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         if (request.method !== 'GET') return new Response(null, { status: 405, headers: { allow: 'GET' } });
         if (url.search) return new Response(null, { status: 400 });
         await this.ready;
-        const includeTrains = request.headers.get('accept') === STATS_TRAINS_ACCEPT;
-        const body = this.stats ? await this.stats.body(clock(), includeTrains) : JSON.stringify(STATS_OFF);
+        const accept = request.headers.get('accept');
+        const body = this.stats ? await this.stats.body(clock(), accept === STATS_ESTIMATES_ACCEPT ? 'estimates' : accept === STATS_TRAINS_ACCEPT ? 'trains' : 'bus') : JSON.stringify(STATS_OFF);
         // The saved counter could not be read: say "try again", never "not turned on", so the page keeps its last numbers.
         if (body === null) return new Response(null, { status: 503, headers: { 'cache-control': 'no-store', 'retry-after': '60' } });
         return new Response(body, { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=60', vary: 'Accept' } });
@@ -1261,7 +1269,8 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
           ...(this.env.TRANSIT_TROUBLE === 'on' ? { transitTrouble: this.trouble?.health(clock()) ?? {
             operation: 'transit-trouble', methodVersion: METHOD_VERSION, reason: this.env.HISTORY_COLLECTION === 'enabled' ? 'storage-unavailable' : 'paused',
           }, trainLateness: this.trainLateness?.health(clock()) ?? trainLatenessHealth(this.env.HISTORY_COLLECTION === 'enabled'
-            ? 'storage-unavailable' : 'paused') } : {}) }, { headers: { 'cache-control': 'no-store' } });
+            ? 'storage-unavailable' : 'paused'), estimateScore: this.estimateScore?.health(clock()) ?? estimateScoreHealth(
+            this.env.HISTORY_COLLECTION === 'enabled' ? 'storage-unavailable' : 'paused') } : {}) }, { headers: { 'cache-control': 'no-store' } });
       }
       if (url.pathname === '/v1/earlier-buses') {
         if (this.env.EARLIER_BUSES !== 'public') return new Response('Not found', { status: 404 });

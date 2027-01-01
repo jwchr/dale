@@ -42,7 +42,7 @@ const busKey = (vehicle: string) => ':' + vehicle;
 
 export interface TroubleBatch {
   feedVersion: string; contextKey: string; receivedAt: number;
-  quality: Row; census?: unknown[]; records: unknown[]; omissionReason?: string; ghostConflicts?: unknown[];
+  quality: Row; census?: unknown[]; records: unknown[]; omissionReason?: string; ghostConflicts?: unknown[]; tripChanges?: unknown[];
 }
 export function readBatch(value: unknown, attempt: number): TroubleBatch | undefined {
   const b = object(value), quality = object(b?.quality);
@@ -55,6 +55,7 @@ export function readBatch(value: unknown, attempt: number): TroubleBatch | undef
     : b.v === HISTORY_BATCH_VERSION && quality.ghostFixesOmitted === undefined ? { ...quality, ghostFixesOmitted: false } : quality;
   return { feedVersion: b.feedVersion, contextKey: b.contextKey, receivedAt: b.receivedAt, quality: censusQuality,
     census: b.census, records: b.records, omissionReason: b.omissionReason,
+    ...(Array.isArray(b.tripChanges) ? { tripChanges: b.tripChanges } : {}),
     ...(Array.isArray(b.ghostConflicts) ? { ghostConflicts: b.ghostConflicts } : {}) };
 }
 

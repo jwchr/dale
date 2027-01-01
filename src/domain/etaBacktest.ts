@@ -207,13 +207,13 @@ function betterMedian<T>(a: T, left: MedianScores, b: T, right: MedianScores): T
 }
 
 export const NJT_HORIZONS = [5, 10, 15, 20, 30] as const;
-type EstimateKind = 'arrival' | 'departure';
-type EstimateAbstention = 'passed-first' | 'skipped-over' | 'none';
+export type EstimateKind = 'arrival' | 'departure';
+export type EstimateAbstention = 'passed-first' | 'skipped-over' | 'none';
 export type EstimateOutcome = EstimateAbstention | {
   kind: EstimateKind; milliseconds: number; error: PredictionError; scheduleError: PredictionError;
 };
 
-export function compareEstimate(event: ArrivalEvent, estimate: { at: number; kind: EstimateKind }, scheduledAt: number,
+export function compareEstimate(event: Pick<ArrivalEvent, 'arrivedAt'>, estimate: { at: number; kind: EstimateKind }, scheduledAt: number,
   notBefore?: number, notAfter?: number): EstimateOutcome {
   const { arrivedAt } = event;
   const milliseconds = arrivedAt - estimate.at;

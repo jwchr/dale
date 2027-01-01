@@ -285,7 +285,8 @@ interface GhostJobInputs {
 export class TransitTrouble {
   /** The last schedule comparison, because every batch after a switch asks the same question. */
   private compared?: { ds: Dataset; date: string; ghostContext?: string; ghostFeedVersion?: string; others: ReturnType<typeof otherGhostRuns> };
-  private archive: TroubleArchive;
+  /** One timetable in memory for every job that reads the saves. */
+  readonly archive: TroubleArchive;
   private originals: GhostOriginals;
   private oldStep = false;
   private oldAllowance?: GhostAllowance;
@@ -499,7 +500,7 @@ export class TransitTrouble {
     state.workRows = 0;
   }
 
-  private hasUnarchived(start: number, end: number) {
+  hasUnarchived(start: number, end: number) {
     return !!this.storage.sql.exec('SELECT 1 FROM dale_history_batches WHERE attempt>=? AND attempt<=? AND archive_receipt IS NULL LIMIT 1',
       start, end).toArray().length;
   }

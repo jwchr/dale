@@ -7,6 +7,7 @@ import { packRawAnswers, rawPackName, RAW_PACK_QUARTER_MS } from '../../src/doma
 import { createTrainLatenessState, finishTrainDay, foldTrainUpdates, trainLatenessWindow } from '../../src/domain/trainLateness';
 import { DATABASE_HEADROOM_BYTES } from '../../worker/arrival-confidence';
 import { A_LIMIT, B_LIMIT, CORRIDOR_RESERVE, HistoryArchive, type HistoryBucket } from '../../worker/history-archive';
+import { EstimateScore } from '../../worker/estimate-score';
 import { HistoryJournal, type HistoryStorage } from '../../worker/history-journal';
 import { createFeedClass } from '../../worker/service';
 import { decodeTrainLatenessFeed } from '../../worker/train-lateness-feed';
@@ -640,11 +641,13 @@ describe('nightly train lateness', () => {
     const h = harness();
     let now = morning;
     const runs: string[] = [];
-    let done = false, trains = true;
+    let done = false, trains = true, estimates = false;
     vi.spyOn(TransitTrouble.prototype, 'newestDayDone').mockImplementation(() => done);
     vi.spyOn(TransitTrouble.prototype, 'step').mockImplementation(async () => { runs.push('bus'); return false; });
     vi.spyOn(TrainLateness.prototype, 'hasWork').mockImplementation(() => trains);
     vi.spyOn(TrainLateness.prototype, 'step').mockImplementation(async () => { runs.push('train'); });
+    vi.spyOn(EstimateScore.prototype, 'hasWork').mockImplementation(() => estimates);
+    vi.spyOn(EstimateScore.prototype, 'step').mockImplementation(async () => { runs.push('estimates'); });
     const net: typeof fetch = async url => String(url).endsWith('authenticateUser')
       ? Response.json({ Authenticated: 'True', UserToken: SECRET }) : new Response(answer(now).raw.buffer);
     const actor = new (createFeedClass(h.ds, net, () => now))({ storage: h.storage, blockConcurrencyWhile: async fn => fn() }, {
@@ -660,17 +663,24 @@ describe('nightly train lateness', () => {
     };
     await actor.fetch(new Request('https://worker.invalid/v1/collection'));
     await wake('bus');
+    estimates = true;
+    await wake('bus');
     done = true;
     await wake('train');
     trains = false;
+    await wake('estimates');
+    estimates = false;
     await wake('bus');
-    done = false; trains = true;
+    done = false; trains = true; estimates = true;
     now = Date.parse('2026-12-02T11:59:00-05:00');
     await wake('bus');
     now = Date.parse('2026-12-02T12:00:00-05:00');
     await wake('train');
     await wake('bus');
     await wake('train');
+    // The score never starts while the newest bus day is unfinished, however late it gets.
+    trains = false;
+    await wake('bus');
   });
 
   it.each([[true, 3_000, 4], [true, 9_000, 3], [false, 3_000, 1]] as const)(
@@ -680,6 +690,7 @@ describe('nightly train lateness', () => {
       const lefts: number[] = [];
       vi.spyOn(TransitTrouble.prototype, 'newestDayDone').mockReturnValue(true);
       vi.spyOn(TrainLateness.prototype, 'hasWork').mockReturnValue(false);
+      vi.spyOn(EstimateScore.prototype, 'hasWork').mockReturnValue(false);
       vi.spyOn(TransitTrouble.prototype, 'step').mockImplementation(async (_, left) => { ran++; lefts.push(left); now += took; return moves; });
       const net: typeof fetch = async url => String(url).endsWith('authenticateUser')
         ? Response.json({ Authenticated: 'True', UserToken: SECRET }) : new Response(answer(now).raw.buffer);
