@@ -28,8 +28,8 @@ estimate from GPS and is marked as one, like every other GPS arrival. It never s
 3. **Entrance:** the first report inside the building's outline. With a report outside it in the 3 minutes before, the time is halfway
    between the two and both are kept as bounds. Without one, it is the report's own time.
 4. **Silent on the ramp:** the last report is on the ramps and none follows for 3 minutes. The time is that report plus 17 seconds (half
-   a usual wait between reports). It counts only when Dale did hear other buses in the first 90 seconds and after the 3 minutes, so a feed that
-   stopped is never read as buses arriving. A report that does come later from the ramps or the road starts the wait again.
+   a usual wait between reports). It counts only when Dale kept hearing other buses the whole time, with no stretch over 90 seconds without
+   a new report from that last one through the end of the 3 minutes, so a feed that stopped is never read as buses arriving. A report that does come later from the ramps or the road starts the wait again.
 5. The first bus of a trip to arrive counts, once. A real report at the last stop (the rule of today) no longer matters when rule 3 has
    counted the trip, since it comes later.
 6. The "drop off" stop just before the last one is not given a time by this rule.
@@ -58,8 +58,9 @@ No extra NJ Transit request, no new database table, nothing new stored about a r
 430 to 490 a weekday for these lines.
 
 ## Way back
-The rule sits behind one constant. Off, the last stop counts as it does today; entries under `t` are left out of answers by their letter and
-need not be deleted.
+The rule sits behind one constant. Off, the last stop counts as it does today, and entries under `t` are left out of answers by their letter
+at once. The history keeps one entry per stop and day, so a `t` may have replaced a rare GPS arrival at the gate itself. Those come back by
+running the same archive backfill (step 4) with the rule off; the originals are never touched.
 
 ## Limits
 - Three weekdays, one of them New Year's Eve. Weekends and the new timetable are checked in step 3.
