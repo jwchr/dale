@@ -55,6 +55,26 @@ it('counts a stop once per bus even if the schedule lists the same stop twice', 
   expect(report.atStop.allRoutes[5]).toMatchObject({ scored: 0, abstained: { none: 6 } });
 });
 
+it('counts the same stops for a bus whether or not the day was saved and picked up again', () => {
+  const serviceDate = descriptor.startDate, route = '165T', tripInstanceId = `synthetic-changed-stops@${serviceDate}`;
+  // The second bus passes only three stops of the trip. One of them comes up again under another stop's ID.
+  const passes: [tag: string, index: number, stopId: string][] = [...[0, 1, 2, 3, 4, 5].map(i => ['bus1', i, `stop-${i}`] as [string, number, string]),
+    ['bus2', 0, 'stop-0'], ['bus2', 0, 'other-0'], ['bus2', 0, 'other-1'], ['bus2', 1, 'stop-1'], ['bus2', 2, 'stop-2']];
+  const counts = (saveAfter: number) => {
+    let replay = new EstimateReplay();
+    passes.forEach(([tag, stopIndex, stopId], i) => {
+      const arrivedAt = NOW + i * 60_000;
+      replay.pass({ key: { route, direction: 0, stopId, schedMinute: 448, dayType: 'weekday' }, serviceDate, arrivedAt, delaySeconds: 0, how: 'at-stop' },
+        { tripInstanceId, stopId, stopIndex, observedAt: arrivedAt }, arrivedAt, serviceDate, tag);
+      if (i === saveAfter) replay = EstimateReplay.restore(JSON.parse(JSON.stringify(replay.save(serviceDate))));
+    });
+    replay.closeDates('99999999', new Map());
+    return replay.dayCounts(serviceDate);
+  };
+  expect(counts(-1)).toMatchObject({ trips: 0, ofTrips: 1 });
+  for (let i = 0; i < passes.length; i++) expect(counts(i)).toEqual(counts(-1));
+});
+
 it('scores a kept estimate and accounts for withdrawals, malformed rows and extra bus reports', () => {
   const replay = new EstimateReplay();
   const coveredDate = descriptor.startDate;

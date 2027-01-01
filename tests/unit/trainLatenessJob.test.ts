@@ -651,7 +651,7 @@ describe('nightly train lateness', () => {
     const net: typeof fetch = async url => String(url).endsWith('authenticateUser')
       ? Response.json({ Authenticated: 'True', UserToken: SECRET }) : new Response(answer(now).raw.buffer);
     const actor = new (createFeedClass(h.ds, net, () => now))({ storage: h.storage, blockConcurrencyWhile: async fn => fn() }, {
-      HISTORY_COLLECTION: 'enabled', HISTORY_ARCHIVE: h.bucket, TRANSIT_TROUBLE: 'on',
+      HISTORY_COLLECTION: 'enabled', HISTORY_ARCHIVE: h.bucket, TRANSIT_TROUBLE: 'on', EARLIER_BUSES: 'public',
       NJT_API_USERNAME: SECRET, NJT_API_PASSWORD: SECRET,
     } as never);
     const wake = async (job: string) => {
