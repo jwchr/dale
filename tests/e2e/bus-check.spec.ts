@@ -420,8 +420,10 @@ for (const lang of ['en', 'es'] as const) test(`past trips for a bus boarded whe
   await setup(page, lang, { fromStopId: '1', now: Date.parse('2026-11-04T06:50:00-05:00'), onConfidence: url => asked.push(new URL(url).searchParams) });
   const isDestination = (q: URLSearchParams) => q.get('stop') === '3' && q.get('sched') === '07:40';
   await expect.poll(() => asked.some(isDestination)).toBe(true);
-  // The Dashboard asks for boarding-stop ranges before Bus Check opens.
-  expect(asked.every(q => isDestination(q) || (q.get('stop') === '1' && ['07:00', '24:10'].includes(q.get('sched') ?? '')))).toBe(true);
+  // The Dashboard asks for boarding-stop ranges before Bus Check opens, and for each listed bus's usual arrival at Port Authority
+  // (Jeff, Jan 1, 2027), which for the 7:00 bus is the same question as Bus Check's own.
+  const usualArrival = (q: URLSearchParams) => q.get('stop') === '3' && q.get('sched') === '25:00';
+  expect(asked.every(q => isDestination(q) || usualArrival(q) || (q.get('stop') === '1' && ['07:00', '24:10'].includes(q.get('sched') ?? '')))).toBe(true);
   const note = lang === 'en' ? `At ${c.name}, where you get off.` : `En ${c.name}, donde se baja.`;
   await expect(page.locator('.bus-check-hist').getByText(note)).toBeVisible();
 });
