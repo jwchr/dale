@@ -106,7 +106,8 @@ export function NyNowCard({ option, fastest, home, town, stop, color, open, onTo
           : mixed && !liveBoarding && <small className="ny-clock-source">{s.scheduledTime}</small>}</span></div>
       {arrival === undefined ? <p className="ny-unknown">{s.arrivalUnknown}</p>
         : <div className="ny-step"><ClockTiles at={arrival} text={clock(arrival)} /><span>{s.arrives(gwb ? t.commuteGwb : t.commutePabt)}{dayTag(arrival)}
-          {mixed && !liveArrival && <small className="ny-clock-source">{s.scheduledTime}</small>}</span></div>}
+          {option.arrivalEstimated ? <small className="ny-clock-source">{t.estimatedWord}</small>
+            : mixed && !liveArrival && <small className="ny-clock-source">{s.scheduledTime}</small>}</span></div>}
       {road === undefined && <p className="ny-unknown">{s.travelUnknown}</p>}
       {arrival !== undefined && <p className="ny-total">{leaveBy === undefined ? s.byBus(s.minutes(shownMinutes(boarding, arrival)))
         : s.total(s.minutes(shownMinutes(leaveBy, arrival)), s.minutes(shownMinutes(boarding, arrival)))}</p>}

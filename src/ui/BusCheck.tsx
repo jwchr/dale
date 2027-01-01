@@ -148,9 +148,12 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
   else if (evidence?.kind === 'boarding-skipped') { big = scheduled; sub = s.skipped; }
   else if (evidence?.kind === 'destination-skipped') { big = scheduled; sub = s.destinationSkipped; }
   else if (lockedPassed === 'gps') { big = scheduled; sub = s.passedGps; }
-  else if (lockedPassed || evidence?.kind === 'passed') { big = scheduled; sub = s.passed; }
+  else if (lockedPassed) { big = scheduled; sub = s.passed; }
+  // Only its predicted time has gone by: NJ Transit has not said the bus passed (Jan 1, 2027).
+  else if (evidence?.kind === 'passed') { big = scheduled; sub = s.timePassed; }
   else {
-    big = boarding ? s.away(Math.max(0, Math.round((boarding.at - now) / 60_000))) : scheduled;
+    // Whole minutes left, counted down as the home screen does: at 1:31 to go this read "2 min away" beside its "In 1 minute".
+    big = boarding ? s.away(Math.max(0, Math.floor((boarding.at - now) / 60_000))) : scheduled;
     sub = boarding ? s.late(minutesLate(boarding.at, dep.departs)) : alive ? s.coming : undefined;
   }
   if (live && live.state === 'available' && !over) {

@@ -61,6 +61,8 @@ export const FIX_MAX_AGE_MS = DEFAULT_TIMING.staleAfterMs;
 export const FIX_MAX_ACCURACY_M = 150;
 /** A fix this close to a stop counts as reaching it (and must itself be at least this precise). */
 export const AT_STOP_M = 80;
+/** A bus this near its first stop, in scheduled driving time, before its time is waiting there, not running ahead. */
+export const FIRST_STOP_WAIT_MS = 2 * 60_000;
 /** A tap says where the bus was then; after this long it no longer says anything about now. */
 export const TAP_MAX_AGE_MS = 20 * 60_000;
 const OFF_ROUTE_M = 400;
@@ -158,7 +160,13 @@ export function tripProgress(input: ProgressInput): TripProgress {
     // nothing: the strip only marks stops reached from taps or GPS.
     return { position: Math.max(boardIndex, reachedIndex, timetablePosition(times, now)), projected: false, basis: 'timetable', reachedIndex, alight: { scheduled: scheduledAlight } };
   }
-  const delayMs = best.at - scheduledAt(times, best.position);
+  // A bus waiting at its first stop before its time is not running ahead: it leaves on time. Boarded at the terminal seven minutes
+  // before departure, the ride screen read "7 min ahead" and showed the rider's stop seven minutes early (Jan 1, 2027). Waiting
+  // means within two minutes' scheduled driving of that stop (a big terminal, a layover beside it); a bus really out on its
+  // first leg before its time keeps its lead.
+  const sinceTimetable = best.at - scheduledAt(times, best.position);
+  const waiting = sinceTimetable < 0 && best.at < times[0]! && best.position < 0.5 && scheduledAt(times, best.position) - times[0]! <= FIRST_STOP_WAIT_MS;
+  const delayMs = waiting ? 0 : sinceTimetable;
   // Never behind a stop already confirmed: an older tap still in use after a newer GPS stop expired
   // gives the delay, but the bus stays at or past that later stop (Neon Nov26 h, C1-5).
   const anchor = Math.max(best.position, reachedIndex);

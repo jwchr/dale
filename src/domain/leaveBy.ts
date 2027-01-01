@@ -1,8 +1,12 @@
 // Leave-by countdown, arrive-by planning and the earliest-arrival pick (issue #54). Everything here is
-// worked out from scheduled times and the rider's own walking time and spare minutes: no live data,
-// no background reminder. A bus the rider cannot walk to in time is never the one they are told to catch.
+// worked out from the bus's time at the stop and the rider's own walking time and spare minutes: no
+// background reminder. A bus the rider cannot walk to in time is never the one they are told to catch.
+// The bus's time is NJ Transit's own live time when the caller has one (`boardsAt`), as the row beside the
+// card shows it, else the timetable's. Until Jan 1, 2027 it was always the timetable's: a bus running four
+// minutes early still read "Leave in 1 min" while its row said "Can't walk there in time".
 import { zonedWallTime, addDays, localYmd, parseYmd } from './time';
 import type { Departure } from './types';
+import type { DepartureEvidence } from './liveDepartures';
 
 /** Per saved commute and direction: minutes to walk to the stop, spare minutes, and an optional arrive-by time. */
 export interface LeavePlan {
@@ -38,27 +42,47 @@ export interface LeaveOption {
   dep: Departure;
   /** Scheduled arrival where the rider gets off; undefined when the trip lists no time there. */
   arrives?: { at: number; estimated: boolean };
+  /** NJ Transit's live time for this bus at the rider's stop, when it gives one. */
+  boardsAt?: number;
+}
+/** When the bus leaves the rider's stop: the live time when there is one, else the timetable's. */
+export const boards = (o: LeaveOption) => o.boardsAt ?? o.dep.departs;
+
+/** The buses leave-by may count down to, each with the time its row shows. `late` are buses past their timetable time: one counts only
+ *  while NJ Transit still gives it a time at the rider's stop. A bus NJ Transit cancelled, says has passed, or that skips the rider's stop
+ *  or destination, is never one. A late bus with no live arrival time is taken to stay as late as it is at the rider's stop. */
+export function catchable(ahead: readonly LeaveOption[], late: readonly LeaveOption[], evidence: (d: Departure) => DepartureEvidence | undefined): LeaveOption[] {
+  const one = (o: LeaveOption, past: boolean): LeaveOption[] => {
+    const live = evidence(o.dep), boardsAt = live?.boarding?.at;
+    if (live && (live.kind === 'cancelled' || live.kind === 'passed' || live.kind === 'boarding-skipped' || live.kind === 'destination-skipped')) return [];
+    if (!live || boardsAt === undefined) return past ? [] : [o];
+    const by = boardsAt - o.dep.departs;
+    const arrives = live.arrival ? { at: live.arrival.at, estimated: false } : o.arrives && by > 60_000 ? { at: o.arrives.at + by, estimated: true } : o.arrives;
+    return [{ dep: o.dep, ...(arrives && { arrives }), boardsAt }];
+  };
+  return [...late.flatMap(o => one(o, true)), ...ahead.flatMap(o => one(o, false))];
 }
 
 /** Whether the rider can still walk to the stop before this bus leaves (spare minutes not counted). */
-export const canWalkTo = (o: LeaveOption, now: number, plan: LeavePlan) => o.dep.departs - plan.walkMin * 60_000 >= now;
+export const canWalkTo = (o: LeaveOption, now: number, plan: LeavePlan) => boards(o) - plan.walkMin * 60_000 >= now;
 
 export type LeaveAdvice =
   /** Leave in `minutes` (rounded down) to catch `dep` with the full spare time. */
-  | { kind: 'leave_in'; dep: Departure; leaveAt: number; minutes: number }
+  | { kind: 'leave_in'; dep: Departure; leaveAt: number; minutes: number; boardsAt?: number }
   /** Walking still makes `dep`, but only `spareMin` of the spare minutes are left. */
-  | { kind: 'leave_now'; dep: Departure; spareMin: number }
+  | { kind: 'leave_now'; dep: Departure; spareMin: number; boardsAt?: number }
   /** No listed bus can be reached on foot in time. */
   | { kind: 'none' };
 
 /** When to leave for the first listed bus the rider can still walk to. `options` are in departure order. */
 export function leaveAdvice(options: readonly LeaveOption[], now: number, plan: LeavePlan): LeaveAdvice {
-  const target = options.find((o) => canWalkTo(o, now, plan));
+  // The first bus that can still be reached; a live time can put a later trip ahead of an earlier one.
+  const target = options.filter((o) => canWalkTo(o, now, plan)).reduce<LeaveOption | undefined>((first, o) => !first || boards(o) < boards(first) ? o : first, undefined);
   if (!target) return { kind: 'none' };
-  const latestWalk = target.dep.departs - plan.walkMin * 60_000;
+  const latestWalk = boards(target) - plan.walkMin * 60_000, live = target.boardsAt === undefined ? {} : { boardsAt: target.boardsAt };
   const leaveAt = latestWalk - plan.cushionMin * 60_000;
-  if (leaveAt >= now) return { kind: 'leave_in', dep: target.dep, leaveAt, minutes: Math.floor((leaveAt - now) / 60_000) };
-  return { kind: 'leave_now', dep: target.dep, spareMin: Math.floor((latestWalk - now) / 60_000) };
+  if (leaveAt >= now) return { kind: 'leave_in', dep: target.dep, leaveAt, minutes: Math.floor((leaveAt - now) / 60_000), ...live };
+  return { kind: 'leave_now', dep: target.dep, spareMin: Math.floor((latestWalk - now) / 60_000), ...live };
 }
 
 /** The next time the clock reads `arriveBy`: today, or tomorrow if it has passed. On fall-back night a time in the
@@ -90,11 +114,11 @@ export type ArriveByPick =
  * before leaving) while scheduled to arrive by `deadline`; ties go to the earlier arrival.
  */
 export function arriveByPick(options: readonly LeaveOption[], now: number, plan: LeavePlan, deadline: number): ArriveByPick {
-  const reachable = options.filter((o) => canWalkTo(o, now, plan) && o.dep.departs < deadline);
+  const reachable = options.filter((o) => canWalkTo(o, now, plan) && boards(o) < deadline);
   const inTime = reachable.filter((o): o is LeaveOption & { arrives: { at: number; estimated: boolean } } => !!o.arrives && o.arrives.at <= deadline);
   if (!inTime.length) return reachable.some((o) => !o.arrives) ? { kind: 'unknown', deadline } : { kind: 'none_in_time', deadline };
-  const option = inTime.reduce((best, o) => (o.dep.departs > best.dep.departs || (o.dep.departs === best.dep.departs && o.arrives.at < best.arrives.at) ? o : best));
-  const leaveAt = option.dep.departs - (plan.walkMin + plan.cushionMin) * 60_000;
+  const option = inTime.reduce((best, o) => (boards(o) > boards(best) || (boards(o) === boards(best) && o.arrives.at < best.arrives.at) ? o : best));
+  const leaveAt = boards(option) - (plan.walkMin + plan.cushionMin) * 60_000;
   return { kind: 'pick', option, leaveAt, leaveNow: leaveAt < now, deadline };
 }
 

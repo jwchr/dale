@@ -14,10 +14,13 @@ export const stopPoint = (stop: { lat?: number; lon?: number } | undefined): Roa
   return lat !== undefined && Math.abs(lat) <= 90 && lon !== undefined && Math.abs(lon) <= 180 ? { lat, lon } : undefined;
 };
 
-export function chaseStops({ ds, pattern, times, from, skipped, toStopId, predictionFor, reporting, now }: {
+export function chaseStops({ ds, pattern, times, from, skipped, toStopId, predictionFor, elapsed, reporting, now }: {
   ds: Dataset; pattern: Pattern; times: readonly { stopId: string; at: number }[];
   from: number; skipped: ReadonlySet<number>; toStopId?: string;
   predictionFor: (index: number) => { at: number; observedAt: number } | undefined;
+  /** NJ Transit's newest time for the bus at this stop has just passed: the bus is due there or gone, so its later timetable time is not
+   *  shown as if it were still that far off (a bus running early was given minutes it did not have). */
+  elapsed?: (index: number) => boolean;
   reporting: boolean; now: number;
 }): { rows: ChaseStop[]; complete: boolean } {
   const { stops } = byId(ds);
@@ -33,7 +36,7 @@ export function chaseStops({ ds, pattern, times, from, skipped, toStopId, predic
     }
     const prediction = predictionFor(index);
     const bus = prediction ? { at: prediction.at, source: 'live' as const }
-      : Number.isFinite(at) && at > now ? { at, source: 'schedule' as const } : undefined;
+      : !elapsed?.(index) && Number.isFinite(at) && at > now ? { at, source: 'schedule' as const } : undefined;
     return [{ index, stopId, point: stopPoint(stops.get(stopId)), bus, predictionAt: prediction?.observedAt }];
   });
   return { rows, complete: reporting && rows.every(row => row.point !== undefined) };
