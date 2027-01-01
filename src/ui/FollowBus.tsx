@@ -100,15 +100,18 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
   const predictions = snapshot?.updates.state === 'ok' && !snapshot.cancelledAt && now - snapshot.receivedAt <= LIVE_MAX_AGE_MS
     && !['cancelled', 'needs_confirmation'].includes(lock.status) && live?.state !== 'ambiguous' ? snapshot.predictions : [];
   // One rule for a stop's accepted live prediction, shared by the map note and the list below.
-  const predictionFor = (index: number) => predictions.filter(p => p.stopIndex === index && p.observedAt <= now
-    && now - p.observedAt <= LIVE_MAX_AGE_MS && p.at >= now && !snapshot?.skippedStops.includes(index))
+  const accepted = (index: number, coming: boolean) => predictions.filter(p => p.stopIndex === index && p.observedAt <= now
+    && now - p.observedAt <= LIVE_MAX_AGE_MS && (!coming || p.at >= now) && !snapshot?.skippedStops.includes(index))
     .sort((a, b) => b.observedAt - a.observedAt || Number(b.kind === 'departure') - Number(a.kind === 'departure'))[0];
+  const predictionFor = (index: number) => accepted(index, true);
+  // No time still to come, but one that has passed: the bus is due there, whatever the timetable says.
+  const elapsed = (index: number) => !predictionFor(index) && !!accepted(index, false);
   const skipped = new Set([...(session.stopChanges?.indices ?? []), ...(snapshot?.skippedStops ?? [])]);
   const next = times.map((time, index) => ({ ...time, index })).filter(({ index }) => index > from && !skipped.has(index));
   const gpsAge = lock.last ? now - lock.last.observedAt : Infinity;
   const reporting = lock.status === 'tracked' && gpsAge <= LIVE_MAX_AGE_MS
     && live?.state !== 'ambiguous' && live?.state !== 'missing' && live?.state !== 'unreachable' && !snapshot?.cancelledAt;
-  const stops = chaseStops({ ds, pattern: dep.pattern, times, from, skipped, toStopId, predictionFor, reporting, now });
+  const stops = chaseStops({ ds, pattern: dep.pattern, times, from, skipped, toStopId, predictionFor, elapsed, reporting, now });
   const eligibleStops = new Map(stops.rows.map(stop => [stop.index, stop]));
   const canChase = lock.status !== 'cancelled' && eligibleStops.size > 0;
 

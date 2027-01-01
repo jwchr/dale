@@ -36,6 +36,13 @@ it('uses live ETAs first and keeps past or current timetable entries unknown', (
   expect(chaseStops(defaults).rows[0]!.bus).toBeUndefined();
 });
 
+it('gives no timetable time for a stop where NJ Transit\'s own time for the bus has just passed (Jan 1, 2027)', () => {
+  // An early bus: its predicted time at the last stop is gone, and the timetable has it there a minute from now. It is due, not a minute off.
+  const list = chaseStops({ ...defaults, elapsed: index => index === 3 });
+  expect(list.rows.map(s => s.bus)).toEqual([undefined, undefined, undefined]);
+  expect(chaseStops(defaults).rows[2]!.bus).toEqual({ at: now + 60_000, source: 'schedule' });
+});
+
 it('keeps unlocated calls in the list but never calls a partial or unreported list complete', () => {
   expect(chaseStops(defaults).complete).toBe(true);
   expect(chaseStops({ ...defaults, reporting: false }).complete).toBe(false);
