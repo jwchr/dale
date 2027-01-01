@@ -207,6 +207,8 @@ export function nyNowRestStops(all: readonly NyNowDeparture[], first: readonly N
 export type NyNowOption = NyNowDeparture & {
   boarding: number; arrival?: number; leaveBy?: number; total?: number;
   road?: RoadTime; evidence?: DepartureEvidence; liveBoarding: boolean; liveArrival: boolean;
+  /** The arrival is the timetable's plus how late NJ Transit has the bus at the stop: Dale's estimate, never shown as the timetable's. */
+  arrivalEstimated?: boolean;
   predictionAt?: number;
 };
 type Evidence = (candidate: NyNowDeparture) => DepartureEvidence | undefined;
@@ -234,7 +236,11 @@ export function nyNowOptions(candidates: readonly NyNowDeparture[], window: NyNo
     const leaveBy = road ? boarding - road.driveMin * MINUTE - PARK_AND_WALK : undefined;
     if ((leaveBy ?? boarding) < window.start || boarding > window.end) continue;
 
-    let arrival = liveArrival?.at ?? candidate.scheduledArrival;
+    // NJ Transit timed the bus at the stop but not at the terminal: it gets there about that much later than the timetable says, not at
+    // its timetable time, which made a late bus look fastest and kept it under an arrive-by it would miss (Jan 1, 2027). Lateness
+    // carries: on December 2026 weekdays the 165 ran a middle 8 minutes late at its last New Jersey stop and 10 at Port Authority.
+    const lateBy = liveBoarding && !liveArrival ? Math.max(0, liveBoarding.at - candidate.dep.departs) : 0;
+    let arrival = liveArrival?.at ?? (candidate.scheduledArrival === undefined ? undefined : candidate.scheduledArrival + lateBy);
     if (arrival !== undefined && arrival <= boarding) {
       if (liveArrival && !liveBoarding) continue;
       arrival = undefined;
@@ -245,6 +251,7 @@ export function nyNowOptions(candidates: readonly NyNowDeparture[], window: NyNo
     const predictionAt = observed.length ? Math.min(...observed) : undefined;
     const option: NyNowOption = { ...candidate, boarding, arrival, leaveBy, road, evidence: e,
       liveBoarding: Boolean(liveBoarding), liveArrival: Boolean(liveArrival && arrival !== undefined),
+      ...(lateBy > 0 && arrival !== undefined && { arrivalEstimated: true }),
       predictionAt: arrival === undefined ? liveBoarding?.observedAt : predictionAt,
       total: arrival !== undefined && leaveBy !== undefined ? arrival - leaveBy : undefined };
     const previous = byTrip.get(id);

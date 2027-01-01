@@ -98,9 +98,9 @@ for (const lang of ['en', 'es'] as const) test(`bus check shows Dale's labeled e
   await expect(estimate).toHaveCount(0);
   await advanceGps(page, state, 0.8);
   // Traveling 0.4 of the segment in 5 minutes leaves 0.2, or 2:30 at that pace.
-  // The last fix is 7:24:48 AM, so Dale should display an arrival of 7:27 AM.
-  await expect(estimate).toHaveText(en ? "Dale!'s estimate: about 2 min (7:27 AM), from its speed over the last 5 min"
-    : 'Estimación de Dale!: unos 2 min (7:27 a. m.), según su velocidad en los últimos 5 min');
+  // The last fix is stamped 7:24:48 AM and its place is 20 seconds older than its stamp, so 2:30 on from 7:24:28 is 7:26:58: 7:26 AM.
+  await expect(estimate).toHaveText(en ? "Dale!'s estimate: about 2 min (7:26 AM), from its speed over the last 5 min"
+    : 'Estimación de Dale!: unos 2 min (7:26 a. m.), según su velocidad en los últimos 5 min');
   await expect(hero.locator('.bus-check-note')).toHaveText([prediction, en ? /^Dale!'s estimate:/ : /^Estimación de Dale!:/]);
   await expect(hero.locator('.bus-check-big')).toHaveText(en ? '4 min away' : 'A 4 min');
   await expect(hero.getByRole('status')).not.toContainText(en ? "Dale!'s estimate" : 'Estimación de Dale!');
@@ -147,7 +147,7 @@ test("CodeRabbit #558: Dale's estimate goes away once GPS puts the bus past the 
   await expect(tiles.last()).toContainText(/^\d+ mph/);
 });
 
-test("Dale's estimate goes away once NJ Transit says the bus passed the stop, even with fresh GPS short of it", async ({ page }) => {
+test("Dale's estimate goes away once NJ Transit's time for the stop has passed, even with fresh GPS short of it", async ({ page }) => {
   const state = await setup(page, 'en'), check = page.locator('.bus-check');
   const estimate = check.getByText(/^Dale!'s estimate:/);
   await expect(check.locator('.bus-check-miles')).toBeVisible();
@@ -280,7 +280,7 @@ test('a bus NJ Transit says already passed the stop never shows as alive, even w
   await expect(estimate).toBeVisible();
   state.departIn = -60_000;
   await advanceGps(page, state, 0.88);
-  await expect(hero.locator('.bus-check-sub')).toHaveText(/already passed your stop/);
+  await expect(hero.locator('.bus-check-sub')).toHaveText('NJ Transit’s time for this bus at your stop has passed');
   await expect(estimate).toHaveCount(0);
   await expect(hero).toHaveAttribute('data-alive', 'false');
   await expect(check.locator('.bus-check-speed')).toHaveCount(0);
