@@ -11,7 +11,6 @@ const packet = (vehicles: FleetVehicle[], sourceAt = Math.max(AT, ...vehicles.ma
   ({ v: 1, source: 'NJ Transit', sourceAt, receivedAt: sourceAt, vehicles });
 const previous = packet([FIRST]), newest = packet([SECOND]);
 
-/** How far on from SECOND after `ms`, in reports' worth of its 20-second step. */
 const north = (lat: number, at: number): FleetVehicle => ({ ...FIRST, lat, at });
 
 it('starts from the position already drawn, including when it is an estimate, and works the new report in', () => {
@@ -362,4 +361,11 @@ it('turns a bus with a corner within seconds of its report, and has it on its ne
   const seconds = watch([[0, 0], [250, 0], [500, 0], [500, 250], [500, 500]]), turned = seconds.filter(s => s.t >= 90);
   expect(Math.max(...faces(turned.filter(({ t }) => t >= 93), 90))).toBeLessThan(1);
   for (const s of turned.filter(({ t }) => t >= 105)) expect(Math.abs(s.north - 500)).toBeLessThan(1);
+});
+
+it('draws a bus 20 seconds past the place in its report, and a light rail car right at it', () => {
+  const pair = (kind: 'bus' | 'lightrail') => [{ ...FIRST, kind }, { ...FIRST, kind, lat: FIRST.lat + 0.002, at: AT + 20_000 }] as const;
+  const drawn = (kind: 'bus' | 'lightrail') => { const [a, b] = pair(kind); return fleetMotion(startFleetMotion(packet([a]), packet([b]), b.at), b.at)[0]!.lat; };
+  expect(drawn('bus')).toBeCloseTo(FIRST.lat + 0.004, 6);
+  expect(drawn('lightrail')).toBeCloseTo(FIRST.lat + 0.002, 6);
 });

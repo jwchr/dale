@@ -1,5 +1,5 @@
 import { average, joinWay, wayBearing, wayOn, waySpot, type Way } from './busWay';
-import { AVERAGE_MS, drivenMs, openShare, type Closing } from './deadReckon';
+import { AVERAGE_MS, drivenMs, openShare, PLACE_AGE_MS, type Closing } from './deadReckon';
 import { distanceM } from './direction';
 import { FLEET_LIMIT_MS, fleetLimitMs, readAnyFleet, type FleetKind, type FleetPacket2, type FleetVehicle2 } from './fleet';
 import { bearingBetween } from './mapTilt';
@@ -80,7 +80,8 @@ function advance(track: Track | undefined, fix: FleetVehicle2, now: number, { pr
   if (track && fix.at <= track.fix.at) return track;
   if (fix.kind === 'train') return alongRail(track?.way ? undefined : track, fix, now, prior, from);
   const before = track?.way ?? (prior && prior.at < fix.at ? wayOn(undefined, prior, prior.at, prior.route) : undefined);
-  const next = wayOn(before, fix, fix.at, fix.route, roads), way = from && isFreshFleetFix(from.at, now, from.kind) ? joinWay(next, from, now) : { ...next, ahead: undefined, aside: undefined };
+  // Light rail comes from another of NJ Transit's feeds, whose times were not measured, so it is taken at its word.
+  const next = { ...wayOn(before, fix, fix.at, fix.route, roads), placeAge: fix.kind === 'bus' ? PLACE_AGE_MS : 0 }, way = from && isFreshFleetFix(from.at, now, from.kind) ? joinWay(next, from, now) : { ...next, ahead: undefined, aside: undefined };
   return { fix, way, ...(way.line && { metersPerMs: way.metersPerMs }) };
 }
 
