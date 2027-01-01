@@ -51,7 +51,10 @@ describe('usual range', () => {
     const history = answer([-12, 2, 2, 2, 5, 5, 5, 5, 8, 8, 28]);
     expect(usualRange(history)).toEqual({ fromMinute: 2, toMinute: 9, days: 11, first: '2026-11-01', last: '2026-11-11' });
     expect(usualRange(answer([-3, -3, -3, -3, -3]))).toMatchObject({ fromMinute: -3, toMinute: -2, days: 5 });
-    expect(usualRange(answer([1, 2, 3, 4, 5, 6, 7, 8, 9, 11]))).toMatchObject({ fromMinute: 1, toMinute: 10, days: 10 });
+    // One day in ten is left out at each end, the same number at both: at 10 days the earliest and the latest, at 20 two of each.
+    expect(usualRange(answer([1, 2, 3, 4, 5, 6, 7, 8, 9, 11]))).toMatchObject({ fromMinute: 2, toMinute: 10, days: 10 });
+    expect(usualRange(answer([-9, -5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 9]))).toMatchObject({ fromMinute: 0, toMinute: 1, days: 20 });
+    expect(usualRange(answer([-9, 1, 2, 3, 4, 5, 6, 7, 9]))).toMatchObject({ fromMinute: -9, toMinute: 10, days: 9 });
   });
 
   it('hides insufficient, empty and zero-count histories', () => {
