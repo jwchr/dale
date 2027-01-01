@@ -209,7 +209,7 @@ const healthy = () => ({
         classBReserved32Days: 3_014, rawClassBLimit32Days: 8_850 } },
     arrivalConfidence: { reason: 'ready', bytes: 134, byteLimit: 400, refusedRowLimit: 0, possibleGaps: 1, failures: 0 },
     transitTrouble: { reason: 'ready', coverage: { polls: 2787, predictionOmissions: 0, status: 'complete', archiveGaps: 0 } },
-    trainLateness: { countedDays: 29 } });
+    trainLateness: { countedDays: 30 } });
 it('says when a limit is nearly used up or has already dropped something', () => {
   expect(limitProblems(healthy(), NOW)).toEqual([]);
   const with_ = (change: (h: ReturnType<typeof healthy>) => void) => { const h = healthy(); change(h); return limitProblems(h, NOW); };
@@ -409,23 +409,22 @@ it('says when road time limits could not be read', () => {
   expect(looks({ unavailable: true })).toEqual(['Dale could not read how many looks at the live traffic are used today.']);
 });
 
-it('says how many saved days of trains are not counted yet, and calls it a problem once they are due', () => {
+it('calls a saved day of trains that is not counted a problem', () => {
   const look = (countedDays: number | undefined, now: string, newestCountedDay?: string) => {
-    const health = { ...healthy(), trainLateness: { countedDays, newestCountedDay } }, at = Date.parse(now);
-    return [limitProblems(health, at), catchingUp(health, at)];
+    return limitProblems({ ...healthy(), trainLateness: { countedDays, newestCountedDay } }, Date.parse(now));
   };
   // Dec 27, 2026: 2 of the 31 days through Dec 25 were counted.
-  expect(look(2, '2026-12-27T17:00:00Z')).toEqual([[], ['Stats has counted 2 of 31 saved days of trains.']]);
-  expect(look(31, '2026-12-27T17:00:00Z')).toEqual([[], []]);
-  expect(look(37, '2027-01-02T17:00:00Z')).toEqual([[], []]);
-  expect(look(36, '2027-01-02T17:00:00Z')).toEqual([['Stats has counted 36 of 37 saved days of trains.'], []]);
+  expect(look(2, '2026-12-27T17:00:00Z')).toEqual(['Stats has counted 2 of 31 saved days of trains.']);
+  expect(look(31, '2026-12-27T17:00:00Z')).toEqual([]);
+  expect(look(37, '2027-01-02T17:00:00Z')).toEqual([]);
+  expect(look(36, '2027-01-02T17:00:00Z')).toEqual(['Stats has counted 36 of 37 saved days of trains.']);
   // Jan 1 is counted already, and one older day is not.
-  expect(look(37, '2027-01-02T17:00:00Z', '2027-01-01')).toEqual([['Stats has counted 36 of 37 saved days of trains.'], []]);
-  expect(look(38, '2027-01-02T17:00:00Z', '2027-01-01')).toEqual([[], []]);
-  expect(look(37, '2027-01-02T17:00:00Z', '2026-12-31')).toEqual([[], []]);
+  expect(look(37, '2027-01-02T17:00:00Z', '2027-01-01')).toEqual(['Stats has counted 36 of 37 saved days of trains.']);
+  expect(look(38, '2027-01-02T17:00:00Z', '2027-01-01')).toEqual([]);
+  expect(look(37, '2027-01-02T17:00:00Z', '2026-12-31')).toEqual([]);
   // 12:25 AM on a summer night: June 30 is due, though five hours before is still July 1.
-  expect(look(217, '2027-07-02T00:25:00-04:00')[0]).toContain('Stats has counted 217 of 218 saved days of trains.');
-  expect(look(undefined, '2026-12-27T17:00:00Z')).toEqual([['The server did not say how many days of trains are counted.'], []]);
+  expect(look(217, '2027-07-02T00:25:00-04:00')).toContain('Stats has counted 217 of 218 saved days of trains.');
+  expect(look(undefined, '2026-12-27T17:00:00Z')).toEqual(['The server did not say how many days of trains are counted.']);
 });
 
 it('tells old days still being recounted from a new problem, and reports a recount that stopped', () => {
