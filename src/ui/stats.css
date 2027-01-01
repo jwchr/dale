@@ -142,3 +142,22 @@
   .sm-train-metric-label { position: static; inline-size: auto; block-size: auto; overflow: visible; clip-path: none; }
 }
 .stats h1 { hyphens: auto; overflow-wrap: anywhere; }
+/* Minutes late at Port Authority: three short columns of numbers beside the line. */
+.sm-terminal thead th { font-size: .8rem; font-weight: 700; text-align: right; vertical-align: bottom; }
+.sm-terminal thead th:first-child { text-align: left; }
+.sm-terminal thead .small { display: block; font-weight: 400; }
+.sm-terminal tbody th { font-weight: 800; font-size: 1.05rem; }
+.sm-terminal td { font-size: 1.05rem; }
+/* Whole words only: a heading that does not fit is never broken mid-word. */
+.sm-terminal thead th { overflow-wrap: normal; hyphens: manual; }
+.sm-terminal-wrap { container-type: inline-size; }
+/* Too narrow for three columns of whole words (a small phone, or large text): each line gets its own block, every number beside its label.
+   The heading row is hidden there, so each label comes from the cell itself. */
+@container (width < 19rem) {
+  .sm-terminal, .sm-terminal tbody, .sm-terminal tr, .sm-terminal tbody th, .sm-terminal td { display: block; }
+  .sm-terminal thead { display: none; }
+  .sm-terminal tbody th { border-bottom: none; padding-bottom: 0; }
+  .sm-terminal td { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; border-bottom: none; padding-block: 4px; }
+  .sm-terminal td::before { content: attr(data-label); font-weight: 400; font-size: .9rem; text-align: left; }
+  .sm-terminal tr:not(:last-child) td:last-child { border-bottom: 1px solid var(--line); padding-bottom: 10px; }
+}

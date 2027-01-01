@@ -252,6 +252,24 @@ export class ArrivalDays {
     const found = scheduledDays(this.slots(key, false).get(cellId(key)) ?? [], key.dayType, this.dayTypes(), { since: first, to: last, missing, ...(counts ? { counts } : {}) });
     return found && found.scheduled > 0 ? { ...found, from: isoDate(found.from), to: isoDate(found.to) } : undefined;
   }
+  /** Every arrival of a line at these stops that `use` takes, by service date, scheduled minute and the day's type. */
+  arrivalsAt(route: string, direction: 0 | 1, stopIds: readonly string[], months: readonly string[],
+    use: (serviceDate: string, dayType: ServiceDayType | undefined, schedMinute: number, delaySeconds: number) => void): void {
+    const typeOf = this.dayTypes(), wanted = JSON.stringify(stopIds);
+    // One month at a time, so SQLite never hands over more than one month's slots at once.
+    for (const month of months) {
+      const rows = this.storage.sql.exec(`SELECT json_extract(d.body,'$.svc') AS svc, s.key AS slot, s.value AS body FROM dale_arrival_days d, json_each(d.body,'$.slots') s
+        WHERE d.route=? AND d.direction=? AND d.month=? AND substr(s.key,instr(s.key,'|')+1) IN (SELECT value FROM json_each(?))`, route, direction, month, wanted).toArray();
+      for (const r of rows) {
+        const read = readSlot(month, JSON.parse(String(r.svc)), JSON.parse(String(r.body))), slot = String(r.slot);
+        if (!read) throw new Error('arrival-days-slot-invalid');
+        for (const a of read.arrivals) {
+          const date = month + String(a.day).padStart(2, '0');
+          use(date, typeOf(date, read.services.get(a.day)!), +slot.slice(0, slot.indexOf('|')), a.delaySeconds);
+        }
+      }
+    }
+  }
   /** One slot, or every slot of the stop in that hour, month by month. */
   private slots(key: ConfidenceKey, pool: boolean): Map<string, SlotMonth[]> {
     const out = new Map<string, SlotMonth[]>(), id = cellId(key);

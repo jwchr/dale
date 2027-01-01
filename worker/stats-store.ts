@@ -1,4 +1,4 @@
-import { STATS_OFTEN_MAX, STATS_ZONE, YESTERDAY_ROUTES, isStatsDate, statsClock, statsDate, type AvailableStats, type GhostStats, type StatsRecords, type StatsResponse, type YesterdayRoute, type YesterdayStats } from '../src/domain/stats';
+import { STATS_OFTEN_MAX, STATS_ZONE, YESTERDAY_ROUTES, isStatsDate, statsClock, statsDate, type AvailableStats, type GhostStats, type StatsRecords, type StatsResponse, type TerminalStats, type YesterdayRoute, type YesterdayStats } from '../src/domain/stats';
 import { hasWrongTripNames } from '../src/domain/holidayCorrections';
 import { addDays, localYmd } from '../src/domain/time';
 import { DATABASE_HEADROOM_BYTES } from './arrival-confidence';
@@ -109,8 +109,10 @@ function ghostCounts(days: GhostRollup[]) {
   return totals;
 }
 
-/** What an app asked for: the bus numbers alone, with the trains, or with those and NJ Transit's estimates. */
-export type StatsParts = 'bus' | 'trains' | 'estimates';
+/** What an app asked for: the bus numbers alone, with the trains, with those and NJ Transit's estimates, or with the times at Port Authority too. */
+export type StatsParts = 'bus' | 'trains' | 'estimates' | 'terminal';
+/** The days it sums are over; only a replay of old days still changes them. */
+const TERMINAL_CACHE_MS = 3600_000;
 
 export class StatsStore {
   private tally: ReturnType<typeof createStatsTally>;
@@ -120,6 +122,7 @@ export class StatsStore {
   private cached?: { until: number; data: Promise<StatsResponse>; bodies: Partial<Record<StatsParts, Promise<string>>> };
   private trainStats: TrainStatsStore;
   private estimateStats: EstimateStatsStore;
+  private terminalCache?: { until: number; value: TerminalStats | undefined };
   private ghostCache?: { day: string; until: number; value: GhostStats | null };
   /** False until the saved checkpoint was read (or found missing), so a failed read never lets a new answer overwrite it. */
   private ready = false;
@@ -128,7 +131,8 @@ export class StatsStore {
   private trainsUnsaved = false;
   constructor(private storage: Storage, private budget: Budget, now: number,
     private bucket?: HistoryBucket, private troubleEnabled = false,
-    private stopped?: (reason: 'storage-limit' | 'write-budget', at: number) => void) {
+    private stopped?: (reason: 'storage-limit' | 'write-budget', at: number) => void,
+    private terminalNow?: (now: number) => TerminalStats | undefined) {
     this.tally = createStatsTally({ now, counties: NJ_COUNTIES });
     this.trainStats = new TrainStatsStore(storage);
     this.estimateStats = new EstimateStatsStore(storage as unknown as RawHeldStorage);
@@ -270,9 +274,15 @@ export class StatsStore {
     return cache.bodies[parts] ??= cache.data.then(body => {
       // A failed read of the trains or the estimates has no bearing on the bus numbers.
       const trains = parts === 'bus' ? undefined : attempt(() => this.trainStats.read());
-      const estimates = parts === 'estimates' ? attempt(() => this.estimateStats.read()) : undefined;
-      return JSON.stringify({ ...body, ...(trains && { trains }), ...(estimates && { estimates }) });
+      const estimates = parts === 'estimates' || parts === 'terminal' ? attempt(() => this.estimateStats.read()) : undefined;
+      const terminal = parts === 'terminal' ? attempt(() => this.terminal(now)) : undefined;
+      return JSON.stringify({ ...body, ...(trains && { trains }), ...(estimates && { estimates }), ...(terminal && { terminal }) });
     });
+  }
+
+  private terminal(now: number): TerminalStats | undefined {
+    if (!this.terminalCache || now >= this.terminalCache.until) this.terminalCache = { until: now + TERMINAL_CACHE_MS, value: this.terminalNow?.(now) };
+    return this.terminalCache.value;
   }
 
   private async build(base: Omit<AvailableStats, 'yesterday' | 'ghost' | 'records'>): Promise<StatsResponse> {

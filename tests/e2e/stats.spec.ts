@@ -1,9 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
-import { estimateStatsSample, SAMPLE_AT, statsSample, trainStatsSample } from '../helpers/stats';
+import { estimateStatsSample, terminalStatsSample, SAMPLE_AT, statsSample, trainStatsSample } from '../helpers/stats';
 import { dataStrings } from '../../src/ui/dataStrings';
 import { strings, type Lang } from '../../src/ui/i18n';
 import { stormStrings } from '../../src/ui/stormStrings';
-import { STATS_ESTIMATES_ACCEPT } from '../../src/domain/stats';
+import { STATS_TERMINAL_ACCEPT } from '../../src/domain/stats';
 
 const API = 'https://dale-live.test.workers.dev';
 test.use({ serviceWorkers: 'block' });
@@ -237,6 +237,31 @@ for (const lang of ['en', 'es'] as const) test(`shows how good NJ Transit's arri
   await card.screenshot({ path: testInfo.outputPath(`estimates-${lang}-320-large.png`), animations: 'disabled' });
 });
 
+for (const lang of ['en', 'es'] as const) test(`shows how late each line really gets to Port Authority in ${lang}`, async ({ page }, testInfo) => {
+  const es = lang === 'es';
+  await page.setViewportSize({ width: 390, height: 820 });
+  const { link, stats } = await openHome(page, lang, { ...statsSample(), terminal: terminalStatsSample(), trains: trainStatsSample() });
+  await link.click();
+  const card = stats.getByRole('region', { name: es ? '¿Qué tan tarde a Port Authority?' : 'How late to Port Authority?', exact: true });
+  // Only lines with a number: the 165T and the 166 have none yet.
+  await expect(card.locator('tbody tr')).toHaveText(es ? ['16313 min17 min4 min', '1649 minMuy pocosA tiempo', '165104 minA tiempo3 min antes'] : ['16313 min17 min4 min', '1649 minToo fewOn time', '165104 minOn time3 min early']);
+  await expect(card.getByRole('columnheader')).toHaveText(es ? ['Línea', 'Mañana6 a 10 a. m.', 'Tarde4 a 8 p. m.', 'Otras horas'] : ['Line', 'Morning6 to 10 AM', 'Evening4 to 8 PM', 'Other hours']);
+  await expect(card).toContainText(es ? 'medido por Dale! 17 días entre semana' : 'measured by Dale! 17 weekdays, Nov 9, 2026 to Dec 4, 2026, holidays left out');
+  await card.screenshot({ path: testInfo.outputPath(`terminal-${lang}-390.png`), animations: 'disabled' });
+  await page.setViewportSize({ width: 320, height: 820 });
+  await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  expect(await card.evaluate(el => [...el.querySelectorAll('td,th')].every(cell => cell.scrollWidth <= cell.clientWidth + 1))).toBe(true);
+  await card.screenshot({ path: testInfo.outputPath(`terminal-${lang}-320-large.png`), animations: 'disabled' });
+});
+
+test('an older server, which sends no Port Authority times, leaves only that card out', async ({ page }) => {
+  const { link, stats } = await openHome(page, 'en', { ...statsSample(), trains: trainStatsSample() });
+  await link.click();
+  await expect(stats.getByRole('region', { name: 'Trains', exact: true })).toBeVisible();
+  await expect(stats.getByText('How late to Port Authority?')).toHaveCount(0);
+});
+
 test('leaves the rush hour comparison out on a day that had none, such as a weekend', async ({ page }) => {
   const sample = statsSample(), day = sample.yesterday!.routes['165']!;
   day.normal = { runsChecked: day.runsChecked, late5: day.late5, late10: day.late10 };
@@ -270,7 +295,7 @@ for (const lang of ['en', 'es'] as const) test(`shows and expands both train per
   const { link, stats } = await openHome(page, lang, { ...statsSample(), trains: trainStatsSample() });
   const requested = page.waitForRequest(r => r.url() === API + '/v1/stats');
   await link.click();
-  expect((await requested).headers().accept).toBe(STATS_ESTIMATES_ACCEPT);
+  expect((await requested).headers().accept).toBe(STATS_TERMINAL_ACCEPT);
   const card = stats.getByRole('region', { name: es ? 'Trenes' : 'Trains', exact: true });
   await expect(card).toBeVisible();
   await expect(card.locator('xpath=preceding-sibling::section[1]')).toContainText(es ? 'Sus líneas ayer' : 'Your lines yesterday');
