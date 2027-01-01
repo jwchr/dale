@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { onwardMs, type Line } from '../../src/domain/deadReckon';
 import type { FleetPacket, FleetVehicle } from '../../src/domain/fleet';
-import { fleetBearing, fleetMotion, startFleetMotion } from '../../src/domain/fleetMotion';
+import { fleetBearing, fleetMotion, startFleetMotion, type FleetMotion } from '../../src/domain/fleetMotion';
 import { forkAhead, keptRoads, mapRoads, roadsBetween } from '../../src/domain/mapRoads';
 import type { RouteGeometry } from '../../src/domain/routeDistance';
 import type { Dataset } from '../../src/domain/types';
@@ -71,8 +71,8 @@ it('drives a bus round the corner with its road, and faces it that way', () => {
   expect(fleetBearing(motion.get('mock-a'), later)).toBeCloseTo(90, 0);
   // With less motion it stays at its report, and faces the way the road goes there.
   expect(fleetBearing(motion.get('mock-a'), later, true)).toBeCloseTo(0, 0);
-  // Without the road it would have gone straight past the corner.
-  expect(fleetMotion(startFleetMotion(packet(first), packet(second), now), later)[0]!.lat).toBeGreaterThan(CORNER + 0.0005);
+  // Without the road it goes straight past the corner once it is past its last report: half a minute after that report's time.
+  expect(fleetMotion(startFleetMotion(packet(first), packet(second), now), now + 70_000)[0]!.lat).toBeGreaterThan(CORNER + 0.0005);
 });
 
 it('waits at a fork instead of driving on where neither road goes', () => {
@@ -84,6 +84,33 @@ it('waits at a fork instead of driving on where neither road goes', () => {
   const third = report(at(1300), START + 60_000), drawn = fleetMotion(motion, third.at), next = startFleetMotion(packet(second), packet(third), third.at, motion, drawn, both);
   expect(fleetBearing(next.get('mock-a'), third.at + 20_000)).toBeCloseTo(90, 0);
   expect(fleetMotion(next, third.at + 20_000)[0]!.lat).toBeCloseTo(CORNER, 6);
+});
+
+it('stays at the fork, and never backs away from it, when another report comes from before it (CodeRabbit on #740)', () => {
+  const first = report(at(600), START), second = report(at(900), START + 30_000), third = report(at(930), START + 45_000);
+  const waiting = startFleetMotion(packet(first), packet(second), second.at + 20_000, undefined, [], both), now = third.at + 20_000;
+  const along = (m: FleetMotion, when: number) => { const [bus] = fleetMotion(m, when); return (bus!.lat - 40.8) * LAT + (bus!.lon + 74) * LON; };
+  // Waiting at the fork by the time the next report comes: drawn standing, though its pace is 10 m a second.
+  const before = along(waiting, now);
+  expect(before).toBeGreaterThan(995);
+  expect(along(waiting, now - 1000)).toBeCloseTo(before, 6);
+  const motion = startFleetMotion(packet(second), packet(third), now, waiting, fleetMotion(waiting, now), both);
+  let last = before;
+  for (let s = 0; s <= 20; s++) { const here = along(motion, now + s * 1000); expect(here).toBeGreaterThan(last - 0.01); last = here; }
+  expect(last).toBeLessThan(1070);
+});
+
+it.each([
+  ['at the very moment of its stamp', [600, 900, 930], 45_000],
+  ['late, when its clock already runs slow', [0, 315, 450], 142_500],
+] as const)('keeps its speed when a report is joined %s (CodeRabbit on #740)', (_when, meters, joined) => {
+  const [first, second, third] = [report(at(meters[0]), START), report(at(meters[1]), START + 30_000), report(at(meters[2]), START + 45_000)];
+  const moving = startFleetMotion(packet(first!), packet(second!), second!.at, undefined, [], only), now = START + joined;
+  const along = (m: FleetMotion, when: number) => { const [bus] = fleetMotion(m, when); return (bus!.lat - 40.8) * LAT + (bus!.lon + 74) * LON; };
+  const before = along(moving, now) - along(moving, now - 1000);
+  const motion = startFleetMotion(packet(second!), packet(third!), now, moving, fleetMotion(moving, now), only);
+  expect(before).toBeGreaterThan(1);
+  expect(Math.abs(along(motion, now + 1000) - along(motion, now) - before)).toBeLessThan(0.5);
 });
 
 it('takes the new route\'s road when a bus changes routes on a street both share', () => {
