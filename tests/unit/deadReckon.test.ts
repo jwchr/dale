@@ -5,7 +5,7 @@ const AT = Date.parse('2026-12-28T13:00:00Z'), DEG = 111_320, HALF_MILE_SPEED = 
 /** A made-up road: 2 km north, then 2 km east. */
 const corner = 40.8 + 2000 / DEG, perLon = DEG * Math.cos(corner * Math.PI / 180);
 const ROAD: Line = [[40.8, -74, 0], [corner, -74, 2000], [corner, -74 + 2000 / perLon, 4000]];
-const heading = (meters: number, at: number, metersPerMs = HALF_MILE_SPEED): Heading => ({ line: ROAD, meters, metersPerMs, at });
+const heading = (meters: number, at: number, metersPerMs = HALF_MILE_SPEED): Heading => ({ line: ROAD, meters, metersPerMs, at, placeAge: PLACE_AGE_MS });
 /** Meters along the made-up road, measured from the drawn place itself. */
 const along = ({ lat, lon }: { lat: number; lon: number }) => lat < corner - 1e-9 ? (lat - 40.8) * DEG : 2000 + (lon + 74) * perLon;
 
@@ -37,6 +37,9 @@ describe('the place in a report is older than its time', () => {
   it('draws a moving bus 20 seconds past it, and a standing one right there (Jeff, Dec 31, 2026: "none of the buses passed when they were supposed to pass")', () => {
     expect(along(driveSpot(startDrive(heading(500, AT), AT), AT))).toBeCloseTo(500 + HALF_MILE_SPEED * 20_000, 3);
     expect(along(driveSpot(startDrive(heading(500, AT, 0), AT), AT))).toBeCloseTo(500, 3);
+  });
+  it('leaves a place worked out from the timetable where it is, since that one is for right now', () => {
+    expect(along(driveSpot(startDrive({ ...heading(500, AT), placeAge: undefined }, AT), AT))).toBeCloseTo(500, 3);
   });
   it('catches up with a bus that sped up within three reports', () => {
     // It drove 6 m a second, then 12: the drawn bus is beside the real one 45 seconds later, without going over twice its pace.
@@ -112,7 +115,7 @@ describe('a bus on its road between reports', () => {
 describe('what the reports say', () => {
   const sample = (meters: number, s: number) => ({ meters, observedAt: AT + s * 1000 });
   it('measures the speed from two reports, in meters left to the last stop', () => {
-    expect(roadHeading(ROAD, 4000, [sample(3000, 0), sample(2700, 30)])).toEqual({ line: ROAD, meters: 1300, metersPerMs: 0.01, at: AT + 30_000 });
+    expect(roadHeading(ROAD, 4000, [sample(3000, 0), sample(2700, 30)])).toEqual({ line: ROAD, meters: 1300, metersPerMs: 0.01, at: AT + 30_000, placeAge: PLACE_AGE_MS });
   });
   it('stands still until a second report gives a speed, and for a speed no bus reaches', () => {
     expect(roadHeading(ROAD, 4000, [sample(3000, 0)])?.metersPerMs).toBe(0);

@@ -69,7 +69,7 @@ export function useRide(ds: Dataset | undefined, geometry: RouteGeometry | undef
     return straightHeading(reports);
   }, [ds, geometry, road, trip, stops, reports, dep?.tripId, dep?.serviceDate]); // eslint-disable-line react-hooks/exhaustive-deps
   if (drive || reports || !ride || ride.position === undefined || !road || !trip) return { path, drive };
-  // The timetable's place, on the road and at the timetable's pace.
+  // The timetable's place right now, on the road and at the timetable's pace: no report, so nothing to make up for (`placeAge`).
   const last = trip.stopMeters.length - 1, i = Math.min(last - 1, Math.max(0, Math.floor(ride.position))), share = Math.min(1, Math.max(0, ride.position - i));
   const a = trip.stopMeters[i], b = trip.stopMeters[i + 1], took = (times[i + 1]?.at ?? 0) - (times[i]?.at ?? 0);
   if (a === undefined || b === undefined) return { path };

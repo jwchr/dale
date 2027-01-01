@@ -14,9 +14,10 @@ async function openMap(page: Page, { member = true, answer = {} as { root?: numb
   await page.route('**/*', route => new URL(route.request().url()).hostname === 'localhost' ? route.fallback() : route.abort());
   // Only a driving bus needs the running clock: a pinned ?now= holds every estimate still.
   const at = (driving ? Date.now() : Date.parse(`${NOW}:00-05:00`)) - 4000;
-  const bus = { route: '165', at };
+  // Dale draws a driving bus 20 seconds past its report, so its report is that far back: it starts in the middle of the made-up ground.
+  const bus = { route: '165', at }, back = driving ? 0.002 * 20 / 30 : 0;
   await page.route(url => /^\/v\d\/fleet/.test(url.pathname), route => route.fulfill({ json: { v: 2, receivedAt: bus.at, sources: { bus: { source: 'NJ Transit BUSDV2', sourceAt: bus.at } },
-    vehicles: [{ key: 'mock-mid', kind: 'bus', route: bus.route, lat: LAT, lon: LON, at: bus.at, ...(driving && { was: [[LAT - 0.004, LON, at - 60_000], [LAT - 0.002, LON, at - 30_000]] }) }] } }));
+    vehicles: [{ key: 'mock-mid', kind: 'bus', route: bus.route, lat: LAT - back, lon: LON, at: bus.at, ...(driving && { was: [[LAT - back - 0.004, LON, at - 60_000], [LAT - back - 0.002, LON, at - 30_000]] }) }] } }));
   const asked = await standInEarth(page, LAT, LON, -10, answer, member);
   await page.addInitScript(() => localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang: 'en', skin: 'household', tourSeen: true })));
   await page.goto(`/?printed=1${driving ? '' : `&now=${NOW}`}`);

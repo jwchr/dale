@@ -60,7 +60,9 @@ export const aheadMeters = (gap: Spot, lat: number, bearing: number) => {
 /** One road or straight line, as [lat, lon, meters along it]. */
 export type Line = readonly (readonly [number, number, number])[];
 /** What the last report says about the bus: how far along its line it was, how fast it was going, and when. */
-export interface Heading { line: Line; meters: number; metersPerMs: number; at: number; /** Standing, but seen so for less than a minute and a half. */ briefly?: boolean }
+export interface Heading { line: Line; meters: number; metersPerMs: number; at: number;
+  /** How much older than its time the place is: a report's, not one worked out from the timetable for that very time. */ placeAge?: number;
+  /** Standing, but seen so for less than a minute and a half. */ briefly?: boolean }
 
 export function spotAt(line: Line, meters: number): Spot {
   const first = line[0]!, last = line[line.length - 1]!, m = Math.min(last[2], Math.max(first[2], meters));
@@ -78,7 +80,7 @@ export function lineBearing(line: Line, meters: number): number {
 export interface Drive extends Closing { to: Heading; /** Gap left to close: along the same road, or across the map. */ gapM?: number; gap?: Spot }
 const PER_DEGREE = 111_320;
 const metersBetween = (a: Spot, b: Spot) => Math.hypot((b.lat - a.lat) * PER_DEGREE, (b.lon - a.lon) * PER_DEGREE * Math.cos(a.lat * Math.PI / 180));
-const expected = (h: Heading, now: number) => h.meters + h.metersPerMs * onwardMs(now - h.at);
+const expected = (h: Heading, now: number) => h.meters + h.metersPerMs * ((h.placeAge ?? 0) + drivenMs(now - h.at));
 /** A bigger gap than this is not a drive anyone saw: the bus is drawn at its new place at once. */
 export const JUMP_M = 1_500;
 
@@ -140,7 +142,7 @@ export function roadHeading(line: Line, endMeters: number, samples: readonly Roa
   const to = samples[samples.length - 1];
   if (!to || line.length < 2) return;
   const meters = endMeters - to.meters;
-  return { line, meters, ...pace(samples, timetablePace(meters, stops)), at: to.observedAt };
+  return { line, meters, ...pace(samples, timetablePace(meters, stops)), at: to.observedAt, placeAge: PLACE_AGE_MS };
 }
 /** Without a road to follow: straight on, the way it went between its last two reports, at its average speed. */
 export function straightHeading(reports: readonly (Spot & { observedAt: number })[]): Heading | undefined {
@@ -150,5 +152,5 @@ export function straightHeading(reports: readonly (Spot & { observedAt: number }
   const meters = drove.reduce((sum, r, i) => i ? sum + metersBetween(drove[i - 1]!, r) : 0, 0), speed = meters / (to.observedAt - start.observedAt), step = metersBetween(from, to);
   if (speed * 1000 > MAX_SPEED_MPS || step < 5) return;
   const reach = speed * onwardMs(DRIVE_ENDS_MS), on = reach / step;
-  return { line: [[to.lat, to.lon, 0], [to.lat + (to.lat - from.lat) * on, to.lon + (to.lon - from.lon) * on, reach]], meters: 0, metersPerMs: speed, at: to.observedAt };
+  return { line: [[to.lat, to.lon, 0], [to.lat + (to.lat - from.lat) * on, to.lon + (to.lon - from.lon) * on, reach]], meters: 0, metersPerMs: speed, at: to.observedAt, placeAge: PLACE_AGE_MS };
 }
