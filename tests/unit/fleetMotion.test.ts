@@ -149,6 +149,15 @@ it('keeps a highway bus on its way when NJ Transit\'s times are off by seconds (
   }
 });
 
+it('never has a bus drive over 80 mph, not even when the same place is reported again seconds later', () => {
+  const first = north(40.8, AT), second = north(40.8 + 500 / 111_320, AT + 10_000), same = { ...second, at: AT + 12_000 };
+  const moving = startFleetMotion(packet([first]), packet([second]), second.at), again = startFleetMotion(packet([second]), packet([same]), same.at, moving);
+  for (const motion of [moving, again]) {
+    expect(motion.get('mock-a')!.metersPerMs! * 2237).toBeGreaterThan(70);
+    expect(motion.get('mock-a')!.metersPerMs! * 2237).toBeLessThanOrEqual(80.1);
+  }
+});
+
 it('catches up along its road, without a leap, when a highway bus was first drawn a mile behind', () => {
   const first = north(40.8, AT), second = north(40.8 + 560 / 111_320, AT + 17_000), now = second.at + 45_000;
   const waiting = startFleetMotion(undefined, packet([first]), now - 1000), drawn = fleetMotion(waiting, now - 1000);

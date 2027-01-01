@@ -58,17 +58,17 @@ const turned = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180);
 export function wayOn(way: Way | undefined, spot: Spot, at: number, route: string, shapes?: MapRoads): Way {
   if (!way) return start(spot, at, route);
   const last = way.places[way.places.length - 1]!, gap = at - last.at, straight = distanceM(last, spot);
-  if (straight < WANDER_M) return { ...way, doubt: undefined, at, metersPerMs: average(way.places, at) };
+  if (straight < WANDER_M) return { ...way, doubt: undefined, at, metersPerMs: busAverage(way.places, at) };
   if (!(gap > 0) || gap > MAX_FIX_GAP_MS || tooFar(straight, gap)) return start(spot, at, route);
   const back = !!way.line && turned(lineBearing(way.line, way.meters), bearingBetween(last, spot)) > BACK_DEG;
   if (back && straight < FAR_BACK_M && !(way.doubt && straight >= BACK_M && distanceM(last, way.doubt) >= WANDER_M))
-    return { ...way, doubt: { lat: spot.lat, lon: spot.lon }, at, metersPerMs: average(way.places, at) };
+    return { ...way, doubt: { lat: spot.lat, lon: spot.lon }, at, metersPerMs: busAverage(way.places, at) };
   // A bus may take up another route on a street both share.
   const kept = back || routeNumber(way.route) !== routeNumber(route) ? [] : keptRoads(way.roads, spot, straight, gap), roads = (kept.length ? kept : roadsBetween(shapes, route, last, spot, gap)).filter(r => !tooFar(r.metersPerMs * gap, gap));
   // One that turned around is on its way back: the way there is no longer what it drives along.
   const all = [...(back ? [last] : way.places), { lat: spot.lat, lon: spot.lon, at, meters: last.meters + (roads[0] ? roads[0].metersPerMs * gap : straight) }];
   const places = all.filter((p, i) => at - p.at <= AVERAGE_MS || i >= all.length - 2);
-  const next = { route, places, roads, metersPerMs: Math.min(MAX_M_PER_MS, average(places, at)), at };
+  const next = { route, places, roads, metersPerMs: busAverage(places, at), at };
   if (roads[0]) return { ...next, line: roads[0].line, meters: roads[0].meters, until: forkAhead(roads) };
   const line = trail(places);
   return { ...next, line, meters: line[line.length - 2]![2], until: Infinity };
@@ -88,6 +88,8 @@ export function average(places: readonly { at: number; meters: number }[], at: n
   const newest = places[places.length - 1]!, from = places.find(p => at - p.at <= AVERAGE_MS && p !== newest) ?? (at - newest.at < AVERAGE_MS / 2 ? places[places.length - 2] : undefined);
   return from && at > from.at ? (newest.meters - from.meters) / (at - from.at) : 0;
 }
+/** The same for a bus: with its times off by seconds, two reports close together can have it faster than any bus drives. */
+const busAverage = (places: readonly Place[], at: number) => Math.min(MAX_M_PER_MS, average(places, at));
 
 /** Where the last report says it should be by now: on at its average speed, and no further than a fork where Dale cannot tell which way it takes. */
 const expected = (way: Way, now: number) => Math.max(way.meters, Math.min(way.until, way.meters + way.metersPerMs * ((way.placeAge ?? 0) + drivenMs(now - way.at))));
