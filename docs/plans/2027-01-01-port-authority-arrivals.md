@@ -59,8 +59,10 @@ estimate from GPS and is marked as one, like every other GPS arrival. It never s
    a new report, so a feed that stopped is never read as buses arriving. Another report from the ramps starts the wait again; one from the road
    cancels it. The wait is kept per trip and bus, with the time the feed was last heard, so it goes on across server calls and restarts, and it
    ends only by a report or by the 8 minutes, never because one call held no buses.
-5. The first bus of a trip to arrive counts, once. A real report at the last stop (the rule of today) no longer matters when rule 3 has
-   counted the trip, since it comes later.
+   The end of a wait and the arrival it gives are saved in one transaction, as every fold is today, so a crash or a refused save repeats both.
+5. The first bus of a trip to arrive counts, once. Of two times for one trip the history keeps the earlier, whichever was saved first, so a bus
+   that went silent at 10:00 replaces a second one saved at 10:03 when its 8 minutes are up (`compareArrivals`; a test holds both). A real
+   report at the last stop (the rule of today) no longer matters when rule 3 has counted the trip, since it comes later.
 6. The "drop off" stop just before the last one is not given a time by this rule.
 
 The two outlines are fixed boxes in one small file with their source (Dec 17, 30 and 31), about 400 by 280 m for the building and
