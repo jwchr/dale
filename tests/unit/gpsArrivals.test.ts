@@ -94,6 +94,32 @@ describe('stop passes from bus GPS (docs/plans/2026-12-03-gps-arrivals.md)', () 
     ]))).toEqual(expected);
   });
 
+  it('counts its real stops when a bus first seen at a later stop drives back to the start and then runs the trip (Jan 1, 2027)', () => {
+    // On its way to the first stop along the same street the other way: seen at stop 3, which counts, then waiting at the start.
+    const back = [fix(3, T0), fix(2.4, T0 + 30_000), fix(1.6, T0 + MIN), fix(0.8, T0 + 90_000), fix(0, T0 + 2 * MIN), fix(0, T0 + 150_000)];
+    const run = [fix(0.5, T0 + 3 * MIN), fix(1, T0 + 4 * MIN), fix(1.6, T0 + 5 * MIN), fix(2, T0 + 6 * MIN), fix(2.6, T0 + 7 * MIN), fix(3, T0 + 8 * MIN), fix(3.5, T0 + 9 * MIN)];
+    const r = gpsPasses(stops, [...back, ...run]);
+    // The stops before that one are not lost: the bus had not driven this trip to them yet. Whoever keeps the arrivals keeps the first of two.
+    expect(r.passes.map((p) => [p.stopIndex, (p.at - T0) / MIN])).toEqual([[3, 0], [1, 4], [2, 6], [3, 8]]);
+    expect(r.passes[1]).toMatchObject({ notBefore: T0 + 3 * MIN, how: 'at-stop' });
+    // The same across calls: the carry holds the stop it starts over from.
+    const first = gpsPasses(stops, back);
+    expect(first.carry?.[2]).toBe(0);
+    expect(ids(gpsPasses(stops, run, first.carry))).toEqual([1, 2, 3]);
+  });
+
+  it('starts over as well when the bus is found back near the start after a silence', () => {
+    const r = gpsPasses(stops, [fix(3, T0), fix(0.5, T0 + 4 * MIN), fix(1, T0 + 5 * MIN), fix(2, T0 + 6 * MIN), fix(3, T0 + 7 * MIN)]);
+    // Picking it up again counts nothing by itself (two fixes that agree, as for a bad first fix), so stop 1 has no time.
+    expect(r.passes.map((p) => [p.stopIndex, (p.at - T0) / MIN])).toEqual([[3, 0], [2, 6], [3, 7]]);
+  });
+
+  it('does not start over for a bus found a little way back: a stop is still never counted twice', () => {
+    // One and a half stops or less behind the last stop counted is a street that doubles back, or a bad fix.
+    const r = gpsPasses(stops, [fix(2.5, T0), fix(3, T0 + MIN), fix(1.5, T0 + 5 * MIN), fix(2, T0 + 6 * MIN), fix(3, T0 + 7 * MIN), fix(3.5, T0 + 8 * MIN)]);
+    expect(ids(r)).toEqual([3]);
+  });
+
   it('does not recover when the second refused fix jumps backward beyond GPS noise', () => {
     expect(ids(gpsPasses(stops, [
       fix(3.5, T0), fix(0.6, T0 + 30_000), fix(0.5, T0 + 45_000), fix(1, T0 + MIN),
