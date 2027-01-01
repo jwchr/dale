@@ -27,13 +27,14 @@ function bucketAtRank(buckets: readonly ConfidenceBucket[], rank: number): Confi
   }
 }
 
-/** The outside edges of the buckets containing the 10th and 90th percentiles. */
+/** The outside edges of the buckets containing the 10th and 90th percentiles: one day in ten is left out at each end, the same number at
+ *  both. (Until Jan 1, 2027 the early end kept one day more than the late end at exactly 10, 20 or 30 days.) */
 export function usualRange(answer: ConfidenceAnswer): { fromMinute: number; toMinute: number; days: number; first: string; last: string; scheduledDays?: MeasuredDays } | undefined {
   if (answer.state !== 'ready' || answer.scope === 'hour' || answer.samples === 0) return;
   const buckets = answer.oneMinute;
   const total = buckets.reduce((sum, bucket) => sum + bucket.count, 0);
   if (total === 0) return;
-  const fromMinute = bucketAtRank(buckets, Math.ceil(total / 10))?.fromMinute;
+  const fromMinute = bucketAtRank(buckets, Math.floor(total / 10) + 1)?.fromMinute;
   const toMinute = bucketAtRank(buckets, Math.ceil(total * 9 / 10))?.toMinute;
   // The overflow buckets do not tell us where the corresponding percentile ends.
   if (fromMinute == null || toMinute == null) return;
