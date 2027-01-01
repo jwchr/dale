@@ -268,7 +268,7 @@ export interface LimitHealth {
       classBReserved32Days?: number; rawClassBLimit32Days?: number } };
   arrivalConfidence?: { reason?: string; bytes?: number; byteLimit?: number; refusedRowLimit?: number; possibleGaps?: number; failures?: number;
     leftOutDates?: number; unknownDates?: number;
-    days?: { refusedRowLimit?: number; unreadableRows?: number; incompleteDates?: number; noteFailures?: number } };
+    days?: { refusedRowLimit?: number; unreadableRows?: number; incompleteDates?: number; noteFailures?: number; atTerminal?: Record<string, number> } };
   transitTrouble?: { reason?: string; coverage?: { polls?: number; predictionOmissions?: number; status?: string; archiveGaps?: number } | null;
     budget?: Partial<Record<BudgetCounter, number>> & { limits?: Partial<Record<BudgetCounter, number>> };
     scratch?: { peakBytes?: number; byteLimit?: number }; ghostPendingDate?: string | null; ghostOldDate?: string | null; ghostOldSince?: number | null;
@@ -322,6 +322,27 @@ const SCHEDULES_COMPARED_SINCE = Date.parse('2026-12-26T08:00:00Z');
 export const TIMETABLE_BYTES = 16_000_000;
 export const timetableRoom = (bytes: number): string[] => bytes >= TIMETABLE_BYTES * LIMIT_WARNING
   ? [`NJ Transit's timetable: ${Math.floor(bytes / TIMETABLE_BYTES * 100)}% of the size the server can take.`] : [];
+
+/**
+ * Dale times 81 to 84% of an ordinary weekday's scheduled trips into Port Authority. About 20 points of that are buses that go silent
+ * on the ramps, so under 70% those no longer count: the ramps have moved, or the GPS has changed.
+ */
+export const TERMINAL_SHARE = 0.7;
+/**
+ * Yesterday's trips timed at Port Authority's entrance (D148), on an ordinary weekday. Nothing is said before the count has an earlier day:
+ * yesterday may be the day it began.
+ */
+export function terminalProblems(ds: Dataset, timed: Record<string, number> | undefined, now: number): string[] {
+  const date = addDays(localYmd(now - 6 * 3600_000, ds.meta.timezone), -1);
+  if (!timed || weekdayType(date) !== 'weekday' || isNjtHoliday(date) || !Object.keys(timed).some(day => day < date)) return [];
+  const { patterns, stops } = byId(ds);
+  const trips = ds.trips.filter(trip => {
+    const calendar = ds.calendars[trip.serviceId];
+    return calendar && isServiceActive(calendar, date) && lineOf(ds, trip) && stops.get(patterns.get(trip.patternId)?.stopIds.at(-1) ?? '')?.terminal === 'PABT';
+  }).length;
+  const found = timed[date] ?? 0;
+  return trips >= 10 * BUSY && found < trips * TERMINAL_SHARE ? [`Only ${found} of ${trips} trips into Port Authority were timed there on ${date}.`] : [];
+}
 
 /** Space or a daily allowance that is nearly used up, and work already dropped because of one. Every line here is something
  *  Jeff must hear about the same day, with the fix, instead of a note in a code comment. */

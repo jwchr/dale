@@ -28,7 +28,10 @@ export interface DaysCounters {
   noteFailures: number;
   /** The first service date with a measured arrival, by line. Dale saved some lines later than others. */
   since?: Record<string, string>;
+  /** Trips timed at Port Authority's entrance, for the newest dates: the real-data check sees them stop. */
+  atTerminal?: Record<string, number>;
 }
+const TERMINAL_DATES = 8;
 export const noDays = (): DaysCounters => ({ rows: 0, slots: 0, arrivals: 0, bytes: 0, refusedRowLimit: 0, unreadableRows: 0, noteFailures: 0 });
 type RowId = ReturnType<typeof daysRowId>;
 type Types = Record<string, ServiceDayType>;
@@ -74,16 +77,29 @@ export class ArrivalDays {
   /** Inside the caller's transaction. Returns how many arrivals are new here. */
   write(batch: DaysBatch, counters: DaysCounters): number {
     let added = 0;
-    for (const { id, arrivals } of batch.rows.values()) added += this.change(id, counters, row => {
-      let changed = false, fresh = 0;
-      for (const a of arrivals) {
-        const before = row.slots[a.slot]?.[0].length ?? 0;
-        if (!addArrival(row, a.slot, a.service, a.arrival)) continue;
-        changed = true;
-        if (row.slots[a.slot]![0].length > before) fresh++;
-      }
-      return { changed, fresh };
-    }) ?? 0;
+    const timed: Record<string, number> = {};
+    for (const { id, arrivals } of batch.rows.values()) {
+      const entrances: string[] = [], saved = this.change(id, counters, row => {
+        let changed = false, fresh = 0;
+        for (const a of arrivals) {
+          const before = row.slots[a.slot]?.[0].length ?? 0;
+          if (!addArrival(row, a.slot, a.service, a.arrival)) continue;
+          changed = true;
+          if (row.slots[a.slot]![0].length <= before) continue;
+          fresh++;
+          if (a.arrival.method === 't') entrances.push(id.month + String(a.arrival.day).padStart(2, '0'));
+        }
+        return { changed, fresh };
+      });
+      if (saved === undefined) continue; // a row that could not take them
+      added += saved;
+      for (const date of entrances) timed[date] = (timed[date] ?? 0) + 1;
+    }
+    if (Object.keys(timed).length) {
+      const all: Record<string, number> = { ...counters.atTerminal };
+      for (const [date, n] of Object.entries(timed)) all[date] = (all[date] ?? 0) + n;
+      counters.atTerminal = Object.fromEntries(Object.entries(all).sort(([a], [b]) => (a < b ? 1 : -1)).slice(0, TERMINAL_DATES));
+    }
     const since = counters.since ??= {};
     for (const { id, arrivals } of batch.rows.values()) for (const { arrival } of arrivals) {
       const date = id.month + String(arrival.day).padStart(2, '0');

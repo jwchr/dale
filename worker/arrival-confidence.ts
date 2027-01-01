@@ -4,8 +4,8 @@
 // aggregate cells only: no vehicle ID, coordinate, trip ID or raw sample is stored or returned here. Coordinates are
 // read from the batches only to estimate stop passes; continuity keeps a position along the trip and a short bus tag
 // (`busTag`) for at most 30 minutes, never a coordinate or a bus number.
-import { addToCell, alreadyCounted, cellId, deriveArrivals, emptyRow, rowId, summarize, summarizeSeasons, MIN_CONFIDENCE_SAMPLES,
-  type ArrivalEvent, type ConfidenceAnswer, type ConfidenceKey, type ConfidenceRow, type Continuity, type GpsContinuity } from '../src/domain/arrivalConfidence';
+import { addToCell, alreadyCounted, cellId, deriveArrivals, deriveTerminalArrivals, emptyRow, rowId, summarize, summarizeSeasons, MIN_CONFIDENCE_SAMPLES,
+  type ArrivalEvent, type ConfidenceAnswer, type ConfidenceKey, type ConfidenceRow, type Continuity, type GpsContinuity, type TerminalContinuity } from '../src/domain/arrivalConfidence';
 import { comparableDates, comparedWith, isOrdinaryDate, type DayWeather } from '../src/domain/comparableDays';
 import { busTag, standInPositions, validFix } from '../src/domain/gpsArrivals';
 import type { VehicleObservation } from '../src/domain/lock';
@@ -33,7 +33,7 @@ export type SpareWrites = (units: number, now: number, keep?: number) => boolean
 export interface FoldCounters { arrivals: number; duplicates: number; refusedRowLimit: number; skipped: Record<string, number>; dayArrivals: number }
 interface Meta extends Omit<FoldCounters, 'dayArrivals'> {
   v: 1; reason: 'waiting' | 'ready' | 'write-budget' | 'storage-limit' | 'error';
-  checkpoint?: number; continuity: Continuity; gps?: GpsContinuity; folds: number; cells: number; rows: number; bytes: number;
+  checkpoint?: number; continuity: Continuity; gps?: GpsContinuity; terminal?: TerminalContinuity; folds: number; cells: number; rows: number; bytes: number;
   possibleGaps: number; otherSchedule: number; failures: number; lastFoldAt?: number;
   /** The same history kept by day (`arrival-days.ts`), written in the same transactions. */
   days?: DaysCounters;
@@ -143,6 +143,7 @@ export class ArrivalConfidence {
     let fresh = 0, counted = 0;
     const seen = new Set<string>();
     for (const e of events) {
+      if (e.how === 'terminal') continue; // `apply` leaves them out of the old table too
       const rk = JSON.stringify(rowId(e.key));
       if (!cache.has(rk)) cache.set(rk, this.row(e.key)?.row);
       const cells = cache.get(rk)?.cells, id = cellId(e.key), mark = JSON.stringify([rk, id, e.serviceDate]);
@@ -161,6 +162,8 @@ export class ArrivalConfidence {
     const counters: FoldCounters = { arrivals: 0, duplicates: 0, refusedRowLimit: 0, skipped: {}, dayArrivals: 0 };
     const rows = new Map<string, { key: ConfidenceKey; row: ConfidenceRow; before: number; isNew: boolean; added: number; newCells: number }>();
     for (const e of events) {
+      // The old table does not say how a time was measured, so it could never let go of these again. Only the history by day takes them.
+      if (e.how === 'terminal') continue;
       const rk = JSON.stringify(rowId(e.key));
       let entry = rows.get(rk);
       if (!entry) {
@@ -282,11 +285,11 @@ export class ArrivalConfidence {
     const meta = this.read();
     const oldest = this.storage.sql.exec('SELECT MIN(attempt) AS a FROM dale_history_batches').toArray()[0]?.a;
     if (oldest === null || oldest === undefined) { this.nextCheckAt = now + FOLD_MS; return; }
-    let checkpoint = meta.checkpoint, continuity = meta.continuity, gps = meta.gps ?? {}, missed = 0;
+    let checkpoint = meta.checkpoint, continuity = meta.continuity, gps = meta.gps ?? {}, terminal = meta.terminal ?? {}, missed = 0;
     const firstFold = checkpoint === undefined;
     // First fold: the first 15 retained minutes only seed continuity, so a bus already stopped is not a new arrival.
     if (checkpoint === undefined) checkpoint = Number(oldest) - 1;
-    else if (Number(oldest) > checkpoint + 45_000) { missed = 1; continuity = {}; gps = {}; }
+    else if (Number(oldest) > checkpoint + 45_000) { missed = 1; continuity = {}; gps = {}; terminal = {}; }
     const rows = this.storage.sql.exec('SELECT attempt,context_key,body FROM dale_history_batches WHERE attempt>? ORDER BY attempt LIMIT ?', checkpoint, MAX_FOLD_BATCHES);
     const events: ArrivalEvent[] = [], skipped: Record<string, number> = {};
     let count = 0, other = 0, last = checkpoint, contextKey: string | undefined, ds: Dataset | null = this.ds, switched = false;
@@ -304,16 +307,16 @@ export class ArrivalConfidence {
       } else if (String(row.context_key) !== contextKey) { switched = true; break; }
       count++; last = Number(row.attempt);
       if (!ds) { other++; continue; }
-      const derived = deriveArrivals(ds, arrivalSamples(JSON.parse(String(row.body))), continuity, gps);
-      continuity = derived.continuity; gps = derived.gps;
+      const samples = arrivalSamples(JSON.parse(String(row.body))), derived = deriveArrivals(ds, samples, continuity, gps), atTerminal = deriveTerminalArrivals(ds, samples, terminal);
+      continuity = derived.continuity; gps = derived.gps; terminal = atTerminal.continuity;
       if (firstFold && last <= Number(oldest) + FIRST_CONTEXT_MS) continue;
-      events.push(...derived.events);
-      for (const [reason, n] of Object.entries(derived.skipped)) skipped[reason] = (skipped[reason] ?? 0) + n;
+      events.push(...derived.events, ...atTerminal.events);
+      for (const [reason, n] of [...Object.entries(derived.skipped), ...Object.entries(atTerminal.skipped)]) skipped[reason] = (skipped[reason] ?? 0) + n;
     }
     if (!count) { this.nextCheckAt = now + FOLD_MS; return; }
     const more = switched || count === MAX_FOLD_BATCHES;
     const result = this.apply(events, now, reserve, { update: (m) => {
-      m.checkpoint = last; m.continuity = continuity; m.gps = gps; m.folds++; m.lastFoldAt = now; m.reason = 'ready';
+      m.checkpoint = last; m.continuity = continuity; m.gps = gps; m.terminal = terminal; m.folds++; m.lastFoldAt = now; m.reason = 'ready';
       m.possibleGaps += missed; m.otherSchedule += other;
       for (const [reason, n] of Object.entries(skipped)) m.skipped[reason] = (m.skipped[reason] ?? 0) + n;
     } });
@@ -327,7 +330,7 @@ export class ArrivalConfidence {
   }
   /** Health: counts and limits only. */
   status() {
-    const all = this.read(), { continuity: _private, gps: _gps, checkpoint, ...meta } = all;
+    const all = this.read(), { continuity: _private, gps: _gps, terminal: _terminal, checkpoint, ...meta } = all;
     return { available: true, ...meta, bytes: historyBytes(all), days: { ...(meta.days ?? noDays()), ...this.days.dates() }, checkpointAt: checkpoint ?? null, minimumSamples: MIN_CONFIDENCE_SAMPLES,
       byteLimit: MAX_CONFIDENCE_BYTES, rowByteLimit: MAX_ROW_BYTES, foldIntervalMs: FOLD_MS };
   }

@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest';
 import { CORRIDOR_LINES } from '../../src/domain/corridor';
 import type { Dataset } from '../../src/domain/types';
-import { agencyGaps, catchingUp, countedDays, covers, dayTypeProblems, emptyAnswerProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, limitProblems, lostGateProblems, missingTables, plusExtras, sameService, stuckJobProblems, timetableRoom, tooEarlyProblems, type LimitHealth } from '../real/audit';
+import { agencyGaps, catchingUp, countedDays, covers, dayTypeProblems, emptyAnswerProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, limitProblems, lostGateProblems, missingTables, plusExtras, sameService, stuckJobProblems, terminalProblems, timetableRoom, tooEarlyProblems, type LimitHealth } from '../real/audit';
 import { HOLIDAY_TABLES, type HolidayTable } from '../real/holidayTables';
 import { nyAt, nyDataset, nyTrip } from '../helpers/nyNow';
 
@@ -161,6 +161,21 @@ it('never calls an empty answer fine while the timetable has buses out', () => {
   expect(emptyAnswerProblems(ds, nyAt(0), { fleet: 18, shown: 17, earlier: 3 })).toEqual([]);
   // At 3 AM an empty answer is right.
   expect(emptyAnswerProblems(ds, nyAt(-240), { fleet: 0, shown: 0, earlier: 0 })).toEqual([]);
+});
+
+it('catches Port Authority times that stopped coming', () => {
+  // 200 trips into the terminal every day; it is Friday, 7 AM.
+  const ds = nyDataset(2, Array.from({ length: 200 }, (_, i) => nyTrip(`in-${i}`, [-200, -190, -60]))), day = (n: number) => ({ 20261202: 150, ...(n ? { 20261203: n } : {}) });
+  expect(terminalProblems(ds, day(139), nyAt(0))).toEqual(['Only 139 of 200 trips into Port Authority were timed there on 20261203.']);
+  expect(terminalProblems(ds, day(0), nyAt(0))).toEqual(['Only 0 of 200 trips into Port Authority were timed there on 20261203.']);
+  expect(terminalProblems(ds, day(140), nyAt(0))).toEqual([]);
+  // The first day is a part of one; before 6 AM the night's last buses are still coming; weekends and holidays have fewer.
+  expect(terminalProblems(ds, { 20261203: 5 }, nyAt(0))).toEqual([]);
+  expect(terminalProblems(ds, undefined, nyAt(0))).toEqual([]);
+  expect(terminalProblems(ds, day(5), nyAt(-90))).toEqual([]);
+  expect(terminalProblems(ds, { 20261203: 150, 20261205: 5 }, nyAt(2 * 24 * 60))).toEqual([]);
+  const xmas = { 20261224: 150, 20261225: 5 };
+  expect(terminalProblems(ds, xmas, nyAt(22 * 24 * 60))).toEqual([]);
 });
 
 it('catches a bus listed as gone long before its time, but not a prediction or a slightly early bus', () => {

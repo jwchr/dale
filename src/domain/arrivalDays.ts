@@ -4,11 +4,16 @@ import { addToCell, cellId, dayTypeOf, MAX_EARLY_SECONDS, MAX_LATE_SECONDS, offi
 import { onCorridorLine } from './corridor';
 import { tripTimeAt } from './schedule';
 import { addDays, parseYmd, serviceTimeToInstant, validServiceDate } from './time';
+import { TERMINAL_ARRIVALS } from './terminalArrival';
 import type { Dataset, Trip } from './types';
 
-/** How an arrival was measured, best first: NJ Transit's own stopped-at sample, then Dale's GPS estimate (version 1). */
-export const ARRIVAL_METHODS = ['s', 'g'] as const;
-export type ArrivalMethod = (typeof ARRIVAL_METHODS)[number];
+/**
+ * How an arrival was measured: NJ Transit's own stopped-at sample, when the bus reached Port Authority's entrance
+ * (`terminalArrival.ts`), and Dale's GPS estimate (version 1). Best first. With the entrance rule off its times rank last,
+ * so a replay of the archive puts back every arrival one of them had replaced.
+ */
+export const ARRIVAL_METHODS: readonly ArrivalMethod[] = TERMINAL_ARRIVALS ? ['s', 't', 'g'] : ['s', 'g', 't'];
+export type ArrivalMethod = 's' | 't' | 'g';
 /** One arrival in a slot. `second` is the scheduled second of the slot's minute, `gapSeconds` the time since the earlier sample. */
 export interface DayArrival { day: number; method: ArrivalMethod; second: number; delaySeconds: number; gapSeconds?: number }
 /** [packed arrivals in date order, then per service its index in `svc` and the days it was scheduled (bit 0 is the 1st)]. */
@@ -81,7 +86,7 @@ export function addArrival(row: DaysRow, slot: string, service: string, arrival:
 /** Where a measured arrival goes. Undefined for an event without its schedule details (`arrivalEvents` always gives them). */
 export function dayArrivalOf(e: ArrivalEvent): { slot: string; service: string; arrival: DayArrival } | undefined {
   if (e.serviceId === undefined || e.schedSecond === undefined || e.how === undefined) return undefined;
-  return { slot: cellId(e.key), service: e.serviceId, arrival: { day: +e.serviceDate.slice(6), method: e.how === 'stop-call' ? 's' : 'g',
+  return { slot: cellId(e.key), service: e.serviceId, arrival: { day: +e.serviceDate.slice(6), method: e.how === 'stop-call' ? 's' : e.how === 'terminal' ? 't' : 'g',
     second: e.schedSecond, delaySeconds: e.delaySeconds, ...(e.windowSeconds !== undefined ? { gapSeconds: e.windowSeconds } : {}) } };
 }
 
@@ -153,7 +158,7 @@ export function readSlot(month: string, svc: unknown, body: unknown): SlotMonth 
     if (!ARRIVAL_METHODS.includes(a.method) || a.second > 59 || a.delaySeconds > MAX_LATE_SECONDS || !services.has(a.day) || a.day <= (arrivals.at(-1)?.day ?? 0)) return undefined;
     arrivals.push(a);
   }
-  return { month, arrivals, services };
+  return { month, arrivals: TERMINAL_ARRIVALS ? arrivals : arrivals.filter(a => a.method !== 't'), services };
 }
 
 export type DayTypeLookup = (serviceDate: string, service: string) => ServiceDayType | undefined;

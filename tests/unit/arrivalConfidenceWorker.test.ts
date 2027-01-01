@@ -10,6 +10,7 @@ import { parseBackfillLease } from '../../src/domain/backfillLease';
 import { ArrivalBackfill } from '../../worker/arrival-backfill';
 import { createFeedClass, createRouter } from '../../worker/service';
 import { cellId, type ArrivalEvent, type ConfidenceCell, type ConfidenceKey } from '../../src/domain/arrivalConfidence';
+import { packArrival } from '../../src/domain/arrivalDays';
 import * as arrivalDomain from '../../src/domain/arrivalConfidence';
 import { archive, at, body, databases, harness, insert, record } from '../helpers/arrivalHistory';
 import { liveDataset as ds, NOW } from '../helpers/liveBus';
@@ -56,6 +57,57 @@ describe('live fold inside the collector', () => {
     expect(h.confidence.answer(key)).toMatchObject({ samples: 5 });
     const stored = JSON.stringify(h.db.prepare('SELECT * FROM dale_arrival_rows').all()) + JSON.stringify(h.db.prepare('SELECT * FROM dale_arrival_meta').all());
     expect(stored).not.toMatch(/SECRET|40\.91|74\.05|vehicle|"lat"|"lon"/);
+  });
+  it('keeps when buses reached Port Authority in the history by day only, and counts them per day (D148)', async () => {
+    const h = harness(), end = { lat: 40.75621, lon: -73.991 }, across = { lat: 40.77, lon: -74.03 }, ramp = { lat: 40.7575, lon: -73.997 }, inside = { lat: 40.7575, lon: -73.9932 };
+    const first = { lat: 40.9, lon: -74.1 }, pattern = ds.patterns.find(p => p.id === 'P1')!, last = pattern.stopIds.at(-1)!;
+    const terminalDs = { ...ds, stops: ds.stops.map(stop => stop.id === last ? { ...stop, ...end, terminal: 'PABT' } : { ...stop, ...first }) };
+    const confidence = new ArrivalConfidence(h.storage, terminalDs, 'ctx'), trip = ds.trips.find(t => t.id === 'T1')!, due = at('20261110', '00:00') + trip.times.at(-1)! * 1000;
+    const put = (time: number, place: { lat: number; lon: number }, id = 'T1@20261110') => insert(h.db, time, [{ ...record(id, time), observation: { ...record(id, time).observation, ...place } }]);
+    insert(h.db, due - 3600_000, []);
+    put(due - 120_000, across); put(due - 60_000, ramp); confidence.fold(due, h.spare);
+    // The bus is on its way in: kept for the next fold, and never told to anyone.
+    expect(JSON.parse(String(h.db.prepare('SELECT body FROM dale_arrival_meta WHERE id=1').get()!.body)).terminal).toBeDefined();
+    expect(confidence.status()).not.toHaveProperty('terminal');
+    put(due - 20_000, inside); confidence.fold(due + FOLD_MS, h.spare);
+    expect(confidence.status()).toMatchObject({ arrivals: 0, rows: 0, failures: 0, days: { arrivals: 1, atTerminal: { 20261110: 1 } } });
+    const saved = String(h.db.prepare('SELECT body FROM dale_arrival_days').get()!.body);
+    expect(saved).toMatch(/"At/); expect(saved).not.toMatch(PRIVATE);
+    // A recount of the same day from the archive adds nothing and counts nothing twice.
+    const a = archive(); for (const row of h.db.prepare('SELECT attempt,body FROM dale_history_batches ORDER BY attempt').all()) a.putBatch(Number(row.attempt), JSON.parse(String(row.body)).records, 'ctx');
+    const redo = new ArrivalBackfill(h.storage, confidence, a.reader, terminalDs, 'ctx', `apply:${due + 48 * 3600_000}`);
+    await runToEnd(redo, h.spare, due + 24 * 3600_000);
+    expect(redo.status()).toMatchObject({ state: 'done', batchesReplayed: 4, dayArrivals: 0, arrivalsDerived: 1 });
+    expect(redo.status()).not.toHaveProperty('terminal');
+    expect(confidence.status().days).toMatchObject({ arrivals: 1, atTerminal: { 20261110: 1 } });
+  });
+  it('times a bus silent on the ramp once, through a refused save and a restart, and keeps the first of two buses (D148)', () => {
+    const h = harness(), end = { lat: 40.75621, lon: -73.991 }, across = { lat: 40.77, lon: -74.03 }, ramp = { lat: 40.7575, lon: -73.997 }, inside = { lat: 40.7575, lon: -73.9932 };
+    const first = { lat: 40.9, lon: -74.1 }, last = ds.patterns.find(p => p.id === 'P1')!.stopIds.at(-1)!;
+    const terminalDs = { ...ds, stops: ds.stops.map(stop => stop.id === last ? { ...stop, ...end, terminal: 'PABT' } : { ...stop, ...first }) };
+    const due = at('20261110', '00:00') + ds.trips.find(t => t.id === 'T1')!.times.at(-1)! * 1000, id = 'T1@20261110';
+    const seen = (time: number, place: { lat: number; lon: number }, vehicleId: string) => ({ ...record(id, time), observation: { ...record(id, time).observation, ...place, vehicleId } });
+    insert(h.db, due - 3600_000, []);
+    insert(h.db, due - 120_000, [seen(due - 120_000, across, 'SECRET-A')]);
+    insert(h.db, due - 60_000, [seen(due - 60_000, ramp, 'SECRET-A')]);
+    // A second bus under the same trip goes in three minutes behind, and goes on being heard elsewhere. The first stays silent.
+    for (let t = due; t < due + 120_000; t += 60_000) insert(h.db, t, [seen(t, across, 'SECRET-B')]);
+    for (let t = due + 120_000; t <= due + 9 * 60_000; t += 60_000) insert(h.db, t, [seen(t, inside, 'SECRET-B')]);
+    const days = () => h.db.prepare('SELECT body FROM dale_arrival_days').all().map(row => String(row.body)).join(), live = () => new ArrivalConfidence(h.storage, terminalDs, 'ctx');
+    const upTo = (time: number) => h.db.prepare('SELECT attempt,body FROM dale_history_batches WHERE attempt>?').all(time);
+    const later = upTo(due + 180_000); h.db.prepare('DELETE FROM dale_history_batches WHERE attempt>?').run(due + 180_000);
+    live().fold(due + 180_000, h.spare);
+    expect(live().status()).toMatchObject({ days: { arrivals: 1, atTerminal: { 20261110: 1 } } });
+    const second = days();
+    for (const row of later) insert(h.db, Number(row.attempt), JSON.parse(String(row.body)).records);
+    // The save is refused: neither the time nor the end of the wait is kept, so the next start works both out again.
+    live().fold(due + 20 * 60_000, () => false);
+    expect(days()).toBe(second);
+    live().fold(due + 40 * 60_000, h.spare);
+    expect(days()).not.toBe(second);
+    expect(live().status()).toMatchObject({ failures: 0, days: { arrivals: 1, atTerminal: { 20261110: 1 } } });
+    const cell = Object.values(JSON.parse(days()).slots as Record<string, [string]>)[0]![0];
+    expect(cell.slice(0, 6)).toBe(packArrival({ day: 10, method: 't', second: 0, delaySeconds: -43 }).slice(0, 6));
   });
   it('streams three batches into the same stored weekday aggregate and checkpoints another schedule', () => {
     const h = harness();
