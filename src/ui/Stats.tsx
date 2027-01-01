@@ -188,12 +188,15 @@ export function Stats({ api, lang, now, page }: { api: string; lang: Lang; now: 
           <div><p className="sm-big">{n(y.late10)}</p><p className="sm-lbl">{s.late10}</p></div>
           <div><p className="sm-big">{value(y.worstDelayMs === null ? null : y.worstDelayMs / 60_000, s.min)}</p><p className="sm-lbl">{s.worst}</p></div>
         </div>
-        <p className="sm-lbl">{s.rush}</p>
-        <div className="sm-split" aria-hidden="true">
-          <span className="sm-split-bar"><span style={{ width: `${rush ?? 0}%` }} /></span><span className="small">{s.rushHour} · <strong>{pct(rush)}</strong></span>
-          <span className="sm-split-bar other"><span style={{ width: `${other ?? 0}%` }} /></span><span className="small">{s.otherHours} · <strong>{pct(other)}</strong></span>
-        </div>
-        <p className="small muted">{s.rushLine(pct(rush), pct(other))}</p>
+        {/* Weekends and holidays have no rush hour to compare. */}
+        {rush !== null && other !== null && <>
+          <p className="sm-lbl">{s.rush}</p>
+          <div className="sm-split" aria-hidden="true">
+            <span className="sm-split-bar"><span style={{ width: `${rush}%` }} /></span><span className="small">{s.rushHour} · <strong>{pct(rush)}</strong></span>
+            <span className="sm-split-bar other"><span style={{ width: `${other}%` }} /></span><span className="small">{s.otherHours} · <strong>{pct(other)}</strong></span>
+          </div>
+          <p className="small muted">{s.rushLine(pct(rush), pct(other))}</p>
+        </>}
         <p className="small muted">{s.runsNote}</p>
       </> : unavailable}
       {y && data.yesterday?.partial && <p className="small muted">{s.yPartial}</p>}
