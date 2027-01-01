@@ -408,7 +408,7 @@ export function limitProblems({ collection: c, arrivalConfidence: a, transitTrou
   if (limits) addRecentLimits(problems, limits, now);
   problems.push(...oldGhostDays(t, now).problems);
   const trains = missingTrainDays(trainLateness, now);
-  if (trains && (trains.unknown || now >= TRAIN_DAYS_DUE)) problems.push(trains.text);
+  if (trains) problems.push(trains);
   // An old day takes about a day of the leftover allowance, and the newest day goes first.
   if (t?.ghostOldDate && t.ghostOldSince && now - t.ghostOldSince > 3 * 24 * HOUR)
     problems.push(`The ghost-bus recount for ${t.ghostOldDate} is still unfinished after 3 days, and older days wait behind it.`);
@@ -429,23 +429,20 @@ export const agencyGaps = ({ limits }: LimitHealth, now: number): string[] => {
 
 /** Old days Dale is still working through from the saved originals. Nothing is lost and nothing is new, so these are told
  *  apart from problems. `limitProblems` still reports a day given up, a day added since yesterday, and a queue that stopped. */
-export const catchingUp = (health: LimitHealth, now: number): string[] => {
-  const trains = missingTrainDays(health.trainLateness, now);
-  return [...oldGhostDays(health.transitTrouble, now).catchingUp, ...(trains && !trains.unknown && now < TRAIN_DAYS_DUE ? [trains.text] : [])];
-};
+export const catchingUp = (health: LimitHealth, now: number): string[] => oldGhostDays(health.transitTrouble, now).catchingUp;
 
 /** On Dec 27, 2026 Stats had counted 2 of the 31 saved days of train answers, and nothing said so. The first service day
- *  with a saved train answer is Nov 25, 2026; the older days should all be counted by the end of the year. */
-const FIRST_TRAIN_DAY = Date.parse('2026-11-25T00:00:00Z'), TRAIN_DAYS_DUE = Date.parse('2027-01-01T12:00:00Z');
-function missingTrainDays(trains: LimitHealth['trainLateness'], now: number): { text: string; unknown?: true } | undefined {
-  if (trains?.countedDays === undefined) return { text: 'The server did not say how many days of trains are counted.', unknown: true };
+ *  with a saved train answer is Nov 25, 2026, and every one since is counted (Jan 1, 2027). */
+const FIRST_TRAIN_DAY = Date.parse('2026-11-25T00:00:00Z');
+function missingTrainDays(trains: LimitHealth['trainLateness'], now: number): string | undefined {
+  if (trains?.countedDays === undefined) return 'The server did not say how many days of trains are counted.';
   // Yesterday is counted during today, so only the days up to the one before it are expected.
   // When yesterday is counted already, it must not stand in for an older day that is missing.
   const today = localYmd(now, 'America/New_York').replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3');
   const saved = (Date.parse(`${today}T00:00:00Z`) - FIRST_TRAIN_DAY) / (24 * HOUR) - 1;
   const newest = trains.newestCountedDay ? Date.parse(trains.newestCountedDay + 'T00:00:00Z') : NaN;
   const counted = trains.countedDays - (newest >= FIRST_TRAIN_DAY + saved * 24 * HOUR ? 1 : 0);
-  return counted < saved ? { text: `Stats has counted ${counted} of ${saved} saved days of trains.` } : undefined;
+  return counted < saved ? `Stats has counted ${counted} of ${saved} saved days of trains.` : undefined;
 }
 
 function oldGhostDays(t: LimitHealth['transitTrouble'], now: number): { problems: string[]; catchingUp: string[] } {
