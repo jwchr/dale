@@ -29,6 +29,8 @@ export interface ArchiveReader {
 }
 /** One read after another, a live step got through about 50 batches in its 5 seconds (Dec 2026); four at a time, up to about 200. */
 export const BACKFILL_STEP_OBJECTS = 200, BACKFILL_STEP_MS = 5_000, MAX_LEASE_MS = 48 * 3600_000;
+/** The fill stops reading the archive here: three quarters of the Class B cap of the guard window. */
+export const BACKFILL_B_LIMIT = B_LIMIT * 3 / 4;
 const READ_AHEAD = 4;
 /** Spare SQLite write units the backfill always leaves for live folds, archive catch-up and a schedule rollover. */
 export const BACKFILL_KEEP_WRITES = 2500, STEP_BOOKKEEPING_WRITES = 3;
@@ -94,13 +96,15 @@ export class ArrivalBackfill {
     if (value !== undefined && (value.v !== 1 || typeof value.lease !== 'string')) throw new Error('backfill-state-invalid');
     return value;
   }
-  /** Shared R2 ledger: the same 34-day buckets as the archive. The backfill's Class B reads may use at most half of that cap. */
+  /** Shared R2 ledger: the same 34-day buckets as the archive. The backfill reads until three quarters of the Class B cap are used, so
+   *  a quarter is always left to live saving: over two weeks of its reads at the Jan 1, 2027 rate. Half was the share before: live
+   *  saving alone reached it that day (4,500,211 of 9,000,000), and the fill of Port Authority arrivals stood still at Dec 9. */
   private reserveOperations(a: number, b: number, now: number): boolean {
     return this.storage.transactionSync(() => {
       const row = archiveUsage(this.storage.sql, now);
       // Class A here is one list per step and is checked against the full cap: raw saving alone passes half
       // of it within about a month, which would stop the backfill for good (Neon DEEP Nov 26, B1-4).
-      if (row.a + a > A_LIMIT || row.b + b > B_LIMIT / 2) return false;
+      if (row.a + a > A_LIMIT || row.b + b > BACKFILL_B_LIMIT) return false;
       debitArchiveUsage(this.storage.sql, now, a, b);
       return true;
     });
