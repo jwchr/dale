@@ -45,6 +45,9 @@ describe('trip progress while riding (owner request 2026-11-04)', () => {
     // Still there after its time, it is late; and a bus really past its second stop before the first one's time keeps its lead.
     expect(tripProgress({ ...base, now: T0 + 3 * MIN + 10_000, bus: at(0, T0 + 3 * MIN) }).delayMin).toBe(3);
     expect(tripProgress({ ...base, now: T0 - MIN + 10_000, bus: at(1, T0 - MIN) }).delayMin).toBe(-11);
+    // Laying over 110 m past the stop (a minute's scheduled driving) is still waiting; 440 m out on the road is not.
+    expect(tripProgress({ ...base, now: T0 - 7 * MIN + 10_000, bus: at(0.1, T0 - 7 * MIN) }).delayMin).toBe(0);
+    expect(tripProgress({ ...base, now: T0 - MIN + 10_000, bus: at(0.4, T0 - MIN) }).delayMin).toBe(-5);
   });
   it('a tap at a stop gives the delay and carries the bus forward at that pace', () => {
     // Reached stop 2 at 12:24, scheduled 12:20: 4 min behind.
