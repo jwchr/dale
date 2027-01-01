@@ -135,8 +135,8 @@ export class EstimateReplay {
     let bus = trip.buses.get(busTag);
     if (!bus) trip.buses.set(busTag, bus = { firstAt: event.arrivedAt, stopIds: new Set(), passes: new Map() });
     bus.firstAt = Math.min(bus.firstAt, event.arrivedAt);
-    bus.stopIds.add(observation.stopId);
     if (bus.passes.has(observation.stopIndex)) return;
+    bus.stopIds.add(observation.stopId);
     const candidate = { order: this.passOrder++, stopId: observation.stopId };
     bus.passes.set(observation.stopIndex, candidate);
     const cutoff = observation.notBefore !== undefined && observation.notBefore < event.arrivedAt ? observation.notBefore : undefined;

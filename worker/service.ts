@@ -413,7 +413,8 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
                     || [...this.saved.rawArchive?.pending ?? [], ...this.saved.rawArchive?.stuck ?? []].some(({ manifest: { feed, receivedAt } }) =>
                       feed === TRAIN_LATENESS_FEED && receivedAt >= from && receivedAt <= to));
                 const { trouble } = this;
-                this.estimateScore = new EstimateScore(ctx.storage as RawHeldStorage, this.journal, reader as HistoryBucket & ArchiveReader,
+                // Without the saved estimates (the journal keeps them only then) there is nothing to score.
+                if (env.EARLIER_BUSES === 'public') this.estimateScore = new EstimateScore(ctx.storage as RawHeldStorage, this.journal, reader as HistoryBucket & ArchiveReader,
                   this.archive, trouble.archive, this.noteLimit('estimate-score'), (from, to) => trouble.hasUnarchived(from, to));
               }
             }
