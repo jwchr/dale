@@ -666,7 +666,10 @@ it('counts only board-listed trips in the headline on a day with no bus GPS reco
   const latest = JSON.parse(new TextDecoder().decode(h.objects.get(rollupKey('2026-12-06'))));
   h.objects.set(rollupKey('2026-12-06'), new TextEncoder().encode(JSON.stringify({ ...latest, gpsCoverage: 'missing' })).buffer);
   await h.alarm();
-  expect((await h.json()).ghost).toMatchObject({ through: '2026-12-06', latest: 1, partial: true });
+  const ghost = (await h.json()).ghost;
+  expect(ghost).toMatchObject({ through: '2026-12-06', latest: 1, partial: true });
+  // The week's row leaves the same trips out, so it cannot jump by a whole day's unlisted schedule.
+  expect(ghost.week).toEqual({ scheduled: 35, moved: 7, gpsNotMoved: 7, boardNoGps: 7, neither: 6 });
 });
 
 function refuseStatsWrites(shouldRefuse: (units: number) => boolean) {

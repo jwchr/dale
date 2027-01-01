@@ -629,6 +629,20 @@ describe('Transit Trouble GPS stop samples', () => {
     expect(finishDay(nextWork, '20261202', next).stopSamples).toBe(1);
   });
 
+  // Jan 1, 2027: the 11:40 PM bus was one run checked on each of two days, though "each trip counts once".
+  it('counts a trip that runs past midnight once, on the day it left', () => {
+    const ds = gpsFixture(), run = replay(ds), midnight = dayWindow(date).end, context = matchContext(ds);
+    const rows = [gpsBatch(ds, midnight - 20_000, 0.8), gpsBatch(ds, midnight + 25_000, 2.2)];
+    for (const row of rows) run.poll(row);
+    const next = dayWindow('20261202'), nextWork = newWork(carriedStops(run.work.stops, midnight), true);
+    for (const row of rows) foldPoll(nextWork, next, row.receivedAt, row, context);
+    const trips = (day: ReturnType<typeof finishDay>) => day.rush.reduce((n, g) => n + g.rush.measuredBuses + g.normal.measuredBuses, 0);
+    expect(trips(run.result())).toBe(1);
+    const after = finishDay(nextWork, '20261202', next);
+    expect(after).toMatchObject({ stopSamples: 1, measuredBuses: 1 });
+    expect(trips(after)).toBe(0);
+  });
+
   it('does not measure a stop after two agreeing refused fixes reset the position', () => {
     const ds = gpsFixture(), run = replay(ds);
     run.poll(gpsBatch(ds, start, 0.2));
