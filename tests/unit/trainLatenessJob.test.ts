@@ -6,13 +6,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { packRawAnswers, rawPackName, RAW_PACK_QUARTER_MS } from '../../src/domain/rawPack';
 import { createTrainLatenessState, finishTrainDay, foldTrainUpdates, trainLatenessWindow } from '../../src/domain/trainLateness';
 import { DATABASE_HEADROOM_BYTES } from '../../worker/arrival-confidence';
-import { A_LIMIT, B_LIMIT, CORRIDOR_RESERVE, HistoryArchive, type HistoryBucket } from '../../worker/history-archive';
+import { HistoryArchive, type HistoryBucket } from '../../worker/history-archive';
 import { EstimateScore } from '../../worker/estimate-score';
 import { HistoryJournal, type HistoryStorage } from '../../worker/history-journal';
 import { createFeedClass } from '../../worker/service';
 import { decodeTrainLatenessFeed } from '../../worker/train-lateness-feed';
 import { readTrainLateness, TrainLateness, TRAIN_LATENESS_FEED as FEED, TRAIN_LATENESS_LIMITS as LIMITS } from '../../worker/train-lateness';
-import { TransitTrouble } from '../../worker/transit-trouble';
+import { TransitTrouble, TROUBLE_LEDGER_LIMITS } from '../../worker/transit-trouble';
 import { isoDate, utcDate } from '../../worker/transit-trouble-reducer';
 import { METHOD_VERSION as BUS_METHOD } from '../../worker/transit-trouble-summary';
 import { fixture, SECRET } from '../helpers/transitTrouble';
@@ -411,7 +411,7 @@ describe('nightly train lateness', () => {
       if (field) h.db.prepare("UPDATE dale_train_control SET body=json_set(body, ?, ?)").run('$.used.' + field, LIMITS[field]);
       if (limit === 'shared-a' || limit === 'shared-b') {
         const a = limit === 'shared-a';
-        h.db.prepare(`UPDATE dale_archive_days SET ${a ? 'class_a' : 'class_b'}=?`).run(a ? A_LIMIT - CORRIDOR_RESERVE.a : B_LIMIT - CORRIDOR_RESERVE.b);
+        h.db.prepare(`UPDATE dale_archive_days SET ${a ? 'class_a' : 'class_b'}=?`).run(a ? TROUBLE_LEDGER_LIMITS.a : TROUBLE_LEDGER_LIMITS.b);
       }
       const noSpace = limit === 'archive-space' ? vi.spyOn(h.archive, 'reserveDerivedBytes').mockReturnValue(false) : undefined;
       const noWrites = limit === 'spare-writes' ? vi.spyOn(h.journal, 'reserveSpareWrites').mockReturnValue(false) : undefined;

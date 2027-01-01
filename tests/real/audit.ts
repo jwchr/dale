@@ -447,19 +447,22 @@ function missingTrainDays(trains: LimitHealth['trainLateness'], now: number): st
   return counted < saved ? `Stats has counted ${counted} of ${saved} saved days of trains.` : undefined;
 }
 
+/** Why a day is not scored, when Dale's own saves are at fault. NJ Transit putting two buses on many trips is not. */
 const LEFT_OUT: Record<string, string> = {
   gap: 'Dale saved nothing for over 10 minutes while buses ran', 'no-estimates': 'over 5% of its saves lack the estimates',
-  'two-buses': 'two buses shared over 5% of its trips',
 };
-/** The nightly score of NJ Transit's estimates. A server from before it has nothing to say, and a first night has no day yet. */
+/** The first days are scored on Jan 1, 2027, so by now one has to be. */
+const FIRST_SCORES_BY = Date.parse('2027-01-04T00:00:00Z');
+/** The nightly score of NJ Transit's estimates. A server from before it has nothing to say. */
 function estimateScoreProblems(score: LimitHealth['estimateScore'], now: number): string[] {
   if (!score) return [];
   const { leftOut = [], newestCountedDay } = score, done = [...leftOut.map(({ day }) => day), ...newestCountedDay ? [newestCountedDay] : []].sort();
   const newest = done.at(-1), age = (day: string) => now - Date.parse(`${day}T00:00:00Z`);
   // A day's buses run until the next morning and it is scored later that morning, so by then the day before it is under three days old.
-  return [...newest && age(newest) > 3 * 24 * HOUR ? [`The nightly score of NJ Transit's estimates stopped after ${newest}.`] : [],
-    ...leftOut.filter(({ day }) => age(day) < 3 * 24 * HOUR).map(({ day, reason }) =>
-      `${day} is not in the score of NJ Transit's estimates: ${LEFT_OUT[reason] ?? reason}.`)];
+  return [...!newest && now > FIRST_SCORES_BY ? ['The nightly score of NJ Transit\'s estimates has not finished a single day.'] : [],
+    ...newest && age(newest) > 3 * 24 * HOUR ? [`The nightly score of NJ Transit's estimates stopped after ${newest}.`] : [],
+    ...leftOut.filter(({ day, reason }) => LEFT_OUT[reason] && age(day) < 3 * 24 * HOUR).map(({ day, reason }) =>
+      `${day} is not in the score of NJ Transit's estimates: ${LEFT_OUT[reason]}.`)];
 }
 
 function oldGhostDays(t: LimitHealth['transitTrouble'], now: number): { problems: string[]; catchingUp: string[] } {

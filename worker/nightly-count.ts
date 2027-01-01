@@ -3,8 +3,9 @@ import { digestHex, sha256, sha256BytesHex } from './archive-digest';
 import { archiveUsage, debitArchiveUsage } from './archive-ledger';
 import type { ArchiveReader } from './arrival-backfill';
 import { DATABASE_HEADROOM_BYTES } from './arrival-confidence';
-import { A_LIMIT, B_LIMIT, CORRIDOR_RESERVE, type HistoryArchive, type HistoryBucket } from './history-archive';
+import type { HistoryArchive, HistoryBucket } from './history-archive';
 import type { HistoryJournal, HistoryStorage, LimitReason } from './history-journal';
+import { TROUBLE_LEDGER_LIMITS } from './transit-trouble';
 import { ArchiveFailure, STEP_MS, archiveIO } from './transit-trouble-archive';
 import { DAY_MS, integer, isoDate, utcDate } from './transit-trouble-reducer';
 
@@ -188,8 +189,9 @@ export abstract class NightlyCount {
     if (control.used.b + b > this.spec.limits.b) return this.refuse('class-b', now);
     if (a || b) {
       const used = archiveUsage(this.storage.sql, now);
-      if (used.a + a > A_LIMIT - CORRIDOR_RESERVE.a) return this.refuse('class-a', now);
-      if (used.b + b > B_LIMIT - CORRIDOR_RESERVE.b) return this.refuse('class-b', now);
+      // A count can be redone, a live answer that was not saved is gone: stop well before raw saving does.
+      if (used.a + a > TROUBLE_LEDGER_LIMITS.a) return this.refuse('class-a', now);
+      if (used.b + b > TROUBLE_LEDGER_LIMITS.b) return this.refuse('class-b', now);
     }
     return true;
   }
