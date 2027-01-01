@@ -43,8 +43,8 @@ table in the pull request that finishes an item, and delete the file when every 
 | B5 | Train board keeps the last good board through one failed call | `worker/` rail board | done, #486 |
 | B6 | One failed NJ Transit login retries sooner than an hour | `worker/` bus login | done, #486 |
 | B7 | Rate limit on public reads; minimum length for the owner secret; stop recording wrong codes past the cap | `worker/service.ts`, `read-limit.ts`, `owner-history.ts`, `ride-alerts.ts` | done, live Dec 25, 8:46 PM ET (300 requests a minute per address) |
-| B8 | Transit Trouble reads the fresh local copy like the other stats jobs (short plan first); weather and miles filled in | `worker/transit-trouble-summary.ts` | open: the weather and mileage extras stay on the list (D127); both still answer "unavailable" |
-| B9 | Cheaper proof than a full read-back after every save (plan first); a read-back drill script that opens a raw file from the archive (G4 changes how saves are proved; plan them together) | `worker/raw-archive.ts`, `scripts/` | in progress: plan #583; steps 1 and 2 live (#587, #594); step 3, weather only, is on since Dec 26 (#607) and runs two full days first |
+| B8 | Transit Trouble reads the fresh local copy like the other stats jobs (short plan first); weather and miles filled in | `worker/transit-trouble-summary.ts` | open: the fresh copy and the weather comparison (D127; it waits for more storm days). Miles are on Stats, from their own nightly count |
+| B9 | Cheaper proof than a full read-back after every save (plan first); a read-back drill script that opens a raw file from the archive (G4 changes how saves are proved; plan them together) | `worker/raw-archive.ts`, `scripts/` | done: plan #583; all ten feeds packed since Dec 30, a whole day at 42% of the write limit (#727) |
 | B10 | Road distances, never straight-line, in feet and miles, in Near me and Get me home (was A14; the walking-distance source goes through the "Checked before building" step and is fetched by a Worker route, so it follows the B rules) | `worker/`, `src/ui/rescueStrings.ts`, `i18n.ts` | done, #584 |
 
 ## C. Saved data that no screen shows (D108: "make a page for each ... a link on the main page")
@@ -69,7 +69,7 @@ terms do not allow it gets an owner-key page instead.
 
 | # | Item | Status |
 | --- | --- | --- |
-| D1 | "Get me to New York" (`VITE_NY_NOW`) and same-hour history (`VITE_HOUR_POOL`): two site settings, then a live check | "Get me to New York" is on; same-hour history (`VITE_HOUR_POOL`) is still open |
+| D1 | "Get me to New York" (`VITE_NY_NOW`) and same-hour history (`VITE_HOUR_POOL`): two site settings, then a live check | done: "Get me to New York" is on; same-hour history is always on since Dec 31 (the switch is gone), on the bus page too |
 
 ## E. Approved features never built
 
@@ -113,7 +113,7 @@ math. Rows in its order of value; Worker rows follow the B rules.
 | G1 | Daily copy of closed archive days to the Mac | Each closed day is copied and its file count and hashes checked against the archive | open |
 | G2 | Stats lateness rebuilt on GPS arrivals, one count per trip at one fixed stop (today it reads "stopped at" reports NJ Transit does not send) | Stats shows trips checked, 5+ and 10+ late and the worst trip from GPS arrivals, with a new method version | done, #519 and #539 |
 | G3 | Accuracy check: NJ Transit's predictions and the "Usually" range scored against GPS arrivals (offline script, private archive) | A dated result file gives error by how far ahead the prediction was, and the range's real coverage | in progress: the scoring tool (#600) and its first result, in `docs/ETA_BACKTEST.md`; a four-week run for the "Usually" range is under way |
-| G4 | Raw archive packed per feed every 15 minutes, each answer kept byte for byte with its own hash (plan first) (plan together with B9) | Plan reviewed; then packs restore every answer exactly and writes drop by about 95% | in progress: plan #583; steps 1 and 2 live (#587, #594); step 3, weather only, is on since Dec 26 (#607) and runs two full days first |
+| G4 | Raw archive packed per feed every 15 minutes, each answer kept byte for byte with its own hash (plan first) (plan together with B9) | Plan reviewed; then packs restore every answer exactly and writes drop by about 95% | done: plan #583; all ten feeds packed since Dec 30, a whole day at 42% of the write limit (#727) |
 | G5 | "Measured on N of the last M scheduled days" on the history card and the dashboard range | The card names measured and scheduled days; no-show days are never folded into the histogram | done: live since Dec 27, 2026 (#630, #644) |
 | G6 | Bus check headline from the band holding the middle trip; "It varies" when no band holds most | The headline can no longer contradict the bars | done, #501 |
 | G7 | Holidays, Christmas week and storm days kept out of ordinary weekdays (`docs/plans/2026-12-04-unusual-days.md`) | See the plan | done, live since Dec 27, 2026 (#645, #647, #648) |

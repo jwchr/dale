@@ -80,7 +80,7 @@ for (const lang of ['en', 'es'] as const) for (const scope of ['hour', 'trip'] a
   test(`Saturday ${scope} history uses the right labels and records (${lang}, 390 px)`, async ({ page }, testInfo) => {
     const es = lang === 'es', pooled = scope === 'hour';
     await page.setViewportSize({ width: 390, height: 900 }); // Neon P3-2: check the pooled lines at the 390 px rider width.
-    // Exercise the server-backed card with synthetic schedule and answer fixtures, without enabling requests for pooling.
+    // Exercise the server-backed card with synthetic schedule and answer fixtures.
     const ds = { ...demoDataset, meta: { ...demoDataset.meta, demo: false } };
     await page.route('**/data/corridor.json', (route) => route.fulfill({ json: ds }));
     const key: ConfidenceKey = { route: '165', direction: 0, stopId: 'D2', schedMinute: 14 * 60 + 6, dayType: 'saturday' };
@@ -93,7 +93,7 @@ for (const lang of ['en', 'es'] as const) for (const scope of ['hour', 'trip'] a
     if (measured.state !== 'ready' || measured.scope !== 'trip') throw new Error('Invalid exact trip test fixture');
     const { worst: _worst, best: _best, earliest: _earliest, ...totals } = measured;
     const trip = { ...measured, compared: 'ordinary', stormDate: '20261107', measurement: 'first-official-stopped-at-sample', scheduledDays: { measured: 9, scheduled: 10, from: '2026-09-05', to: '2026-11-07' } };
-    const query = new URLSearchParams({ route: '165', stop: 'D2', dir: '0', sched: '14:06', day: 'saturday' });
+    const query = new URLSearchParams({ route: '165', stop: 'D2', dir: '0', sched: '14:06', day: 'saturday', pool: 'hour' });
     await page.route('https://dale-live.test.workers.dev/v1/arrival-confidence?**', (route) => {
       expect(new URL(route.request().url()).searchParams.toString()).toBe(query.toString());
       return route.fulfill({ json: pooled ? { ...totals, scope, days: 7, hour: 14 } : trip });

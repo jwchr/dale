@@ -20,6 +20,8 @@ import { ButtonLabel } from './BilingualButtons';
 import { LiveSpeeds, Speeds } from './BusSpeeds';
 import { busCheckStrings, type BusCheckStrings } from './busCheckStrings';
 import { demoAnswer, tooFewPast } from './HowSure';
+import { howSureHourRange, howSureStrings } from './howSureStrings';
+import { comparedName } from './comparedStrings';
 import { stopNameCase } from '../domain/stopNameCase';
 import type { Lang, Strings } from './i18n';
 import type { MapStop } from './RouteMap';
@@ -235,6 +237,12 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
 
 type View = { state: 'loading' } | { state: 'none' } | ConfidenceResult | { state: 'demo'; answer: Ready };
 
+/** Whose trips these are when they are not this bus's own: the other buses of its hour, or that hour on the same holiday in past years. */
+export function hourNote(answer: Extract<Ready, { scope: 'hour' }>, lang: Lang): string {
+  const s = busCheckStrings[lang], range = howSureHourRange(answer.hour, lang), day = answer.pastSeasons && answer.compared && comparedName(answer.compared, lang);
+  return day ? s.historyPastNote(day, range) : s.historyHourNote(howSureStrings[lang].buses[answer.query.dayType], range);
+}
+
 function History({ ds, dep: boarding, toStopId, place, api, s, lang }: { ds: Dataset; dep: Departure; toStopId: string; place: string; api: string | undefined; s: BusCheckStrings; lang: Lang }) {
   const dep = useMemo(() => historyDeparture(ds, boarding, toStopId), [ds, boarding, toStopId]);
   const key = useMemo(() => confidenceKeyFor(ds, dep), [ds, dep]);
@@ -246,7 +254,7 @@ function History({ ds, dep: boarding, toStopId, place, api, s, lang }: { ds: Dat
     if (!api) { setView({ state: 'off' }); return; }
     let on = true;
     setView({ state: 'loading' });
-    void loadArrivalConfidence(api, key, dep.serviceDate).then(r => { if (on) setView(r); });
+    void loadArrivalConfidence(api, key, dep.serviceDate, undefined, true).then(r => { if (on) setView(r); });
     return () => { on = false; };
     // keyText stands for key.
   }, [keyText, ds.meta.demo, api, dep.serviceDate, dep.departs]);
@@ -261,13 +269,14 @@ function History({ ds, dep: boarding, toStopId, place, api, s, lang }: { ds: Dat
   else if (answer?.state === 'ready') {
     const bands = lateBands(answer);
     body = <>
+      {answer.scope === 'hour' && <p className="bus-check-note">{hourNote(answer, lang)}</p>}
       <p className="bus-check-note">{s.usual[usualBand(bands)]}</p>
       <div className="bus-check-bar" aria-hidden="true">{LATE_BANDS.map(b => bands[b] > 0 && <span key={b} className={`band-${b}`} style={{ flexGrow: bands[b] }} />)}</div>
       <ul className="bus-check-legend">{LATE_BANDS.map(b => <li key={b}><span className={`band-${b}`} aria-hidden="true" />{s.band[b]} · {bands[b]}</li>)}</ul>
     </>;
   }
   return <div className="bus-check-hist">
-    <h3>{answer?.state === 'ready' ? s.historyTitle(answer.samples) : s.historyHeading}{view.state === 'demo' && <span className="bus-check-sample"> · {s.historySample}</span>}</h3>
+    <h3>{answer?.state === 'ready' ? answer.scope === 'hour' ? s.historyHourTitle(answer.samples) : s.historyTitle(answer.samples) : s.historyHeading}{view.state === 'demo' && <span className="bus-check-sample"> · {s.historySample}</span>}</h3>
     {dep !== boarding && view.state !== 'none' && <p className="bus-check-note">{s.historyAt(place)}</p>}
     {body}
   </div>;

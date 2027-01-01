@@ -11,7 +11,6 @@ import { strings, type Lang } from './i18n';
 type Ready = Extract<ConfidenceAnswer, { state: 'ready' }>;
 type TripReady = Extract<Ready, { scope?: 'trip' }>;
 type View = { state: 'loading' } | { state: 'none' } | ConfidenceResult | { state: 'demo'; answer: Ready };
-const HOUR_POOL = import.meta.env.VITE_HOUR_POOL === '1';
 
 /** A labeled sample for demo data only: real summarize() shape, fictional dates and counts (meta.demo). */
 export function demoAnswer(key: ConfidenceKey, serviceDate: string, departs: number): TripReady {
@@ -54,7 +53,7 @@ export function HowSure({ ds, dep: boarding, lang, api, toStopId, place }: Props
     if (!api) { setView({ state: 'off' }); return; }
     let alive = true;
     setView({ state: 'loading' });
-    void loadArrivalConfidence(api, key, dep.serviceDate, undefined, HOUR_POOL).then((r) => { if (alive) setView(r); });
+    void loadArrivalConfidence(api, key, dep.serviceDate, undefined, true).then((r) => { if (alive) setView(r); });
     return () => { alive = false; };
     // keyText stands for key; the departure's time is part of it.
   }, [keyText, ds.meta.demo, api, dep.serviceDate, dep.departs]);
