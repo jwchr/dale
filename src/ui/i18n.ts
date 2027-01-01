@@ -192,6 +192,14 @@ const en = {
     runsNote: 'Each trip counts once, by its most delayed stop.',
     yPartial: 'Partial day: some GPS readings are missing.',
     late5: '5+ min late', late10: '10+ min late', worst: 'Worst delay', min: 'min',
+    estimates: {
+      title: 'How good are NJ Transit’s arrival times?', when: (lead: number) => `When it says a bus is ${lead} minutes away:`,
+      yesterday: 'Yesterday', days: (n: number, from: string) => `${n} ${n === 1 ? 'day' : 'days'} since ${from}`,
+      percent: (n: string) => `${n}%`, within: 'came within 3 minutes of that',
+      usual: (min: number) => min === 0 ? 'Usually within a minute of what it said' : min >= 30 ? 'Usually 30 min or more later than it said'
+        : min <= -10 ? 'Usually 10 min or more earlier than it said' : `Usually ${Math.abs(min)} min ${min > 0 ? 'later' : 'earlier'} than it said`,
+      checked: (n: string) => `${n} arrivals checked`, few: 'Not enough checked yet',
+    },
     rush: 'Rush hour vs other hours', rushHour: 'Rush hour', otherHours: 'Other hours',
     rushLine: (a: string, b: string) => `${a} late in rush hour, ${b} other hours`,
     trains: {
@@ -1036,6 +1044,14 @@ const es: Strings = {
     runsNote: 'Cada viaje cuenta una vez, por su parada con más retraso.',
     yPartial: 'Día parcial: faltan algunas lecturas de GPS.',
     late5: '5+ min tarde', late10: '10+ min tarde', worst: 'Peor retraso', min: 'min',
+    estimates: {
+      title: '¿Qué tan buenos son los horarios de llegada de NJ Transit?', when: (lead: number) => `Cuando dice que un autobús está a ${lead} minutos:`,
+      yesterday: 'Ayer', days: (n: number, from: string) => `${n} ${n === 1 ? 'día' : 'días'} desde el ${from}`,
+      percent: (n: string) => `${n} %`, within: 'llegó a 3 minutos o menos de esa hora',
+      usual: (min: number) => min === 0 ? 'Normalmente a menos de un minuto de lo que dijo' : min >= 30 ? 'Normalmente 30 min o más después de lo que dijo'
+        : min <= -10 ? 'Normalmente 10 min o más antes de lo que dijo' : `Normalmente ${Math.abs(min)} min ${min > 0 ? 'después' : 'antes'} de lo que dijo`,
+      checked: (n: string) => `${n} llegadas revisadas`, few: 'Aún no hay suficientes revisadas',
+    },
     rush: 'Hora pico vs otras horas', rushHour: 'Hora pico', otherHours: 'Otras horas',
     rushLine: (a: string, b: string) => `${a} tarde en hora pico, ${b} en otras horas`,
     trains: {

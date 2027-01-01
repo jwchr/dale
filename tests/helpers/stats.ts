@@ -1,4 +1,4 @@
-import { type AvailableStats, type LineStats, type RegionStats, type TrainStats } from '../../src/domain/stats';
+import { type AvailableStats, type EstimateStats, type LineStats, type RegionStats, type TrainStats } from '../../src/domain/stats';
 
 export const STATS_NOW = Date.parse('2026-12-07T14:16:00-05:00');
 export const SAMPLE_AT = STATS_NOW - 120_000;
@@ -44,4 +44,14 @@ export function trainStatsSample(): TrainStats {
         onTimeShare: 1 / 200, median: 'over', nineInTen: 'over' },
     ] },
   };
+}
+
+export function estimateStatsSample(): EstimateStats {
+  const none = { day: null, recent: null };
+  return { date: '2026-12-06', from: '2026-11-09', days: 27, routes: {
+    '163': { day: { checked: 99, within3: 90, usual: 0 }, recent: { checked: 1200, within3: 1032, usual: 0 } },
+    '164': { day: { checked: 100, within3: 50, usual: -2 }, recent: { checked: 900, within3: 700, usual: -10 } },
+    '165': { day: { checked: 2714, within3: 2171, usual: 1 }, recent: { checked: 71_402, within3: 57_835, usual: 30 } },
+    '165T': none, '166': none,
+  } };
 }

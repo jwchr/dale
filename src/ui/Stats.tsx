@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { STATS_PATH, STATS_REGIONS, STATS_ROUTES, STATS_TRAINS_ACCEPT, STATS_ZONE, YESTERDAY_ROUTES, isCalendarYesterday, parseStats, statsClock, type StatsResponse, type YesterdayRouteId } from '../domain/stats';
+import { STATS_PATH, STATS_REGIONS, STATS_ROUTES, STATS_ESTIMATES_ACCEPT, STATS_ZONE, YESTERDAY_ROUTES, isCalendarYesterday, parseStats, statsClock, type StatsResponse, type YesterdayRouteId } from '../domain/stats';
 import { formatTime12 } from '../domain/time';
+import { EstimateScore } from './EstimateScore';
 import { strings, type Lang } from './i18n';
 import { TrainStatsCard } from './TrainStatsCard';
 import './stats.css';
@@ -23,7 +24,7 @@ export function Stats({ api, lang, now, page }: { api: string; lang: Lang; now: 
       active = ctrl;
       const deadline = setTimeout(() => ctrl.abort(), 10_000);
       try {
-        const result = await fetch(api + STATS_PATH, { signal: ctrl.signal, headers: { accept: STATS_TRAINS_ACCEPT } });
+        const result = await fetch(api + STATS_PATH, { signal: ctrl.signal, headers: { accept: STATS_ESTIMATES_ACCEPT } });
         const body = result.ok ? parseStats(await result.json()) : null;
         if (active !== ctrl) return;
         // A failed refresh keeps the last good numbers; the source-age warning shows once they are old.
@@ -196,6 +197,8 @@ export function Stats({ api, lang, now, page }: { api: string; lang: Lang; now: 
         <p className="small muted">{s.runsNote}</p>
       </> : unavailable}
       {y && data.yesterday?.partial && <p className="small muted">{s.yPartial}</p>}
+      {data.estimates && <EstimateScore data={data.estimates} route={shownRoute} day={data.yesterday?.date} lang={lang} n={n} date={date}
+        dayName={data.yesterday && !isCalendarYesterday(data.yesterday.date, now) ? weekday(data.yesterday.date) : s.estimates.yesterday} />}
       {source(s.ySource, y && data.yesterday ? s.from(date(data.yesterday.date)) : undefined)}
     </section>
 
