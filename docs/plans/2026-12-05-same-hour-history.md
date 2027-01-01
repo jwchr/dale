@@ -69,8 +69,9 @@ that service day's buses, never with Sunday's hour 0).
   answer never share a cache entry. It pools only when the request carries `pool=hour`; without it, it answers the exact trip as today, so a tab
   still running the old app never gets pooled numbers under exact-trip words.
 - Query: `parseConfidenceQuery` accepts the five keys as today, or six with exactly `pool=hour`.
-- Client: sends `pool=hour` only when the build flag `VITE_HOUR_POOL` is on (default off), because the Worker
-  live now rejects an extra key.
+- Client: always sends `pool=hour` for an ordinary date, from "How sure are we?" and from the bus page's history
+  (since Dec 31, 2026; until then a build flag, `VITE_HOUR_POOL`, kept it off while the live Worker rejected the extra
+  key). The Dashboard's usual range stays on the bus's own trips.
 
 ## Tests
 - Unit: exact cell at minimum wins; short exact + pool with five distinct days gives `hour` with correct
@@ -86,7 +87,7 @@ that service day's buses, never with Sunday's hour 0).
 ## Release order
 1. Merge (client flag off: the live app behaves exactly as today).
 2. After the running backfill finishes and with Jeff's OK: deploy the Worker (accepts `pool=hour`).
-3. Set the `VITE_HOUR_POOL` repository variable and rebuild Pages; check live in EN and ES at 390 px. The build
-   PR adds `VITE_HOUR_POOL: ${{ vars.VITE_HOUR_POOL }}` to the env of the Pages `npm run build` step in
-   `ci.yml`, next to `VITE_NY_NOW`, so the variable reaches that build and every later one keeps it.
+3. Done Dec 31, 2026: the flag is gone and the site always asks; check live at 390 px. Measured that day on 330
+   scheduled trips at stops, on the live Worker: 5 more answers on three January days, mostly Saturdays on 163 to 166;
+   other lines gain from about mid-January, when their weekend buses have five days saved.
 Risky in Dale (Worker change): reviewed by CodeRabbit plus Neon.

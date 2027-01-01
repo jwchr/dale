@@ -7,6 +7,7 @@ import { njtNamedHolidaysIn } from '../../src/domain/holidays';
 import { comparedName } from '../../src/ui/comparedStrings';
 import { howSureHourRange } from '../../src/ui/howSureStrings';
 import { demoAnswer, tooFewPast } from '../../src/ui/HowSure';
+import { hourNote } from '../../src/ui/BusCheck';
 import { liveDataset as ds } from '../helpers/liveBus';
 
 // Synthetic only: T1 (route 165) at stop "1" at 7:00 AM on weekdays.
@@ -133,6 +134,13 @@ describe('what an answer was compared with', () => {
     for (const wrong of [{ compared: undefined }, { compared: 'ordinary' }, { pastSeasons: undefined }, { pastSeasons: 0 }, { pastSeasons: 2 }, { days: 0 }])
       expect(parseConfidenceAnswer({ ...past, ...wrong }, key, FRIDAY), JSON.stringify(wrong)).toBeUndefined();
     expect(parseConfidenceAnswer({ ...ready(), ...named, pastSeasons: 1 }, key, FRIDAY)).toBeUndefined();
+  });
+  it('the bus page says whose trips they are: the buses of its hour, or that holiday in past years', () => {
+    const hour = parseConfidenceAnswer({ ...pooledReady(), compared: 'ordinary' }, key)!, past = parseConfidenceAnswer({ ...pooledReady(), ...named, pastSeasons: 1, days: 1 }, key, FRIDAY)!;
+    if (hour.state !== 'ready' || hour.scope !== 'hour' || past.state !== 'ready' || past.scope !== 'hour') throw new Error('Invalid fixture');
+    expect(hourNote(hour, 'en')).toBe('Too few trips of this bus yet, so these are the weekday buses here between 7 and 8 AM.');
+    expect(hourNote(past, 'en')).toBe('These are the buses here between 7 and 8 AM, Black Friday in past years.');
+    expect(hourNote(past, 'es')).toBe('Estos son los autobuses aquí entre las 7 y las 8 a. m., el Black Friday de años anteriores.');
   });
   it('says there is no past year yet, or how many buses there are', () => {
     const none = parseConfidenceAnswer(low({ ...named, pastSeasons: 0 }), key, FRIDAY)!, some = parseConfidenceAnswer(low({ ...named, pastSeasons: 1, samples: 3 }), key, FRIDAY)!;
