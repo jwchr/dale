@@ -51,8 +51,8 @@ export function closing(aheadM: number, gapM: number, metersPerMs: number, drive
 }
 /** A moving bus works its gap in like a damped spring instead: `meters` ahead of the estimate and `pace` faster than it at `from`, in
  *  ms the bus has driven, pulled in at `rate` a ms. Its speed never steps when a report comes, it only eases toward the new estimate.
- *  On Jan 1, 2027, replaying 480 bus-hours of that day's answers, the even closing had a drawn bus's speed jump by half or more at 29 in
- *  100 reports, and drop by a third or more at 19; this has 7 and under 1. */
+ *  On Jan 1, 2027, replaying 632 bus-hours of that day's answers with every route's road, the even closing had a drawn bus's speed jump by
+ *  half or more at 22 in 100 reports, and drop by a third or more at 21; this has 2, and 10 (`AHEAD_MS`: 1 without it). */
 export interface Easing { meters: number; pace: number; rate: number; from: number }
 /** How hard the gap is pulled in: most of it is gone in about 20 seconds. */
 const EASE_RATE = 0.12 / 1000;

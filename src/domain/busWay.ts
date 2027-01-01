@@ -34,7 +34,7 @@ const ASIDE_M_PER_MS = 0.02, ASIDE_MOST_MS = 15_000, ASIDE_MOST_M_PER_MS = 0.05;
  *  bus-hours of that day's answers, such a bus was drawn a median 18 m and one time in ten 289 m off the path it really drove, cut
  *  corners, slid sideways onto each new report, and was drawn over 90 mph 3% of the time (a bus signed 190 on a highway leaped back over
  *  a mile, twice). Drawn this way it is 1 m and 54 m off, and over 90 mph 0.2% of the time. (That count had only Dale's own routes'
- *  roads. With every route's, as the map has them, such a bus is one off its route, 3 reports in 100: one time in ten it is 41 m off the
+ *  roads. With every route's, as the map has them, such a bus is one off its route, 3 reports in 100: one time in ten it is 34 m off the
  *  path it really drove, 124 m guessed straight ahead, and a median 239 m behind where it is, 102 m guessed.) */
 const TRAIL_MS = 30_000;
 
