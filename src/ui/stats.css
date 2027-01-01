@@ -29,6 +29,7 @@
 .sm-peak { display: flex; gap: 12px; align-items: center; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 8px 0; }
 .sm-peak > p { margin: 0; }
 .sm-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: 10px; }
+.sm-part { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 14px; }
 .sm-pair > div { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px; min-width: 0; }
 .sm-grid4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: 10px; margin: 4px 0 12px; }
 .sm-grid4 > div { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px; }

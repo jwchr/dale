@@ -192,6 +192,14 @@ const en = {
     runsNote: 'Each trip counts once, by its most delayed stop.',
     yPartial: 'Partial day: some GPS readings are missing.',
     late5: '5+ min late', late10: '10+ min late', worst: 'Worst delay', min: 'min',
+    estimates: {
+      title: 'How good are NJ Transit’s arrival times?', when: (lead: number) => `When it says a bus is ${lead} minutes away:`,
+      yesterday: 'Yesterday', days: (n: number) => `Over ${n} days`,
+      percent: (n: string) => `${n}%`, within: 'came within 3 min of that',
+      usual: (min: number) => min === 0 ? 'Usually came within a minute of that' : min >= 30 ? 'Usually came 30 min or more later'
+        : min <= -10 ? 'Usually came 10 min or more earlier' : `Usually came ${Math.abs(min)} min ${min > 0 ? 'later' : 'earlier'}`,
+      checked: (n: string) => `${n} arrivals checked`, few: 'Not enough checked yet',
+    },
     rush: 'Rush hour vs other hours', rushHour: 'Rush hour', otherHours: 'Other hours',
     rushLine: (a: string, b: string) => `${a} late in rush hour, ${b} other hours`,
     trains: {
@@ -1036,6 +1044,14 @@ const es: Strings = {
     runsNote: 'Cada viaje cuenta una vez, por su parada con más retraso.',
     yPartial: 'Día parcial: faltan algunas lecturas de GPS.',
     late5: '5+ min tarde', late10: '10+ min tarde', worst: 'Peor retraso', min: 'min',
+    estimates: {
+      title: '¿Qué tan buenos son los horarios de llegada de NJ Transit?', when: (lead: number) => `Cuando dice que un autobús está a ${lead} minutos:`,
+      yesterday: 'Ayer', days: (n: number) => `En ${n} días`,
+      percent: (n: string) => `${n}%`, within: 'llegó a 3 min o menos de esa hora',
+      usual: (min: number) => min === 0 ? 'Suele llegar a menos de un minuto de esa hora' : min >= 30 ? 'Suele llegar 30 min o más después'
+        : min <= -10 ? 'Suele llegar 10 min o más antes' : `Suele llegar ${Math.abs(min)} min ${min > 0 ? 'después' : 'antes'}`,
+      checked: (n: string) => `${n} llegadas revisadas`, few: 'Aún no hay suficientes revisadas',
+    },
     rush: 'Hora pico vs otras horas', rushHour: 'Hora pico', otherHours: 'Otras horas',
     rushLine: (a: string, b: string) => `${a} tarde en hora pico, ${b} en otras horas`,
     trains: {

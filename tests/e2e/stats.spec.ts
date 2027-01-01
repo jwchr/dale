@@ -1,9 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
-import { SAMPLE_AT, statsSample, trainStatsSample } from '../helpers/stats';
+import { estimateStatsSample, SAMPLE_AT, statsSample, trainStatsSample } from '../helpers/stats';
 import { dataStrings } from '../../src/ui/dataStrings';
 import { strings, type Lang } from '../../src/ui/i18n';
 import { stormStrings } from '../../src/ui/stormStrings';
-import { STATS_TRAINS_ACCEPT } from '../../src/domain/stats';
+import { STATS_ESTIMATES_ACCEPT } from '../../src/domain/stats';
 
 const API = 'https://dale-live.test.workers.dev';
 test.use({ serviceWorkers: 'block' });
@@ -208,13 +208,57 @@ for (const lang of ['en', 'es'] as const) test(`names the date instead of yester
   await expect(stats.getByRole('heading', { name: lang === 'es' ? 'Sus líneas del dom, 6 de dic' : 'Your lines on Sun, Dec 6' })).toBeVisible();
 });
 
+for (const lang of ['en', 'es'] as const) test(`shows how good NJ Transit's arrival times were, per line, in ${lang}`, async ({ page }, testInfo) => {
+  const es = lang === 'es', sample = { ...statsSample(), estimates: estimateStatsSample() };
+  await page.setViewportSize({ width: 390, height: 820 });
+  const { link, stats } = await openHome(page, lang, sample);
+  await link.click();
+  const title = es ? '¿Qué tan buenos son los horarios de llegada de NJ Transit?' : 'How good are NJ Transit’s arrival times?';
+  const card = stats.locator('section').filter({ has: page.getByRole('heading', { name: title }) }), boxes = card.locator('.sm-pair > div');
+  await expect(card).toContainText(es ? 'Cuando dice que un autobús está a 10 minutos:' : 'When it says a bus is 10 minutes away:');
+  await expect(boxes).toHaveText(es
+    ? [/^Ayer80%llegó a 3 min o menos de esa horaSuele llegar 1 min después2,714 llegadas revisadas$/,
+      /^En 27 días81%llegó a 3 min o menos de esa horaSuele llegar 30 min o más después71,402 llegadas revisadas$/]
+    : [/^Yesterday80%came within 3 min of thatUsually came 1 min later2,714 arrivals checked$/,
+      /^Over 27 days81%came within 3 min of thatUsually came 30 min or more later71,402 arrivals checked$/]);
+  await card.screenshot({ path: testInfo.outputPath(`estimates-${lang}-390.png`), animations: 'disabled' });
+  // 99 arrivals are too few for a share, and 100 are enough.
+  await stats.getByRole('button', { name: '163', exact: true }).click();
+  await expect(boxes.first()).toHaveText(es ? 'AyerAún no hay suficientes revisadas' : 'YesterdayNot enough checked yet');
+  await expect(boxes.last()).toContainText(es ? 'Suele llegar a menos de un minuto de esa hora' : 'Usually came within a minute of that');
+  await stats.getByRole('button', { name: '164', exact: true }).click();
+  await expect(boxes.first()).toContainText('50%');
+  await expect(boxes.first()).toContainText(es ? 'Suele llegar 2 min antes' : 'Usually came 2 min earlier');
+  await expect(boxes.last()).toContainText(es ? 'Suele llegar 10 min o más antes' : 'Usually came 10 min or more earlier');
+  await stats.getByRole('button', { name: '165', exact: true }).click();
+  await page.setViewportSize({ width: 320, height: 820 });
+  await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await card.screenshot({ path: testInfo.outputPath(`estimates-${lang}-320-large.png`), animations: 'disabled' });
+});
+
+test('shows only the longer score while the day above it is not scored yet, and one box after the first day', async ({ page }) => {
+  const sample = { ...statsSample(), estimates: { ...estimateStatsSample(), date: '2026-12-05' } };
+  const { link, stats } = await openHome(page, 'en', sample);
+  await link.click();
+  const card = stats.locator('section').filter({ hasText: 'How good are NJ Transit’s arrival times?' }), boxes = card.locator('.sm-pair > div');
+  await expect(boxes).toHaveCount(1);
+  await expect(boxes).toContainText('Over 27 days');
+  const one = estimateStatsSample().routes, same = Object.fromEntries(Object.entries(one).map(([route, { day }]) => [route, { day, recent: day }]));
+  await page.route(API + '/v1/stats', route => route.fulfill({ json: { ...statsSample(), estimates: { date: '2026-12-06', from: '2026-12-06', days: 1, routes: same } } }));
+  await page.reload();
+  await link.click();
+  await expect(boxes).toHaveCount(1);
+  await expect(boxes).toContainText('Yesterday80%');
+});
+
 for (const lang of ['en', 'es'] as const) test(`shows and expands both train periods in ${lang} at phone widths`, async ({ page }, testInfo) => {
   const es = lang === 'es';
   await page.setViewportSize({ width: 390, height: 820 });
   const { link, stats } = await openHome(page, lang, { ...statsSample(), trains: trainStatsSample() });
   const requested = page.waitForRequest(r => r.url() === API + '/v1/stats');
   await link.click();
-  expect((await requested).headers().accept).toBe(STATS_TRAINS_ACCEPT);
+  expect((await requested).headers().accept).toBe(STATS_ESTIMATES_ACCEPT);
   const card = stats.getByRole('region', { name: es ? 'Trenes' : 'Trains', exact: true });
   await expect(card).toBeVisible();
   await expect(card.locator('xpath=preceding-sibling::section[1]')).toContainText(es ? 'Sus líneas ayer' : 'Your lines yesterday');
