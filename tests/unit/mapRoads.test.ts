@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { drivenMs, type Line } from '../../src/domain/deadReckon';
+import { onwardMs, type Line } from '../../src/domain/deadReckon';
 import type { FleetPacket, FleetVehicle } from '../../src/domain/fleet';
 import { fleetBearing, fleetMotion, startFleetMotion } from '../../src/domain/fleetMotion';
 import { forkAhead, keptRoads, mapRoads, roadsBetween } from '../../src/domain/mapRoads';
@@ -59,13 +59,13 @@ const packet = (v: FleetVehicle): FleetPacket => ({ v: 1, source: 'NJ Transit', 
 it('drives a bus round the corner with its road, and faces it that way', () => {
   // Reported 8 m beside the road, as bus GPS is: it is drawn on the road.
   const bus = (meters: number, when: number) => report({ lat: at(meters).lat, lon: at(meters).lon + 0.0001 }, when);
-  const first = bus(600, START), second = bus(900, START + 30_000), now = second.at;
+  const first = bus(450, START), second = bus(750, START + 30_000), now = second.at;
   const motion = startFleetMotion(packet(first), packet(second), now, undefined, [], only);
   const [reported] = fleetMotion(motion, now);
-  expect(reported!.lat).toBeCloseTo(second.lat, 6);
+  expect(reported!.lat).toBeCloseTo(at(750 + 0.01 * onwardMs(0)).lat, 6);
   expect(reported!.lon).toBeCloseTo(-74, 6);
   expect(fleetBearing(motion.get('mock-a'), now)).toBeCloseTo(0, 0);
-  const later = now + 30_000, on = 900 + 0.01 * drivenMs(30_000), [turned] = fleetMotion(motion, later);
+  const later = now + 30_000, on = 750 + 0.01 * onwardMs(30_000), [turned] = fleetMotion(motion, later);
   expect(turned!.lat).toBeCloseTo(CORNER, 6);
   expect(turned!.lon).toBeCloseTo(at(on).lon, 5);
   expect(fleetBearing(motion.get('mock-a'), later)).toBeCloseTo(90, 0);

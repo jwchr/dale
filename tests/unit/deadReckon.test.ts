@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DRIVE_ENDS_MS, FULL_PACE_MS, closing, drivenMs, driveSpot, lineBearing, openShare, roadHeading, startDrive, straightHeading, type Heading, type Line } from '../../src/domain/deadReckon';
+import { DRIVE_ENDS_MS, FULL_PACE_MS, PLACE_AGE_MS, closing, drivenMs, driveSpot, lineBearing, onwardMs, openShare, roadHeading, startDrive, straightHeading, type Heading, type Line } from '../../src/domain/deadReckon';
 
 const AT = Date.parse('2026-12-28T13:00:00Z'), DEG = 111_320, HALF_MILE_SPEED = 0.012; // 12 m a second, about 27 mph
 /** A made-up road: 2 km north, then 2 km east. */
@@ -16,30 +16,49 @@ describe('driving on and closing a gap', () => {
     expect(drivenMs(DRIVE_ENDS_MS)).toBe(97_500);
     expect(drivenMs(3_600_000)).toBe(97_500);
   });
-  it('closes a gap over at least 45 seconds, never at more than half again the pace, nor by backing up', () => {
+  it('closes a gap over at least 15 seconds, never at more than twice the pace, nor by backing up', () => {
     const length = (ahead: number) => closing(ahead, Math.abs(ahead), HALF_MILE_SPEED, 0, AT).length;
     expect(closing(0, 0, HALF_MILE_SPEED, 0, AT).length).toBe(0);
-    expect(length(-60)).toBe(45_000);
-    expect(length(60)).toBe(45_000);
-    expect(length(-480) * 0.5 * HALF_MILE_SPEED).toBeCloseTo(480, 6);
+    expect(length(-60)).toBe(15_000);
+    expect(length(60)).toBe(15_000);
+    expect(length(-480) * HALF_MILE_SPEED).toBeCloseTo(480, 6);
     expect(length(480) * 0.65 * HALF_MILE_SPEED).toBeCloseTo(480, 6);
     // Far behind, it still catches up no faster than that, so it never races.
-    expect(length(-1400) * 0.5 * HALF_MILE_SPEED).toBeCloseTo(1400, 6);
+    expect(length(-1400) * HALF_MILE_SPEED).toBeCloseTo(1400, 6);
   });
   it('counts a gap in driven time, and on the clock for a standing bus', () => {
     const moving = closing(-60, 60, HALF_MILE_SPEED, 10_000, AT), standing = closing(60, 60, 0, 10_000, AT);
-    expect([10_000, 32_500, 55_000, 90_000].map(driven => openShare(moving, driven, AT))).toEqual([1, 0.5, 0, 0]);
+    expect([10_000, 17_500, 25_000, 90_000].map(driven => openShare(moving, driven, AT))).toEqual([1, 0.5, 0, 0]);
     expect([0, 45_000, 90_000].map(ms => openShare(standing, 10_000, AT + ms))).toEqual([1, 0.5, 0]);
+  });
+});
+
+describe('the place in a report is older than its time', () => {
+  it('draws a moving bus 20 seconds past it, and a standing one right there (Jeff, Dec 31, 2026: "none of the buses passed when they were supposed to pass")', () => {
+    expect(along(driveSpot(startDrive(heading(500, AT), AT), AT))).toBeCloseTo(500 + HALF_MILE_SPEED * 20_000, 3);
+    expect(along(driveSpot(startDrive(heading(500, AT, 0), AT), AT))).toBeCloseTo(500, 3);
+  });
+  it('catches up with a bus that sped up within three reports', () => {
+    // It drove 6 m a second, then 12: the drawn bus is beside the real one 45 seconds later, without going over twice its pace.
+    let drive = startDrive(heading(300, AT, 0.006), AT), last = along(driveSpot(drive, AT));
+    for (let s = 1; s <= 60; s++) {
+      const now = AT + s * 1000, spot = driveSpot(drive, now), on = along(spot);
+      expect(on - last).toBeGreaterThan(0);
+      expect(on - last).toBeLessThanOrEqual(0.012 * 1000 * 2 + 0.01);
+      last = on;
+      if (s % 15 === 0) drive = startDrive(heading(300 + 12 * s, now), now, { spot, drive });
+    }
+    expect(last).toBeCloseTo(300 + 12 * 60 + 12 * 20, 0);
   });
 });
 
 describe('a bus on its road between reports', () => {
   it('turns the corner with the road and faces the way it runs', () => {
-    const drive = startDrive(heading(1900, AT), AT);
+    const drive = startDrive(heading(1700, AT), AT);
     expect(driveSpot(drive, AT).bearing).toBeCloseTo(0, 0);
     const later = driveSpot(drive, AT + 20_000);
     expect(later.lat).toBeCloseTo(corner, 8);
-    expect(along(later)).toBeCloseTo(1900 + HALF_MILE_SPEED * drivenMs(20_000), 0);
+    expect(along(later)).toBeCloseTo(1700 + HALF_MILE_SPEED * onwardMs(20_000), 0);
     expect(later.bearing).toBeCloseTo(90, 0);
     expect(lineBearing(ROAD, 0)).toBeCloseTo(0, 0);
     expect(lineBearing(ROAD, 9999)).toBeCloseTo(90, 0);
@@ -80,8 +99,8 @@ describe('a bus on its road between reports', () => {
     expect(startDrive(heading(3950, now, 0), now, { spot: driveSpot(first, now), drive: first }).gapM).toBeCloseTo(50, 6);
   });
   it('is drawn at once at a report too far away to have been driven', () => {
-    const drive = startDrive(heading(3900, AT), AT, { spot: { lat: 40.8, lon: -74 } });
-    expect(along(driveSpot(drive, AT))).toBeCloseTo(3900, 3);
+    const drive = startDrive(heading(3500, AT), AT, { spot: { lat: 40.8, lon: -74 } });
+    expect(along(driveSpot(drive, AT))).toBeCloseTo(3500 + HALF_MILE_SPEED * PLACE_AGE_MS, 3);
   });
   it('glides across to its road when it was drawn off it', () => {
     const spot = { lat: 40.8, lon: -74.001 }, drive = startDrive(heading(0, AT), AT, { spot });
@@ -139,8 +158,8 @@ describe('what the reports say', () => {
   it('goes straight on without a road, and nowhere from one report or none', () => {
     const a = { lat: 40.8, lon: -74, observedAt: AT }, b = { lat: 40.803, lon: -74, observedAt: AT + 30_000 };
     const h = straightHeading([a, b])!;
-    expect(driveSpot(startDrive(h, b.observedAt), b.observedAt)).toMatchObject({ lat: 40.803, lon: -74 });
-    expect(driveSpot(startDrive(h, b.observedAt), b.observedAt + 10_000).lat).toBeCloseTo(40.803 + 0.0001 * drivenMs(10_000) / 1000, 6);
+    expect(driveSpot(startDrive(h, b.observedAt), b.observedAt)).toMatchObject({ lat: expect.closeTo(40.803 + 0.0001 * PLACE_AGE_MS / 1000, 6), lon: -74 });
+    expect(driveSpot(startDrive(h, b.observedAt), b.observedAt + 10_000).lat).toBeCloseTo(40.803 + 0.0001 * onwardMs(10_000) / 1000, 6);
     expect(straightHeading([a])).toBeUndefined();
     expect(straightHeading([])).toBeUndefined();
     expect(straightHeading([a, { ...b, lat: 41.2 }])).toBeUndefined();

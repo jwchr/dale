@@ -1,4 +1,4 @@
-import { AVERAGE_MS, closing, drivenMs, JUMP_M, lineBearing, openShare, spotAt, type Closing, type Line, type Spot } from './deadReckon';
+import { AVERAGE_MS, closing, drivenMs, JUMP_M, lineBearing, onwardMs, openShare, spotAt, type Closing, type Line, type Spot } from './deadReckon';
 import { routeNumber } from './busLines.ts';
 import { distanceM } from './direction';
 import { bearingBetween } from './mapTilt';
@@ -82,7 +82,7 @@ export function average(places: readonly { at: number; meters: number }[], at: n
 }
 
 /** Where the last report says it should be by now: on at its average speed, and no further than a fork where Dale cannot tell which way it takes. */
-const expected = (way: Way, now: number) => Math.max(way.meters, Math.min(way.until, way.meters + way.metersPerMs * drivenMs(now - way.at)));
+const expected = (way: Way, now: number) => Math.max(way.meters, Math.min(way.until, way.meters + way.metersPerMs * onwardMs(now - way.at)));
 
 /** The bus is usually drawn a little ahead of or behind a new report's own estimate, or beside it. It works the difference in as it drives,
  *  along its way, so it never stops, leaps, cuts a corner, or hops back to the reported place (Jeff, Dec 28 and 29, 2026). */
