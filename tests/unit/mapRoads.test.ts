@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { onwardMs, type Line } from '../../src/domain/deadReckon';
 import type { FleetPacket, FleetVehicle } from '../../src/domain/fleet';
-import { fleetBearing, fleetMotion, startFleetMotion } from '../../src/domain/fleetMotion';
+import { fleetBearing, fleetMotion, startFleetMotion, type FleetMotion } from '../../src/domain/fleetMotion';
 import { forkAhead, keptRoads, mapRoads, roadsBetween } from '../../src/domain/mapRoads';
 import type { RouteGeometry } from '../../src/domain/routeDistance';
 import type { Dataset } from '../../src/domain/types';
@@ -84,6 +84,20 @@ it('waits at a fork instead of driving on where neither road goes', () => {
   const third = report(at(1300), START + 60_000), drawn = fleetMotion(motion, third.at), next = startFleetMotion(packet(second), packet(third), third.at, motion, drawn, both);
   expect(fleetBearing(next.get('mock-a'), third.at + 20_000)).toBeCloseTo(90, 0);
   expect(fleetMotion(next, third.at + 20_000)[0]!.lat).toBeCloseTo(CORNER, 6);
+});
+
+it('stays at the fork, and never backs away from it, when another report comes from before it (CodeRabbit on #740)', () => {
+  const first = report(at(600), START), second = report(at(900), START + 30_000), third = report(at(930), START + 45_000);
+  const waiting = startFleetMotion(packet(first), packet(second), second.at + 20_000, undefined, [], both), now = third.at + 20_000;
+  const along = (m: FleetMotion, when: number) => { const [bus] = fleetMotion(m, when); return (bus!.lat - 40.8) * LAT + (bus!.lon + 74) * LON; };
+  // Waiting at the fork by the time the next report comes: drawn standing, though its pace is 10 m a second.
+  const before = along(waiting, now);
+  expect(before).toBeGreaterThan(995);
+  expect(along(waiting, now - 1000)).toBeCloseTo(before, 6);
+  const motion = startFleetMotion(packet(second), packet(third), now, waiting, fleetMotion(waiting, now), both);
+  let last = before;
+  for (let s = 0; s <= 20; s++) { const here = along(motion, now + s * 1000); expect(here).toBeGreaterThan(last - 0.01); last = here; }
+  expect(last).toBeLessThan(1070);
 });
 
 it('takes the new route\'s road when a bus changes routes on a street both share', () => {

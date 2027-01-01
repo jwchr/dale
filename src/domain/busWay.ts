@@ -119,9 +119,11 @@ export function joinWay(way: Way, drawn: Spot, now: number, speed?: number): Way
   const target = expected(way, now), reach = JUMP_M + target - way.meters, on = alongLine(line, drawn, target, reach), foot = spotAt(line, on), beside = distanceM(drawn, foot);
   if (beside > JUMP_M) return plain;
   const meters = on - target, length = Math.max(ASIDE_MS, Math.min(ASIDE_MOST_MS, beside / ASIDE_M_PER_MS), beside / ASIDE_MOST_M_PER_MS);
-  const driven = drivenMs(now - way.at), pace = way.metersPerMs;
-  // A standing bus has no pace to ease along: it closes on the clock.
-  return { ...plain, ahead: pace > 0 ? easing(meters, (speed ?? pace) - pace, pace, driven) : { meters, ...closing(meters, Math.abs(meters), pace, driven, now) },
+  // How fast its estimate itself moves right now: none for a standing bus, and none for one waiting at a fork, whatever its pace.
+  const driven = drivenMs(now - way.at), going = (target - expected(way, now - 200)) / 200;
+  // An estimate that stands has no pace to ease along: the gap closes on the clock, as it always did. Eased against the bus's pace, one
+  // waiting at a fork backed away from it at each new report (CodeRabbit on #740).
+  return { ...plain, ahead: going > 0 ? easing(meters, (speed ?? going) - going, going, driven) : { meters, ...closing(meters, Math.abs(meters), way.metersPerMs, driven, now) },
     aside: { lat: drawn.lat - foot.lat, lon: drawn.lon - foot.lon, from: now, length } };
 }
 
