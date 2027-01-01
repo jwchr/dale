@@ -36,6 +36,10 @@ export const JITTER_M = 100;
 export const MAX_SPEED_MPS = 35;
 /** GPS noise allowed for when judging speed between two fixes. */
 export const GPS_NOISE_M = 50;
+/** NJ Transit gives a whole batch of buses one time, so the seconds between two fixes can read up to this many too few. Without room
+ *  for it a bus at highway speed was called a bad reading: 370 of 37,668 fixes on the 163 to 166 in three recorded hours of Dec 31,
+ *  2026, and 46 with it. Fixes close together get half their gap, so a real jump just before the rider's stop is still refused. */
+const STAMP_SLIP_S = 10;
 
 
 function flat(lat0: number) {
@@ -118,7 +122,7 @@ export function rideGuide(
   if (previous) {
     const seconds = (last.observedAt - previous.observedAt) / 1000;
     const moved = metres(here.progress) - metres(previous.progress);
-    if (seconds > 0 && moved > JITTER_M && (moved - GPS_NOISE_M) / seconds > MAX_SPEED_MPS) return { basis: 'uncertain', reason: 'inconsistent' };
+    if (seconds > 0 && moved > JITTER_M && (moved - GPS_NOISE_M) / (seconds + Math.min(STAMP_SLIP_S, seconds / 2)) > MAX_SPEED_MPS) return { basis: 'uncertain', reason: 'inconsistent' };
   }
   const guide = stageAt(reach.progress, reach.pos);
   // Before saying "press now", "this is your stop" or "passed", take the less advanced of the newest

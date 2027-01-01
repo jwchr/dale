@@ -81,6 +81,9 @@ describe('ride guide: a stop count only from fresh, unambiguous GPS on a trip wi
     const run = (newest: number, history: VehicleObservation[]) => g(lock(along(newest), 'tracked', NOW - 1_000), 0, 4, history, line, ids);
     // 400 m in 5 s (80 m/s) is not a bus: no "press now".
     expect(run(1_000, [obs(along(600), NOW - 6_000)])).toEqual({ basis: 'uncertain', reason: 'inconsistent' });
+    // A bus at 65 mph whose fixes carry times 20 s apart though they were 30 s apart (873 m): still counted. Twice that is not a bus.
+    expect(run(1_000, [obs(along(127), NOW - 21_000)])).toMatchObject({ basis: 'gps' });
+    expect(run(1_746, [obs(along(0), NOW - 21_000)])).toEqual({ basis: 'uncertain', reason: 'inconsistent' });
     // The same 400 m in 30 s (13 m/s) is fine: the bus has left S3, ask for S4 now.
     expect(run(1_000, [obs(along(600), NOW - 31_000)])).toMatchObject({ stage: 'request' });
     // A real bus 2 s apart, 25 m/s plus 15 m of GPS noise (65 m): not judged, no false disagreement.

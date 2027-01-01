@@ -475,12 +475,12 @@ describe('ride checks', () => {
       const stored = JSON.parse(String(h.db.prepare('SELECT session FROM dale_ride_alerts WHERE id=?').get(id)!.session)) as { history: { observedAt: number }[] };
       expect(stored.history.some((p) => p.observedAt === h.now() - 1000)).toBe(gap > 30_000);
       if (gap > 30_000) h.restart(); // after a restart the stored row is the fallback
-      // Two stops in 30 seconds: an impossible jump from stop 1, though not from stop 0 a minute earlier.
-      await h.step(3); expect(appStep(3)).toBe('inconsistent');
+      // Nearly two and a half stops (1.6 km) in 30 seconds: an impossible jump from stop 1, though not from stop 0 a minute earlier.
+      await h.step(3.4); expect(appStep(3.4)).toBe('inconsistent');
       expect((await h.latest(id)).body.kind).toBe('uncertain');
       expect(pushCount(h)).toBe(0);
       // The bus then really is there: both count from it.
-      await h.step(3); expect(appStep(3)).toBe('two');
+      await h.step(3.4); expect(appStep(3.4)).toBe('two');
       expect((await h.latest(id)).body).toMatchObject({ kind: 'stage', stage: 'two' });
       expect(pushCount(h)).toBe(1);
     });
