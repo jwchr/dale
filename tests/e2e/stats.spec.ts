@@ -217,10 +217,10 @@ for (const lang of ['en', 'es'] as const) test(`shows how good NJ Transit's arri
   const card = stats.locator('section').filter({ has: page.getByRole('heading', { name: title }) }), boxes = card.locator('.sm-pair > div');
   await expect(card).toContainText(es ? 'Cuando dice que un autobús está a 10 minutos:' : 'When it says a bus is 10 minutes away:');
   await expect(boxes).toHaveText(es
-    ? [/^Ayer80 %llegó a 3 minutos o menos de esa horaNormalmente 1 min después de lo que dijo2,714 llegadas revisadas$/,
-      /^27 días desde el 9\snov\s202681 %llegó a 3 minutos o menos de esa horaNormalmente 30 min o más después de lo que dijo71,402 llegadas revisadas$/]
-    : [/^Yesterday80%came within 3 minutes of thatUsually 1 min later than it said2,714 arrivals checked$/,
-      /^27 days since Nov\s9,\s202681%came within 3 minutes of thatUsually 30 min or more later than it said71,402 arrivals checked$/]);
+    ? [/^Ayer80 %llegó a 3 min o menos de esa horaNormalmente 1 min después de lo que dijo2,714 llegadas revisadas$/,
+      /^27 días desde el 9\snov\s202681 %llegó a 3 min o menos de esa horaNormalmente 30 min o más después de lo que dijo71,402 llegadas revisadas$/]
+    : [/^Yesterday80%came within 3 min of thatUsually 1 min later than it said2,714 arrivals checked$/,
+      /^27 days since Nov\s9,\s202681%came within 3 min of thatUsually 30 min or more later than it said71,402 arrivals checked$/]);
   await card.screenshot({ path: testInfo.outputPath(`estimates-${lang}-390.png`), animations: 'disabled' });
   // 99 arrivals are too few for a share, and 100 are enough.
   await stats.getByRole('button', { name: '163', exact: true }).click();
@@ -247,6 +247,7 @@ test('shows only the longer score while the day above it is not scored yet, and 
   const one = estimateStatsSample().routes, same = Object.fromEntries(Object.entries(one).map(([route, { day }]) => [route, { day, recent: day }]));
   await page.route(API + '/v1/stats', route => route.fulfill({ json: { ...statsSample(), estimates: { date: '2026-12-06', from: '2026-12-06', days: 1, routes: same } } }));
   await page.reload();
+  await link.click();
   await expect(boxes).toHaveCount(1);
   await expect(boxes).toContainText('Yesterday80%');
 });

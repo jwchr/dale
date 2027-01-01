@@ -195,7 +195,7 @@ const en = {
     estimates: {
       title: 'How good are NJ Transit’s arrival times?', when: (lead: number) => `When it says a bus is ${lead} minutes away:`,
       yesterday: 'Yesterday', days: (n: number, from: string) => `${n} ${n === 1 ? 'day' : 'days'} since ${from}`,
-      percent: (n: string) => `${n}%`, within: 'came within 3 minutes of that',
+      percent: (n: string) => `${n}%`, within: 'came within 3 min of that',
       usual: (min: number) => min === 0 ? 'Usually within a minute of what it said' : min >= 30 ? 'Usually 30 min or more later than it said'
         : min <= -10 ? 'Usually 10 min or more earlier than it said' : `Usually ${Math.abs(min)} min ${min > 0 ? 'later' : 'earlier'} than it said`,
       checked: (n: string) => `${n} arrivals checked`, few: 'Not enough checked yet',
@@ -1047,7 +1047,7 @@ const es: Strings = {
     estimates: {
       title: '¿Qué tan buenos son los horarios de llegada de NJ Transit?', when: (lead: number) => `Cuando dice que un autobús está a ${lead} minutos:`,
       yesterday: 'Ayer', days: (n: number, from: string) => `${n} ${n === 1 ? 'día' : 'días'} desde el ${from}`,
-      percent: (n: string) => `${n} %`, within: 'llegó a 3 minutos o menos de esa hora',
+      percent: (n: string) => `${n} %`, within: 'llegó a 3 min o menos de esa hora',
       usual: (min: number) => min === 0 ? 'Normalmente a menos de un minuto de lo que dijo' : min >= 30 ? 'Normalmente 30 min o más después de lo que dijo'
         : min <= -10 ? 'Normalmente 10 min o más antes de lo que dijo' : `Normalmente ${Math.abs(min)} min ${min > 0 ? 'después' : 'antes'} de lo que dijo`,
       checked: (n: string) => `${n} llegadas revisadas`, few: 'Aún no hay suficientes revisadas',
