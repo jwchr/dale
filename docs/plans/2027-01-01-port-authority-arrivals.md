@@ -11,17 +11,23 @@ left" shows NJ Transit's last prediction instead.
 ## Measured
 All saved positions of 163, 164, 165 and 166 trips into New York (with their lettered variants) on Dec 17, 30 and 31, 2026:
 - The last reports fall in one place: where the ramp goes into the terminal, about 130 m from the "Port Authority drop off" stop.
-- 297 of 485, 309 of 426 and 308 of 455 buses had a report at the building. The report before it came 35 seconds earlier in the middle
-  case and 42 to 43 in nine of ten.
-- 81, 50 and 56 more went silent on the ramp, one report short of it. Together 78%, 84% and 80% of all those trips. Most of the rest
-  go silent in the Lincoln Tunnel, and get no time.
+- Most buses have a report at the building, and some go silent on the ramp, one report short of it:
+
+  | Day | Trips | At the building | Silent on the ramp | Together | Dale's code (below) |
+  | --- | --- | --- | --- | --- | --- |
+  | Dec 17 | 455 | 308 | 56 | 364 (80%) | 363 (80%) |
+  | Dec 30 | 485 | 297 | 81 | 378 (78%) | 373 (77%) |
+  | Dec 31 | 426 | 309 | 50 | 359 (84%) | 354 (83%) |
+
+  The report before the one at the building came 35 seconds earlier in the middle case and 42 to 43 in nine of ten. Most of the rest go silent
+  in the Lincoln Tunnel, and get no time.
 - A check by someone else's clock: at the moment a bus is at the entrance, NJ Transit's own arrival time for the last stop is 36
   seconds later in the middle case (14 to 54 seconds in the middle 80%, 238 trips, Dec 30), and 34 (14 to 64, 223 trips) on Dec 31. For
   the buses silent on the ramp, with the time worked out as below: 32 and 21 seconds (-12 to 78).
 
 The rule as written below, in Dale's own code, was then run over the same three days for every line Dale follows into the terminal: 2,045 arrivals
 on Dec 30 and 31 could be put beside NJ Transit's time, which is 33 seconds later in the middle case on both days (11 to 53 and 14 to 61 in the
-middle 80%; buses silent on the ramp: 32 and 24, -8 to 75). For 163 to 166 it counts 363, 373 and 354 trips, each within five of the counts above. 58 of
+middle 80%; buses silent on the ramp: 32 and 24, -8 to 75). For 163 to 166 its counts are in the table. 58 of
 3,777 trips were counted twice, by another bus or by a second way in, and keep the first.
 
 ## Rule
