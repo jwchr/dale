@@ -514,15 +514,20 @@ export function finishDay(work: TroubleWork, date: string, w: Window): DayReport
   // the group and rush or normal, so a trip that runs past the end of rush hour is not counted twice.
   const trips = new Map<string, { first: number; group: string; rush: boolean; delay: number }>();
   const uncertain = new Set(Object.keys(work.uncertain));
+  // A trip that left before midnight was counted on that day, by its stops up to midnight. Its stops after midnight still count as
+  // stops and for their bus here, but not as a second trip: the 11:40 PM bus was one run checked on each of two days (Jan 1, 2027).
+  const leftEarlier = new Set<string>();
+  for (const [key, stop] of Object.entries(work.stops)) if (stop.at < w.start && !stop.conflict && stop.delay !== null) leftEarlier.add(key.slice(0, key.lastIndexOf(',')));
   let stopSamples = 0;
   for (const [key, stop] of Object.entries(work.stops)) {
     if (!inDay(stop.at, w)) continue;
     if (stop.conflict || stop.delay === null) { uncertain.add(stop.bus); continue; }
     putWorst(measured, stop.bus, stop.delay);
+    stopSamples++;
+    if (leftEarlier.has(key.slice(0, key.lastIndexOf(',')))) continue;
     const [instance, index] = JSON.parse(key) as [string, number], trip = trips.get(instance);
     const start = trip && trip.first < index ? trip : { first: index, group: stop.group, rush: stop.rush };
     trips.set(instance, { first: start.first, group: start.group, rush: start.rush, delay: Math.max(trip?.delay ?? -Infinity, stop.delay) });
-    stopSamples++;
   }
   const windows = new Map<string, [Map<string, number>, Map<string, number>]>();
   for (const [instance, trip] of trips) {
