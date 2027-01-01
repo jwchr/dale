@@ -217,19 +217,19 @@ for (const lang of ['en', 'es'] as const) test(`shows how good NJ Transit's arri
   const card = stats.locator('section').filter({ has: page.getByRole('heading', { name: title }) }), boxes = card.locator('.sm-pair > div');
   await expect(card).toContainText(es ? 'Cuando dice que un autobús está a 10 minutos:' : 'When it says a bus is 10 minutes away:');
   await expect(boxes).toHaveText(es
-    ? [/^Ayer80 %llegó a 3 min o menos de esa horaNormalmente 1 min después de lo que dijo2,714 llegadas revisadas$/,
-      /^27 días desde el 9\snov\s202681 %llegó a 3 min o menos de esa horaNormalmente 30 min o más después de lo que dijo71,402 llegadas revisadas$/]
-    : [/^Yesterday80%came within 3 min of thatUsually 1 min later than it said2,714 arrivals checked$/,
-      /^27 days since Nov\s9,\s202681%came within 3 min of thatUsually 30 min or more later than it said71,402 arrivals checked$/]);
+    ? [/^Ayer80%llegó a 3 min o menos de esa horaSuele llegar 1 min después2,714 llegadas revisadas$/,
+      /^En 27 días81%llegó a 3 min o menos de esa horaSuele llegar 30 min o más después71,402 llegadas revisadas$/]
+    : [/^Yesterday80%came within 3 min of thatUsually came 1 min later2,714 arrivals checked$/,
+      /^Over 27 days81%came within 3 min of thatUsually came 30 min or more later71,402 arrivals checked$/]);
   await card.screenshot({ path: testInfo.outputPath(`estimates-${lang}-390.png`), animations: 'disabled' });
   // 99 arrivals are too few for a share, and 100 are enough.
   await stats.getByRole('button', { name: '163', exact: true }).click();
   await expect(boxes.first()).toHaveText(es ? 'AyerAún no hay suficientes revisadas' : 'YesterdayNot enough checked yet');
-  await expect(boxes.last()).toContainText(es ? 'Normalmente a menos de un minuto de lo que dijo' : 'Usually within a minute of what it said');
+  await expect(boxes.last()).toContainText(es ? 'Suele llegar a menos de un minuto de esa hora' : 'Usually came within a minute of that');
   await stats.getByRole('button', { name: '164', exact: true }).click();
-  await expect(boxes.first()).toContainText(es ? '50 %' : '50%');
-  await expect(boxes.first()).toContainText(es ? 'Normalmente 2 min antes de lo que dijo' : 'Usually 2 min earlier than it said');
-  await expect(boxes.last()).toContainText(es ? 'Normalmente 10 min o más antes de lo que dijo' : 'Usually 10 min or more earlier than it said');
+  await expect(boxes.first()).toContainText('50%');
+  await expect(boxes.first()).toContainText(es ? 'Suele llegar 2 min antes' : 'Usually came 2 min earlier');
+  await expect(boxes.last()).toContainText(es ? 'Suele llegar 10 min o más antes' : 'Usually came 10 min or more earlier');
   await stats.getByRole('button', { name: '165', exact: true }).click();
   await page.setViewportSize({ width: 320, height: 820 });
   await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
@@ -243,7 +243,7 @@ test('shows only the longer score while the day above it is not scored yet, and 
   await link.click();
   const card = stats.locator('section').filter({ hasText: 'How good are NJ Transit’s arrival times?' }), boxes = card.locator('.sm-pair > div');
   await expect(boxes).toHaveCount(1);
-  await expect(boxes).toContainText('27 days since');
+  await expect(boxes).toContainText('Over 27 days');
   const one = estimateStatsSample().routes, same = Object.fromEntries(Object.entries(one).map(([route, { day }]) => [route, { day, recent: day }]));
   await page.route(API + '/v1/stats', route => route.fulfill({ json: { ...statsSample(), estimates: { date: '2026-12-06', from: '2026-12-06', days: 1, routes: same } } }));
   await page.reload();
