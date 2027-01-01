@@ -38,23 +38,29 @@ describe('easing a moving bus onto a new report (Jeff, Jan 1, 2027)', () => {
   /** How much faster than its estimate it is drawn, in meters a millisecond: how fast the meters it is ahead grow. */
   const extra = (e: ReturnType<typeof easing>, at: number) => (eased(e, at + 100) - eased(e, at)) / 100;
 
-  it('starts at the whole gap, at the speed it was already drawn at', () => {
-    for (const [gap, fasterBy] of [[150, 0], [-150, 0], [40, 0.002], [-40, -0.003]] as const) {
+  it('starts at the whole gap, at the speed it was already drawn at, unless it is drawn far ahead (Jeff, Jan 1, 2027: "That sounds like it\'s worse")', () => {
+    // Ten seconds of driving is 100 m here. Behind, or no further ahead than that, the speed it had carries over the report. Further
+    // ahead, the real bus has most likely stopped: it drops at once to the slowest it may go, a third of its pace, and never stands.
+    for (const [gap, fasterBy, starts] of [[90, 0, 0], [-150, 0, 0], [40, 0.002, 0.002], [-40, -0.003, -0.003], [-400, 0.004, 0.004],
+      [150, 0, -0.65 * PACE], [101, 0.004, -0.65 * PACE], [100, 0.004, 0.004]] as const) {
       const e = easing(gap, fasterBy, PACE, 30_000);
       expect(eased(e, 30_000)).toBe(gap);
-      // A gap that grows is a bus drawn faster than its estimate: the speed it had carries over the report.
-      expect((eased(e, 30_010) - eased(e, 30_000)) / 10).toBeCloseTo(fasterBy, 4);
+      // A gap that grows is a bus drawn faster than its estimate.
+      expect((eased(e, 30_010) - eased(e, 30_000)) / 10).toBeCloseTo(starts, 4);
       expect(eased(e, 20_000)).toBe(gap);
     }
   });
 
   it('has most of a gap gone in 20 seconds and nearly all of it in a minute', () => {
-    // Drawn 150 m behind, it catches up at up to double its pace. Drawn ahead, it is held back less hard, so that takes a little longer.
+    // Drawn 150 m behind, it catches up at up to double its pace. Drawn that far ahead, it slows at once and is held back no harder
+    // than a third of its pace, so the last of it takes a little longer.
     const behind = easing(-150, 0, PACE, 0), ahead = easing(150, 0, PACE, 0);
     expect(Math.abs(eased(behind, 20_000))).toBeLessThan(150 * 0.35);
     expect(Math.abs(eased(ahead, 20_000))).toBeLessThan(150 * 0.45);
     expect(Math.abs(eased(behind, 60_000))).toBeLessThan(2);
-    expect(Math.abs(eased(ahead, 60_000))).toBeLessThan(3);
+    expect(Math.abs(eased(ahead, 60_000))).toBeLessThan(6);
+    // Slowed at once it has given up a fifth of the gap in five seconds. Keeping its speed, it had given up a tenth.
+    expect(eased(ahead, 5_000)).toBeLessThan(150 * 0.8);
   });
 
   it('never has the bus back up or drive over twice its pace, however wide the gap', () => {

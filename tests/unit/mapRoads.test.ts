@@ -101,7 +101,7 @@ it('stays at the fork, and never backs away from it, when another report comes f
 });
 
 it.each([
-  ['at the very moment of its stamp', [600, 900, 930], 45_000],
+  ['at the very moment of its stamp', [600, 900, 1020], 45_000],
   ['late, when its clock already runs slow', [0, 315, 450], 142_500],
 ] as const)('keeps its speed when a report is joined %s (CodeRabbit on #740)', (_when, meters, joined) => {
   const [first, second, third] = [report(at(meters[0]), START), report(at(meters[1]), START + 30_000), report(at(meters[2]), START + 45_000)];
