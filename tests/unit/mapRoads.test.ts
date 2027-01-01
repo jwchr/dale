@@ -71,8 +71,8 @@ it('drives a bus round the corner with its road, and faces it that way', () => {
   expect(fleetBearing(motion.get('mock-a'), later)).toBeCloseTo(90, 0);
   // With less motion it stays at its report, and faces the way the road goes there.
   expect(fleetBearing(motion.get('mock-a'), later, true)).toBeCloseTo(0, 0);
-  // Without the road it would have gone straight past the corner.
-  expect(fleetMotion(startFleetMotion(packet(first), packet(second), now), later)[0]!.lat).toBeGreaterThan(CORNER + 0.0005);
+  // Without the road it goes straight past the corner once it is past its last report: half a minute after that report's time.
+  expect(fleetMotion(startFleetMotion(packet(first), packet(second), now), now + 70_000)[0]!.lat).toBeGreaterThan(CORNER + 0.0005);
 });
 
 it('waits at a fork instead of driving on where neither road goes', () => {

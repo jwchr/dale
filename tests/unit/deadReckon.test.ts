@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DRIVE_ENDS_MS, FULL_PACE_MS, PLACE_AGE_MS, closing, drivenMs, driveSpot, lineBearing, onwardMs, openShare, roadHeading, startDrive, straightHeading, type Heading, type Line } from '../../src/domain/deadReckon';
+import { DRIVE_ENDS_MS, FULL_PACE_MS, PLACE_AGE_MS, closing, drivenMs, driveSpot, eased, easing, lineBearing, onwardMs, openShare, roadHeading, startDrive, straightHeading, type Heading, type Line } from '../../src/domain/deadReckon';
 
 const AT = Date.parse('2026-12-28T13:00:00Z'), DEG = 111_320, HALF_MILE_SPEED = 0.012; // 12 m a second, about 27 mph
 /** A made-up road: 2 km north, then 2 km east. */
@@ -30,6 +30,48 @@ describe('driving on and closing a gap', () => {
     const moving = closing(-60, 60, HALF_MILE_SPEED, 10_000, AT), standing = closing(60, 60, 0, 10_000, AT);
     expect([10_000, 17_500, 25_000, 90_000].map(driven => openShare(moving, driven, AT))).toEqual([1, 0.5, 0, 0]);
     expect([0, 45_000, 90_000].map(ms => openShare(standing, 10_000, AT + ms))).toEqual([1, 0.5, 0]);
+  });
+});
+
+describe('easing a moving bus onto a new report (Jeff, Jan 1, 2027)', () => {
+  const PACE = 0.01; // 10 m a second
+  /** How much faster than its estimate it is drawn, in meters a millisecond: how fast the meters it is ahead grow. */
+  const extra = (e: ReturnType<typeof easing>, at: number) => (eased(e, at + 100) - eased(e, at)) / 100;
+
+  it('starts at the whole gap, at the speed it was already drawn at', () => {
+    for (const [gap, fasterBy] of [[150, 0], [-150, 0], [40, 0.002], [-40, -0.003]] as const) {
+      const e = easing(gap, fasterBy, PACE, 30_000);
+      expect(eased(e, 30_000)).toBe(gap);
+      // A gap that grows is a bus drawn faster than its estimate: the speed it had carries over the report.
+      expect((eased(e, 30_010) - eased(e, 30_000)) / 10).toBeCloseTo(fasterBy, 4);
+      expect(eased(e, 20_000)).toBe(gap);
+    }
+  });
+
+  it('has most of a gap gone in 20 seconds and nearly all of it in a minute', () => {
+    // Drawn 150 m behind, it catches up at up to double its pace. Drawn ahead, it is held back less hard, so that takes a little longer.
+    const behind = easing(-150, 0, PACE, 0), ahead = easing(150, 0, PACE, 0);
+    expect(Math.abs(eased(behind, 20_000))).toBeLessThan(150 * 0.35);
+    expect(Math.abs(eased(ahead, 20_000))).toBeLessThan(150 * 0.45);
+    expect(Math.abs(eased(behind, 60_000))).toBeLessThan(2);
+    expect(Math.abs(eased(ahead, 60_000))).toBeLessThan(3);
+  });
+
+  it('never has the bus back up or drive over twice its pace, however wide the gap', () => {
+    for (const gap of [-1400, -600, -150, -20, 20, 150, 600, 1400]) for (const fasterBy of [-0.02, -0.004, 0, 0.004, 0.02]) {
+      const e = easing(gap, fasterBy, PACE, 0);
+      for (let at = 0; at < 300_000; at += 500) {
+        // Drawn ahead, it is held back to no less than a third of its pace; drawn behind, it catches up at no more than double.
+        expect(extra(e, at)).toBeGreaterThan(-0.65 * PACE - 1e-6);
+        expect(extra(e, at)).toBeLessThan(PACE + 1e-6);
+      }
+      expect(Math.abs(eased(e, 600_000))).toBeLessThan(Math.abs(gap) * 0.12 + 1);
+    }
+  });
+
+  it('lets a crawling bus close its gap at walking pace at least, not never', () => {
+    const e = easing(-60, 0, 0.0005, 0);
+    expect(Math.abs(eased(e, 60_000))).toBeLessThan(5);
   });
 });
 
