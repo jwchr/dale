@@ -100,6 +100,19 @@ it('stays at the fork, and never backs away from it, when another report comes f
   expect(last).toBeLessThan(1070);
 });
 
+it.each([
+  ['at the very moment of its stamp', [600, 900, 930], 45_000],
+  ['late, when its clock already runs slow', [0, 315, 450], 142_500],
+] as const)('keeps its speed when a report is joined %s (CodeRabbit on #740)', (_when, meters, joined) => {
+  const [first, second, third] = [report(at(meters[0]), START), report(at(meters[1]), START + 30_000), report(at(meters[2]), START + 45_000)];
+  const moving = startFleetMotion(packet(first!), packet(second!), second!.at, undefined, [], only), now = START + joined;
+  const along = (m: FleetMotion, when: number) => { const [bus] = fleetMotion(m, when); return (bus!.lat - 40.8) * LAT + (bus!.lon + 74) * LON; };
+  const before = along(moving, now) - along(moving, now - 1000);
+  const motion = startFleetMotion(packet(second!), packet(third!), now, moving, fleetMotion(moving, now), only);
+  expect(before).toBeGreaterThan(1);
+  expect(Math.abs(along(motion, now + 1000) - along(motion, now) - before)).toBeLessThan(0.5);
+});
+
 it('takes the new route\'s road when a bus changes routes on a street both share', () => {
   const roads = new Map([['165', [EAST]], ['167', [NORTH]]]);
   const first = report(at(300), START), second = report(at(600), START + 30_000), third = { ...report(at(900), START + 60_000), route: '167' };
