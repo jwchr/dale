@@ -78,7 +78,7 @@ test('Dashboard shows punctuality and exact-stop arrival ranges in English and S
   });
 
   const row = (id: string) => page.locator(`.dep-boards > li[data-trip-instance="${id}@20261104"]`);
-  const firstRange = row('on-time').locator('.dep-usual');
+  const firstRange = row('on-time').locator('.dep-usual:not(.dep-usual-arrival)');
   const failedRange = row('late').locator('.dep-usual');
   const checkBadges = async (lang: 'en' | 'es') => {
     for (const item of cases) {
@@ -103,7 +103,9 @@ test('Dashboard shows punctuality and exact-stop arrival ranges in English and S
     const failedResponse = page.waitForResponse(response => response.url().includes('/v1/arrival-confidence') && response.status() === 503);
     await page.goto(`/?live=1&now=${encodeURIComponent(PIN)}`);
     await failedResponse;
-    await expect.poll(() => [...confidenceCalls].sort()).toEqual(['2/17:07', '2/17:15', '2/17:25', '2/17:40', '2/17:55']);
+    await expect.poll(() => [...confidenceCalls].sort()).toEqual(['2/17:07', '2/17:15', '2/17:25', '2/17:40', '2/17:55',
+      // And how late each one usually is at Port Authority (usual-arrival.spec.ts).
+      '3/17:37', '3/17:45', '3/17:55', '3/18:10', '3/18:25']);
     await expect(firstRange).toHaveCount(0);
     releaseHistory();
     const enBasis = 'Source: NJ Transit GPS, measured by Dale! From 10 days of arrivals, Oct 21, 2026 to Nov 3, 2026. Measured on 10 of the last 12 scheduled weekdays.';

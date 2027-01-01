@@ -16,7 +16,7 @@ import { backFromSignIn } from '../charge/backFromSignIn';
 import { SignText } from './SignText';
 import { useFitWords } from './useFitWords';
 import { DepartureTimes } from './DepartureTimes';
-import { UsualRange } from './UsualRange';
+import { UsualArrival, UsualRange } from './UsualRange';
 import { versionParts } from './versionPill';
 import { ARRIVAL_KEY, gpsDestinationArrival, observedDestinationArrival, readLastArrival, saveLastArrival } from '../domain/destinationArrival';
 import { lockedRideGpsPass } from '../domain/lockedRideGps';
@@ -1251,6 +1251,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, updatedAt, evidence
   const departureTimes = ({ d, arr, live }: typeof rows[number]) => (
     <DepartureTimes now={now} gpsShownAt={distance(d)?.observedAt} evidence={live ?? { kind: 'unavailable' }} boarding={d.departs} boardingEstimated={d.estimated} arrival={arr} destination={arrivalPlace} t={t}
       usual={historyApi && <UsualRange ds={ds} dep={d} api={historyApi} lang={ctx.lang} />}
+      usualArrival={historyApi && leg && to?.terminal === 'PABT' ? today => <UsualArrival ds={ds} dep={d} toStopId={leg.toStopId} today={today} api={historyApi} lang={ctx.lang} /> : undefined}
       time={(at, estimated) => <DepartureClock ctx={ctx} at={at} estimated={estimated} />} />
   );
   const arrivesFirst = to?.terminal === 'GWB' ? t.leave.arrivesFirstGwb

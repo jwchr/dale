@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { addToCell, summarize, type ConfidenceCell, type ConfidenceKey } from '../../src/domain/arrivalConfidence';
-import { lateArrival, onTimeState, usualRange } from '../../src/domain/onTime';
+import { lateArrival, onTimeState, usualDelay, usualRange } from '../../src/domain/onTime';
 import { formatTime12Range } from '../../src/domain/time';
 
 const zone = 'America/New_York';
@@ -45,6 +45,24 @@ const key: ConfidenceKey = { route: '165', direction: 0, stopId: '2', schedMinut
 const answer = (delays: number[]) => summarize(delays.reduce<ConfidenceCell | undefined>((cell, delay, i) => addToCell(cell, {
   key, serviceDate: `202611${String(i + 1).padStart(2, '0')}`, arrivedAt: scheduled + (i * 1440 + delay) * 60_000, delaySeconds: delay * 60,
 }), undefined), key, 'Synthetic test history');
+
+describe('usual delay', () => {
+  it('is the middle measured day, in whole minutes, whatever the worst day was', () => {
+    expect(usualDelay(answer([40, 13, 2, 9, 11]))).toEqual({ minutes: 11, orMore: false, days: 5, first: '2026-11-01', last: '2026-11-05' });
+    expect(usualDelay(answer([40, 13, 2, 9, 11, 12]))).toMatchObject({ minutes: 11, days: 6 });
+    expect(usualDelay(answer([-4, -3, -3, 0, 6]))).toMatchObject({ minutes: -3, orMore: false });
+  });
+  it('says only "at least 20 minutes" when most days were later than Dale counts', () => {
+    expect(usualDelay(answer([20, 31, 45, 3, 5]))).toMatchObject({ minutes: 20, orMore: true });
+  });
+  it('is unknown with too few days, for a whole hour of buses, and when most were too early to count', () => {
+    expect(usualDelay(answer([3, 4, 5, 6]))).toBeUndefined();
+    expect(usualDelay(answer([-20, -20, -20, 0, 0]))).toBeUndefined();
+    const ready = answer([0, 1, 2, 3, 4]);
+    if (ready.state !== 'ready') throw new Error('Expected ready test history');
+    expect(usualDelay({ ...ready, scope: 'hour', days: 'weekday', hour: 17 } as unknown as typeof ready)).toBeUndefined();
+  });
+});
 
 describe('usual range', () => {
   it('uses the 10th bucket start and 90th bucket end, from measured days', () => {
