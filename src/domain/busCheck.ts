@@ -73,7 +73,13 @@ export function roadSpeeds(samples: readonly RoadSample[], now: number, maxAgeMs
   return out;
 }
 
-/** Estimate from net progress in the newest uninterrupted stretch of official road fixes. */
+/** NJ Transit stamps a whole batch of buses with one time, and that time is newer than the places: on Dec 31, 2026 buses passed 8,268
+ *  stops a median of 20 seconds before their stamped places did, by the feed's own times at those stops, at every speed and 4 seconds
+ *  either way for one bus. So a bus is already this far past the place it is given. */
+export const PLACE_AGE_MS = 20_000;
+
+/** Estimate from net progress in the newest uninterrupted stretch of official road fixes. The bus was at its newest place
+ *  `PLACE_AGE_MS` before that report's time, so it gets there that much sooner (Jan 1, 2027: the estimate ran 20 seconds late). */
 export function roadEstimate(samples: readonly RoadSample[], now: number, maxAgeMs = LIVE_MAX_AGE_MS): { at: number; minutes: number } | undefined {
   const last = samples[samples.length - 1];
   if (!last || now - last.observedAt > maxAgeMs) return;
@@ -87,7 +93,7 @@ export function roadEstimate(samples: readonly RoadSample[], now: number, maxAge
   if (elapsed < SPEED_WINDOW_MS) return;
   const speed = (first.meters - last.meters) / (elapsed / 1000);
   if (speed < MIN_ESTIMATE_MPS || speed > MAX_SPEED_MPS) return;
-  const at = last.observedAt + 1000 * last.meters / speed;
+  const at = last.observedAt - PLACE_AGE_MS + 1000 * last.meters / speed;
   if (at - now > 60 * 60_000) return;
   return { at: Math.max(now, at), minutes: Math.round(elapsed / 60_000) };
 }

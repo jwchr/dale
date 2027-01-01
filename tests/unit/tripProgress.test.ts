@@ -37,6 +37,15 @@ describe('trip progress while riding (owner request 2026-11-04)', () => {
     // Shown past the tap it is based on, so it is labeled as an estimate (Greptile, #323).
     expect(p.projected).toBe(true);
   });
+  it('a bus waiting at its first stop before its time is on time, not ahead (Jan 1, 2027)', () => {
+    // Seen at the first stop seven minutes before it leaves: it was "7 min ahead", with the rider's stop seven minutes early.
+    const waiting = tripProgress({ ...base, now: T0 - 7 * MIN + 10_000, bus: at(0, T0 - 7 * MIN) });
+    expect(waiting).toMatchObject({ basis: 'bus_gps', delayMin: 0, position: 0 });
+    expect(waiting.alight.projected).toBe(times[4]);
+    // Still there after its time, it is late; and a bus really past its second stop before the first one's time keeps its lead.
+    expect(tripProgress({ ...base, now: T0 + 3 * MIN + 10_000, bus: at(0, T0 + 3 * MIN) }).delayMin).toBe(3);
+    expect(tripProgress({ ...base, now: T0 - MIN + 10_000, bus: at(1, T0 - MIN) }).delayMin).toBe(-11);
+  });
   it('a tap at a stop gives the delay and carries the bus forward at that pace', () => {
     // Reached stop 2 at 12:24, scheduled 12:20: 4 min behind.
     const now = T0 + 26 * MIN;

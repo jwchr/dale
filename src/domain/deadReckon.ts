@@ -3,7 +3,7 @@
  *  spot. That's not the idea. It should remain in constant motion." So a bus drives on at its average over the last two minutes,
  *  lights and stops included, and a new report only makes it a little faster or slower, never a stop, a leap or a step back.
  *  Every place between reports is Dale's estimate, never shown as a GPS report. */
-import { MAX_GAP_MS, MIN_GAP_MS, BACKWARD_NOISE_M, type RoadSample } from './busCheck';
+import { MAX_GAP_MS, MIN_GAP_MS, BACKWARD_NOISE_M, PLACE_AGE_MS, type RoadSample } from './busCheck';
 import { bearingBetween } from './mapTilt';
 import { MAX_SPEED_MPS } from './rideGuide';
 
@@ -23,10 +23,7 @@ export function drivenMs(ageMs: number): number {
   return over <= 0 ? ageMs : FULL_PACE_MS + over - over * over / (2 * (DRIVE_ENDS_MS - FULL_PACE_MS));
 }
 
-/** NJ Transit stamps a whole batch of buses with one time, and that time is newer than the places: on Dec 31, 2026 buses passed 8,268
- *  stops a median of 20 seconds before their stamped places did, by the feed's own times at those stops, at every speed and 4 seconds
- *  either way for one bus. So a bus is already this far past the place it is given. */
-export const PLACE_AGE_MS = 20_000;
+export { PLACE_AGE_MS };
 /** How long the bus has driven on from the place in its report. */
 export const onwardMs = (ageMs: number): number => PLACE_AGE_MS + drivenMs(ageMs);
 

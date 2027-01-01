@@ -94,20 +94,21 @@ describe('arrival estimate from official GPS', () => {
   it('requires 5:00 of progress and measures the arrival from the last fix', () => {
     const estimates = (sec: number) => roadEstimate([at(0, 2), at(150, 1.5), at(sec, 1)], T0 + 310_000);
     expect(estimates(299)).toBeUndefined();
-    // 1 mile in 5 minutes is 12 mph. One mile left takes 5 more minutes: 7:40 + 5 + 5 = 7:50 AM.
-    expect(estimates(300)).toEqual({ at: T0 + 600_000, minutes: 5 });
+    // 1 mile in 5 minutes is 12 mph. One mile left takes 5 more minutes: 7:40 + 5 + 5 = 7:50 AM, less the 20 seconds the bus
+    // was already past its newest place when that report was stamped (Jan 1, 2027).
+    expect(estimates(300)).toEqual({ at: T0 + 580_000, minutes: 5 });
     expect(estimates(334)).toBeUndefined(); // 184 seconds between the final two fixes
     expect(roadEstimate([at(0, 2), at(180, 1.5), at(334, 1)], T0 + 334_000)?.minutes).toBe(6);
   });
 
   it('includes the 15-minute edge and ignores older fixes', () => {
     const list = build([at(-1, 20), ...Array.from({ length: 6 }, (_, i) => at(i * 180, 7 - i))]);
-    expect(roadEstimate(list, T0 + 900_000)).toEqual({ at: T0 + 1_260_000, minutes: 15 });
+    expect(roadEstimate(list, T0 + 900_000)).toEqual({ at: T0 + 1_240_000, minutes: 15 });
   });
 
   it('uses only fixes after the last gap over three minutes and still needs five minutes', () => {
     const list = build([at(0, 30), at(119, 25), at(300, 2), at(480, 1.4), at(600, 1)]);
-    expect(roadEstimate(list, T0 + 600_000)).toEqual({ at: T0 + 900_000, minutes: 5 });
+    expect(roadEstimate(list, T0 + 600_000)).toEqual({ at: T0 + 880_000, minutes: 5 });
     expect(roadEstimate([...list.slice(0, -1), at(599, 1)], T0 + 599_000)).toBeUndefined();
   });
 
@@ -124,11 +125,12 @@ describe('arrival estimate from official GPS', () => {
   });
 
   it('accepts exactly 60 minutes from now, rejects anything farther, and clamps an elapsed arrival to now', () => {
-    const list = [3900, 3750, 3600].map((meters, i) => ({ meters, observedAt: T0 + i * 150_000 }));
-    // 300 m in 300 s leaves 3600 m at 1 m/s. The arrival is 3600 s after the last fix.
+    const list = [3920, 3770, 3620].map((meters, i) => ({ meters, observedAt: T0 + i * 150_000 }));
+    // 300 m in 300 s leaves 3620 m at 1 m/s. The bus was there 20 s before the last fix's time, so it arrives 3600 s after it.
     expect(roadEstimate(list, T0 + 300_000)).toEqual({ at: T0 + 3_900_000, minutes: 5 });
     expect(roadEstimate(list.map(s => ({ ...s, meters: s.meters + 1 })), T0 + 300_000)).toBeUndefined();
     const near = list.map(s => ({ ...s, meters: s.meters - 3599 }));
+    expect(roadEstimate(near, T0 + 300_000)).toEqual({ at: T0 + 301_000, minutes: 5 });
     expect(roadEstimate(near, T0 + 302_000)).toEqual({ at: T0 + 302_000, minutes: 5 });
   });
 

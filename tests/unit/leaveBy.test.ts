@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { arriveByDeadline, arriveByPick, cleanLeavePlan, earliestArrival, leaveAdvice, type LeaveOption } from '../../src/domain/leaveBy';
+import { arriveByDeadline, arriveByPick, catchable, cleanLeavePlan, earliestArrival, leaveAdvice, type LeaveOption } from '../../src/domain/leaveBy';
+import type { DepartureEvidence } from '../../src/domain/liveDepartures';
 import { loadFavorites } from '../../src/domain/favorites';
 import { nextDepartures, tripStopTimes } from '../../src/domain/schedule';
 import { zonedWallTime } from '../../src/domain/time';
@@ -32,6 +33,46 @@ describe('leave-by countdown (issue #54)', () => {
     // One minute later the 7:10 cannot be reached on foot: the advice is for the 7:25, never the bus that is gone.
     expect(leaveAdvice(options, at(7, 6), plan)).toMatchObject({ kind: 'leave_in', dep: options[1]!.dep, leaveAt: at(7, 17) });
     expect(leaveAdvice(options, at(7, 36), plan)).toEqual({ kind: 'none' });
+  });
+});
+
+describe('leave-by follows the time the row shows (Jan 1, 2027)', () => {
+  const plan = { walkMin: 8, cushionMin: 2 };
+  const live = (at: number, arrival?: number): DepartureEvidence => ({ kind: 'live', boarding: { at, observedAt: at - MIN }, ...(arrival === undefined ? {} : { arrival: { at: arrival, observedAt: at - MIN } }) } as DepartureEvidence);
+  const told = (by: Record<string, DepartureEvidence>) => (d: Departure) => by[d.tripInstanceId];
+
+  it('counts down to the live time of a bus running early: four minutes early, the rider had to leave a minute ago', () => {
+    const options = catchable([opt('a', 17, 20, 40), opt('b', 17, 40, 40)], [], told({ a: live(at(17, 16)) }));
+    // By the timetable alone it read "Leave in 1 min" for the 5:20 bus.
+    expect(leaveAdvice([opt('a', 17, 20, 40), opt('b', 17, 40, 40)], at(17, 9), plan)).toMatchObject({ kind: 'leave_in', minutes: 1 });
+    expect(leaveAdvice(options, at(17, 9), plan)).toEqual({ kind: 'leave_in', dep: options[1]!.dep, leaveAt: at(17, 30), minutes: 21 });
+    expect(leaveAdvice(options, at(17, 7), plan)).toEqual({ kind: 'leave_now', dep: options[0]!.dep, spareMin: 1, boardsAt: at(17, 16) });
+  });
+
+  it('gives a late bus its later time, and keeps one past its timetable time while NJ Transit still gives it a time', () => {
+    const options = catchable([opt('b', 17, 40, 40)], [opt('a', 17, 0, 40)], told({ a: live(at(17, 12)) }));
+    expect(leaveAdvice(options, at(17, 1), plan)).toEqual({ kind: 'leave_in', dep: options[0]!.dep, leaveAt: at(17, 2), minutes: 1, boardsAt: at(17, 12) });
+    // Its arrival is taken to be as late as it is at the stop, marked as an estimate; NJ Transit's own arrival time wins.
+    expect(options[0]!.arrives).toEqual({ at: at(17, 52), estimated: true });
+    expect(catchable([], [opt('a', 17, 0, 40)], told({ a: live(at(17, 12), at(17, 49)) }))[0]!.arrives).toEqual({ at: at(17, 49), estimated: false });
+    // Without a live time a bus past its timetable time is not one to walk to.
+    expect(catchable([], [opt('a', 17, 0, 40)], told({}))).toEqual([]);
+    expect(catchable([], [opt('a', 17, 0, 40)], told({ a: { kind: 'stale' } }))).toEqual([]);
+  });
+
+  it.each(['cancelled', 'passed', 'boarding-skipped', 'destination-skipped'] as const)('never counts down to a bus NJ Transit reports as %s', (kind) => {
+    const options = catchable([opt('a', 17, 20, 40), opt('b', 17, 40, 40)], [], told({ a: { kind, boarding: { at: at(17, 20), observedAt: at(17, 0) } } as DepartureEvidence }));
+    expect(options.map(o => o.dep.tripInstanceId)).toEqual(['b']);
+    expect(leaveAdvice(options, at(17, 0), plan)).toMatchObject({ kind: 'leave_in', dep: { tripInstanceId: 'b' } });
+  });
+
+  it('leaves a bus with no live time on its timetable time, and picks the first bus by the times shown', () => {
+    const options = catchable([opt('a', 17, 20, 40), opt('b', 17, 25, 40)], [], told({ a: live(at(17, 31)), b: { kind: 'no-prediction' } }));
+    expect(options[1]).toEqual(opt('b', 17, 25, 40));
+    expect(leaveAdvice(options, at(17, 0), plan)).toMatchObject({ kind: 'leave_in', dep: { tripInstanceId: 'b' }, minutes: 15 });
+    // Arrive by 6:15: the late bus reaches the stop last but gets in at 6:11, so it is the one that leaves latest.
+    expect(arriveByPick(options, at(17, 0), plan, at(18, 15))).toMatchObject({ kind: 'pick', option: { dep: { tripInstanceId: 'a' } }, leaveAt: at(17, 21) });
+    expect(arriveByPick(options, at(17, 0), plan, at(18, 10))).toMatchObject({ kind: 'pick', option: { dep: { tripInstanceId: 'b' } }, leaveAt: at(17, 15) });
   });
 });
 

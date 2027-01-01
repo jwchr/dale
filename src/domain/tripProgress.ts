@@ -158,7 +158,9 @@ export function tripProgress(input: ProgressInput): TripProgress {
     // nothing: the strip only marks stops reached from taps or GPS.
     return { position: Math.max(boardIndex, reachedIndex, timetablePosition(times, now)), projected: false, basis: 'timetable', reachedIndex, alight: { scheduled: scheduledAlight } };
   }
-  const delayMs = best.at - scheduledAt(times, best.position);
+  // A bus waiting at its first stop before its time is not running ahead: it leaves on time. Boarded at the terminal seven minutes
+  // before departure, the ride screen read "7 min ahead" and showed the rider's stop seven minutes early (Jan 1, 2027).
+  const sinceTimetable = best.at - scheduledAt(times, best.position), delayMs = sinceTimetable < 0 && best.position < 0.5 && best.at < times[0]! ? 0 : sinceTimetable;
   // Never behind a stop already confirmed: an older tap still in use after a newer GPS stop expired
   // gives the delay, but the bus stays at or past that later stop (Neon Nov26 h, C1-5).
   const anchor = Math.max(best.position, reachedIndex);
