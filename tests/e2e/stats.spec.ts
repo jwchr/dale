@@ -244,7 +244,7 @@ for (const lang of ['en', 'es'] as const) test(`shows how late each line really 
   await link.click();
   const card = stats.getByRole('region', { name: es ? '¿Qué tan tarde a Port Authority?' : 'How late to Port Authority?', exact: true });
   // Only lines with a number: the 165T and the 166 have none yet.
-  await expect(card.locator('tbody tr')).toHaveText(es ? ['16313 min17 min4 min', '1649 minMuy pocosA tiempo', '165104 minA tiempo3 min antes'] : ['16313 min17 min4 min', '1649 minToo fewOn time', '165104 minOn time3 min early']);
+  await expect(card.locator('tbody tr')).toHaveText(es ? ['16313 min17 min4 min', '1649 minMuy pocosA tiempo', '165104 minA tiempo3 antes'] : ['16313 min17 min4 min', '1649 minToo fewOn time', '165104 minOn time3 early']);
   await expect(card.getByRole('columnheader')).toHaveText(es ? ['Línea', 'Mañana6 a 10 a. m.', 'Tarde4 a 8 p. m.', 'Otras horas'] : ['Line', 'Morning6 to 10 AM', 'Evening4 to 8 PM', 'Other hours']);
   await expect(card).toContainText(es ? 'medido por Dale! 17 días entre semana' : 'measured by Dale! 17 weekdays, Nov 9, 2026 to Dec 4, 2026, holidays left out');
   await card.screenshot({ path: testInfo.outputPath(`terminal-${lang}-390.png`), animations: 'disabled' });

@@ -203,7 +203,7 @@ const en = {
     terminal: {
       title: 'How late to Port Authority?', about: 'The usual weekday bus, when it really got there against the timetable.',
       line: 'Line', parts: { morning: 'Morning', evening: 'Evening', other: 'Other hours' }, hours: { morning: '6 to 10 AM', evening: '4 to 8 PM', other: '' },
-      usual: (min: number) => Math.abs(min) <= 1 ? 'On time' : min > 0 ? `${min} min` : `${-min} min early`, none: 'Too few',
+      usual: (min: number) => Math.abs(min) <= 1 ? 'On time' : min > 0 ? `${min} min` : `${-min} early`, none: 'Too few',
       source: (days: number, from: string, to: string) => `Source: NJ Transit GPS, measured by Dale! ${days} weekdays, ${from} to ${to}, holidays left out`,
     },
     rush: 'Rush hour vs other hours', rushHour: 'Rush hour', otherHours: 'Other hours',
@@ -1061,7 +1061,7 @@ const es: Strings = {
     terminal: {
       title: '¿Qué tan tarde a Port Authority?', about: 'El autobús habitual entre semana: cuándo llegó de verdad frente al horario.',
       line: 'Línea', parts: { morning: 'Mañana', evening: 'Tarde', other: 'Otras horas' }, hours: { morning: '6 a 10 a. m.', evening: '4 a 8 p. m.', other: '' },
-      usual: (min: number) => Math.abs(min) <= 1 ? 'A tiempo' : min > 0 ? `${min} min` : `${-min} min antes`, none: 'Muy pocos',
+      usual: (min: number) => Math.abs(min) <= 1 ? 'A tiempo' : min > 0 ? `${min} min` : `${-min} antes`, none: 'Muy pocos',
       source: (days: number, from: string, to: string) => `Fuente: GPS de NJ Transit, medido por Dale! ${days} días entre semana, del ${from} al ${to}, sin feriados`,
     },
     rush: 'Hora pico vs otras horas', rushHour: 'Hora pico', otherHours: 'Otras horas',
