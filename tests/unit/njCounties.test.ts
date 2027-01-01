@@ -9,6 +9,9 @@ const PLACES: [string, number, number, string | undefined][] = [
   ['Fort Lee bus plaza', -73.9707, 40.8510, 'bergen'],
   ['Newark Penn Station', -74.1645, 40.7342, 'essex'],
   ['Paterson', -74.1718, 40.9168, 'passaic'],
+  ['Hoboken Terminal', -74.0288, 40.7352, 'hudson'],
+  ['Exchange Place, Jersey City', -74.0330, 40.7163, 'hudson'],
+  ['Bayonne', -74.1143, 40.6687, 'hudson'],
   ['Union City', -74.0263, 40.7795, 'hudson'],
   ['Morristown', -74.4810, 40.7968, 'morris'],
   ['Newton', -74.7527, 41.0582, 'sussex'],
@@ -19,7 +22,7 @@ const PLACES: [string, number, number, string | undefined][] = [
   ['New Brunswick', -74.4474, 40.4862, undefined],
 ];
 
-describe('North Jersey county shapes (Census 2024, 1:20,000,000)', () => {
+describe('North Jersey county shapes (Census 2024, 1:500,000)', () => {
   const county = compileCountyShapes(NJ_COUNTIES);
   it('has the eight North Jersey counties and stays small', () => {
     expect(NJ_COUNTIES.map(c => c.name).sort()).toEqual(['bergen', 'essex', 'hudson', 'morris', 'passaic', 'sussex', 'union', 'warren']);
