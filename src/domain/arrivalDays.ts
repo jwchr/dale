@@ -83,6 +83,13 @@ export function addArrival(row: DaysRow, slot: string, service: string, arrival:
   return true;
 }
 
+/** How many of a slot's arrivals were timed at Port Authority's entrance. */
+export function entrancesIn(body: DaysRow['slots'][string] | undefined): number {
+  let n = 0;
+  for (let at = 1; at < (body?.[0].length ?? 0); at += WIDTH) if (body![0][at] === 't') n++;
+  return n;
+}
+
 /** Where a measured arrival goes. Undefined for an event without its schedule details (`arrivalEvents` always gives them). */
 export function dayArrivalOf(e: ArrivalEvent): { slot: string; service: string; arrival: DayArrival } | undefined {
   if (e.serviceId === undefined || e.schedSecond === undefined || e.how === undefined) return undefined;

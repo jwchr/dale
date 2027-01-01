@@ -2,7 +2,7 @@
 // Every measured arrival stays separate, next to the dates its stop time was scheduled. The owner of these tables is
 // ArrivalConfidence: it reserves the writes, opens the transaction and keeps the counters. No vehicle or trip ID,
 // coordinate or raw sample is stored here. Rows are read, changed and written one at a time to keep memory small.
-import { addArrival, addScheduled, cellFromDays, daysRowId, dayArrivalOf, emptyDaysRow, lineSchedule, linesOn, readSlot, scheduledDays, SCHEDULED_SPAN_DAYS,
+import { addArrival, addScheduled, cellFromDays, daysRowId, dayArrivalOf, emptyDaysRow, entrancesIn, lineSchedule, linesOn, readSlot, scheduledDays, SCHEDULED_SPAN_DAYS,
   type DateRule, type DayArrival, type DaysRow, type DayTypeLookup, type SlotMonth } from '../src/domain/arrivalDays';
 import { checkArrival, compareHour, type HourRows, type OldNew, type ReplayCheck } from '../src/domain/arrivalDaysCompare';
 import { cellId, isoDate, MAX_LATE_SECONDS, type ArrivalEvent, type ConfidenceCell, type ConfidenceKey, type MeasuredDays, type ServiceDayType } from '../src/domain/arrivalConfidence';
@@ -82,12 +82,12 @@ export class ArrivalDays {
       const entrances: string[] = [], saved = this.change(id, counters, row => {
         let changed = false, fresh = 0;
         for (const a of arrivals) {
-          const before = row.slots[a.slot]?.[0].length ?? 0;
+          const before = row.slots[a.slot]?.[0].length ?? 0, known = entrancesIn(row.slots[a.slot]);
           if (!addArrival(row, a.slot, a.service, a.arrival)) continue;
           changed = true;
-          if (row.slots[a.slot]![0].length <= before) continue;
-          fresh++;
-          if (a.arrival.method === 't') entrances.push(id.month + String(a.arrival.day).padStart(2, '0'));
+          if (row.slots[a.slot]![0].length > before) fresh++;
+          // Also when it takes the place of a GPS arrival at the last stop: nothing is added then, but the trip is timed.
+          if (entrancesIn(row.slots[a.slot]) > known) entrances.push(id.month + String(a.arrival.day).padStart(2, '0'));
         }
         return { changed, fresh };
       });

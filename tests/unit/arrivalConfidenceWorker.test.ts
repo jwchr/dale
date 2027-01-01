@@ -81,6 +81,19 @@ describe('live fold inside the collector', () => {
     expect(redo.status()).not.toHaveProperty('terminal');
     expect(confidence.status().days).toMatchObject({ arrivals: 1, atTerminal: { 20261110: 1 } });
   });
+  it('counts a trip as timed at Port Authority when its entrance time takes the place of a GPS arrival there, once (D148)', () => {
+    const h = harness(), confidence = new ArrivalConfidence(h.storage, ds, 'ctx');
+    const event = (how: 'at-stop' | 'terminal', delaySeconds: number): ArrivalEvent => ({ key, serviceDate: '20261110', delaySeconds, serviceId: 'WK', schedSecond: 0, how, arrivedAt: at('20261110', '07:00') + delaySeconds * 1000 });
+    confidence.apply([event('at-stop', 90)], NOW, h.spare);
+    expect(confidence.status().days).toMatchObject({ arrivals: 1 }); expect(confidence.status().days).not.toHaveProperty('atTerminal');
+    for (const events of [[event('terminal', 40)], [event('terminal', 40)], [event('terminal', 30), event('at-stop', 90)]]) {
+      confidence.apply(events, NOW, h.spare);
+      expect(confidence.status().days).toMatchObject({ arrivals: 1, atTerminal: { 20261110: 1 } });
+    }
+    // Both in one save, as when the two rules see the same bus.
+    confidence.apply([event('at-stop', 90), event('terminal', 40)].map(e => Object.assign(e, { serviceDate: '20261112' })), NOW, h.spare);
+    expect(confidence.status().days).toMatchObject({ arrivals: 2, atTerminal: { 20261110: 1, 20261112: 1 } });
+  });
   it('times a bus silent on the ramp once, through a refused save and a restart, and keeps the first of two buses (D148)', () => {
     const h = harness(), end = { lat: 40.75621, lon: -73.991 }, across = { lat: 40.77, lon: -74.03 }, ramp = { lat: 40.7575, lon: -73.997 }, inside = { lat: 40.7575, lon: -73.9932 };
     const first = { lat: 40.9, lon: -74.1 }, last = ds.patterns.find(p => p.id === 'P1')!.stopIds.at(-1)!;

@@ -172,7 +172,7 @@ it('catches Port Authority times that stopped coming', () => {
   expect(check(day(140), nyAt(0))).toEqual([]);
   // The day it began is a part of one, also when earlier days were filled in later; before 6 AM the night's last buses are still coming; weekends and holidays have fewer.
   expect(check(day(5), nyAt(0), '20261204')).toEqual([]);
-  expect(check(undefined, nyAt(0))).toEqual([]);
+  expect(check(undefined, nyAt(0))).toEqual(['Only 0 of 200 trips into Port Authority were timed there on 20261203.']);
   expect(check(day(5), nyAt(-90))).toEqual([]);
   expect(check({ 20261203: 150, 20261205: 5 }, nyAt(2 * 24 * 60))).toEqual([]);
   const xmas = { 20261224: 150, 20261225: 5 };

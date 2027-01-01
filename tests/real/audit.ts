@@ -331,17 +331,18 @@ export const TERMINAL_SHARE = 0.7;
 /**
  * Yesterday's trips timed at Port Authority's entrance (D148), on an ordinary weekday. Nothing is said about the days before the first whole one:
  * an earlier date in the count proves nothing, since the archive's past days are counted there too.
+ * No count at all is a count of none.
  */
 export const TERMINAL_SINCE = '20270104';
 export function terminalProblems(ds: Dataset, timed: Record<string, number> | undefined, now: number, since = TERMINAL_SINCE): string[] {
   const date = addDays(localYmd(now - 6 * 3600_000, ds.meta.timezone), -1);
-  if (!timed || weekdayType(date) !== 'weekday' || isNjtHoliday(date) || date < since) return [];
+  if (weekdayType(date) !== 'weekday' || isNjtHoliday(date) || date < since) return [];
   const { patterns, stops } = byId(ds);
   const trips = ds.trips.filter(trip => {
     const calendar = ds.calendars[trip.serviceId];
     return calendar && isServiceActive(calendar, date) && lineOf(ds, trip) && stops.get(patterns.get(trip.patternId)?.stopIds.at(-1) ?? '')?.terminal === 'PABT';
   }).length;
-  const found = timed[date] ?? 0;
+  const found = timed?.[date] ?? 0;
   return trips >= 10 * BUSY && found < trips * TERMINAL_SHARE ? [`Only ${found} of ${trips} trips into Port Authority were timed there on ${date}.`] : [];
 }
 
