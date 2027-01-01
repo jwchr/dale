@@ -37,7 +37,8 @@ describe('personal report history (issue #57)', () => {
     expect(h).toHaveLength(5);
     const sum = summarize(ds, h, today, 'c')!;
     expect(sum).toMatchObject({ rides: 2, firstDate: '20261021', lastDate: '20261028', passed: 0, noBus: 1, capacity: { seats: 1, standing: 0, full: 0 } });
-    expect(sum.arrived).toEqual({ count: 2, medianMin: 2, minMin: 2, maxMin: 9 });
+    // Two rides have no single middle: the figure is halfway between them, not the lower one (Jan 1, 2027).
+    expect(sum.arrived).toEqual({ count: 2, medianMin: 6, minMin: 2, maxMin: 9 });
     // Today's run is never counted, even after its lock ends.
     expect(summarize(ds, h, today)!.rides).toBe(2);
     // A Saturday bus at another time is a different bus.
