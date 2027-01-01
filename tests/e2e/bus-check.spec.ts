@@ -3,6 +3,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { liveDataset, NOW } from '../helpers/liveBus';
 import { LIVE_SOURCE } from '../../src/domain/liveBus';
 import { distanceM } from '../../src/domain/direction';
+import { BUCKET_COUNT, summarize, type ConfidenceKey } from '../../src/domain/arrivalConfidence';
 import type { DepartureRequest } from '../../src/domain/liveDepartures';
 import { strings } from '../../src/ui/i18n';
 import type { RouteGeometry } from '../../src/domain/routeDistance';
@@ -20,7 +21,7 @@ const geometry: RouteGeometry = { v: 1, feedVersion: VERSION, sourceSHA256: SHA,
 const favorite = { id: 'bus-check-test', label: 'My commute', fromStopId: '2', toStopId: '3', routeIds: ['10'] };
 const at = (f: number) => ({ lat: a.lat! + (b.lat! - a.lat!) * f, lon: a.lon! + (b.lon! - a.lon!) * f });
 
-async function setup(page: Page, lang: 'en' | 'es', opts: { noGeometry?: boolean; fromStopId?: string; now?: number; full?: boolean; onConfidence?: (url: string) => void } = {}) {
+async function setup(page: Page, lang: 'en' | 'es', opts: { noGeometry?: boolean; fromStopId?: string; now?: number; full?: boolean; onConfidence?: (url: string) => void; confidence?: (q: URLSearchParams) => unknown } = {}) {
   let lockReads = 0, departureReads = 0;
   const state = { lockReads: () => lockReads, departureReads: () => departureReads, lockVehicleId: 'bus-A', now: opts.now ?? NOW, observedAt: NOW - 12000, departIn: 4 * 60_000 + 20_000, vehicleId: 'bus-A', gps: true, full: !!opts.full, timeOnly: false, conflict: false, destinationSkipped: false, ...at(0.4) };
   await page.clock.install({ time: state.now });
@@ -36,7 +37,7 @@ async function setup(page: Page, lang: 'en' | 'es', opts: { noGeometry?: boolean
     vehicles: { state: 'ok', timestamp: state.now - 10000 }, updates: { state: 'ok', timestamp: state.now - 10000 },
     observations: [{ tripInstanceId: 'T1@20261104', vehicleId: state.lockVehicleId, observedAt: state.now - 15000, ...at(0.4) }],
     updatedAt: state.now - 20000, predictions: [], skippedStops: [] } }); });
-  await page.route(API + '/v1/arrival-confidence?**', r => { opts.onConfidence?.(r.request().url()); return r.abort('failed'); });
+  await page.route(API + '/v1/arrival-confidence?**', r => { opts.onConfidence?.(r.request().url()); return opts.confidence ? r.fulfill({ json: opts.confidence(new URL(r.request().url()).searchParams) }) : r.abort('failed'); });
   await page.route(API + '/v1/departures?**', r => {
     departureReads++;
     const queries = JSON.parse(new URL(r.request().url()).searchParams.get('q')!) as DepartureRequest[];
@@ -423,6 +424,30 @@ for (const lang of ['en', 'es'] as const) test(`past trips for a bus boarded whe
   expect(asked.every(q => isDestination(q) || (q.get('stop') === '1' && ['07:00', '24:10'].includes(q.get('sched') ?? '')))).toBe(true);
   const note = lang === 'en' ? `At ${c.name}, where you get off.` : `En ${c.name}, donde se baja.`;
   await expect(page.locator('.bus-check-hist').getByText(note)).toBeVisible();
+});
+
+// Jeff, Dec 5, 2026, on a trip with too little history of its own: "Yeah, the same hour... It's a good idea."
+for (const lang of ['en', 'es'] as const) test(`a bus with too few trips of its own shows the buses of its hour, and says so (${lang})`, async ({ page }) => {
+  const asked: (string | null)[] = [];
+  await page.setViewportSize({ width: 390, height: 900 });
+  await setup(page, lang, { fromStopId: '1', now: Date.parse('2026-11-04T06:50:00-05:00'), confidence: q => {
+    asked.push(q.get('pool'));
+    const [hour, minute] = q.get('sched')!.split(':').map(Number);
+    const key: ConfidenceKey = { route: q.get('route')!, direction: Number(q.get('dir')) as 0 | 1, stopId: q.get('stop')!, schedMinute: hour! * 60 + minute!, dayType: q.get('day') as ConfidenceKey['dayType'] };
+    if (q.get('pool') !== 'hour') return summarize(undefined, key, 'Synthetic fixture');
+    const c = Array<number>(BUCKET_COUNT).fill(0); c[18] = 12; c[11] = 2;
+    const { worst: _w, best: _b, earliest: _e, ...totals } = summarize({ c, d: '', f: '20260901', l: '20261103', w: [420, '20261103', NOW], b: [0, '20261102', NOW], e: [0, '20261102', NOW], u: [0, 0] }, key, 'Synthetic fixture') as Extract<ReturnType<typeof summarize>, { scope: 'trip' }>;
+    return { ...totals, scope: 'hour', days: 6, hour };
+  } });
+  const card = page.locator('.bus-check-hist');
+  await expect(card.getByRole('heading')).toHaveText(lang === 'en' ? 'Buses around this hour, 14 saved trips' : 'Autobuses de esta hora, 14 viajes guardados');
+  await expect(card).toContainText(lang === 'en' ? 'Too few trips of this bus yet, so these are the weekday buses here between 7 and 8 AM.'
+    : 'Aún hay pocos viajes de este autobús; estos son los autobuses de lunes a viernes aquí entre las 7 y las 8 a. m.');
+  await expect(card).toContainText(lang === 'en' ? 'Usually 5 to 10 minutes late.' : 'Casi siempre de 5 a 10 minutos tarde.');
+  // The Dashboard's usual range stays on the bus's own trips.
+  expect(asked).toContain(null);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  expect((await new AxeBuilder({ page }).include('.bus-check-hist').analyze()).violations).toEqual([]);
 });
 
 // Jeff, Dec 28, 2026: "It just stops, I guess, at the last GPS. And then when it gets a new reading, then it races to the
