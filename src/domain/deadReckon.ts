@@ -48,15 +48,23 @@ export function closing(aheadM: number, gapM: number, metersPerMs: number, drive
 }
 /** A moving bus works its gap in like a damped spring instead: `meters` ahead of the estimate and `pace` faster than it at `from`, in
  *  ms the bus has driven, pulled in at `rate` a ms. Its speed never steps when a report comes, it only eases toward the new estimate.
- *  On Jan 1, 2027, replaying 480 bus-hours of that day's answers, the even closing had a drawn bus's speed jump by half or more at 29 in
- *  100 reports, and drop by a third or more at 19; this has 7 and under 1. */
+ *  On Jan 1, 2027, replaying 632 bus-hours of that day's answers with every route's road, the even closing had a drawn bus's speed jump by
+ *  half or more at 22 in 100 reports, and drop by a third or more at 21; this has 2, and 10 (`AHEAD_MS`: 1 without it). */
 export interface Easing { meters: number; pace: number; rate: number; from: number }
 /** How hard the gap is pulled in: most of it is gone in about 20 seconds. */
 const EASE_RATE = 0.12 / 1000;
-/** `fasterBy` is how much faster than the new estimate the bus was drawn when the report came, so its speed carries over. A gap too wide
- *  to close that hard is closed more gently: the bus never goes back, never slower than a closing bus did, and never over twice its pace. */
+/** A bus drawn further ahead of a new report's estimate than it drives in this long has most likely stopped: it slows at once, as far
+ *  as it may, instead of carrying its speed on. Jan 1, 2027, 1 to 2 PM, 632 bus-hours of that day's answers with every route's road, each
+ *  drawn place against where the bus's own later reports had it: carrying its speed always, a bus was a median 126 m from its real place
+ *  (118 m before the easing; Jeff: "That sounds like it's worse"); slowed this way 121 m, its speed dropping by a third or more at 10
+ *  reports in 100 (21 before the easing). Slowed however little it is ahead: 120 m, and 20 in 100. */
+const AHEAD_MS = 10_000;
+/** `fasterBy` is how much faster than the new estimate the bus was drawn when the report came, so its speed carries over, unless it is
+ *  drawn far ahead (`AHEAD_MS`). A gap too wide to close that hard is closed more gently: the bus never goes back, never slower than a
+ *  closing bus did, and never over twice its pace. */
 export function easing(aheadM: number, fasterBy: number, metersPerMs: number, driven: number): Easing {
-  const slowest = -SLOWER * metersPerMs, fastest = Math.max(FASTER * metersPerMs, LEAST_PACE), pace = Math.max(slowest, Math.min(fastest, fasterBy));
+  const slowest = -SLOWER * metersPerMs, fastest = Math.max(FASTER * metersPerMs, LEAST_PACE);
+  const pace = aheadM > AHEAD_MS * metersPerMs ? slowest : Math.max(slowest, Math.min(fastest, fasterBy));
   let rate = EASE_RATE;
   for (let i = 0; i < 60; i++) {
     // The most its speed differs from the estimate's on the way in: at the start, or where the curve turns.

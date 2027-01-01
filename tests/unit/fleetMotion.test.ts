@@ -469,9 +469,9 @@ it('draws a bus at its report when it stood for minutes and is then reported ove
   expect(fleetMotion(motion, far.at + 25_000)[0]!.lat).toBeCloseTo(far.lat, 9);
 });
 
-it('changes a bus\'s speed little by little when a report has it further on or back than it is drawn (Jeff, Jan 1, 2027)', () => {
-  // 10 meters a second up its road. Its third report has it 150 m further on than that pace, or 150 m short of it.
-  for (const off of [150, -150]) {
+it('changes a bus\'s speed little by little when a report has it further on or a little back than it is drawn, and slows it at once when it is far back (Jeff, Jan 1, 2027)', () => {
+  // 10 meters a second up its road. Its third report has it 150 m further on than that pace, 150 m short of it, or 30 m short.
+  for (const off of [150, -150, -30]) {
     const fixes = [0, 300, 600 + off].map((m, i) => north(40.9 + m / 111_320, AT + i * 30_000));
     const one = startFleetMotion(packet([fixes[0]!]), packet([fixes[1]!]), fixes[1]!.at + 20_000, undefined, [], NORTH), now = fixes[2]!.at + 20_000;
     const two = startFleetMotion(packet([fixes[1]!], now), packet([fixes[2]!], now), now, one, fleetMotion(one, now), NORTH);
@@ -480,7 +480,10 @@ it('changes a bus\'s speed little by little when a report has it further on or b
     // The second after the report it drives nearly as it did the second before. Closed evenly over 15 seconds, its speed jumped by 10 m a second,
     // or dropped by 7.
     expect(before).toBeCloseTo(10, 6);
-    expect(Math.abs(after - before)).toBeLessThan(3);
+    if (off !== -150) expect(Math.abs(after - before)).toBeLessThan(3);
+    // Drawn 250 m ahead of a bus going 7.5 m a second, over ten seconds of its driving: the real bus has stopped somewhere, so it slows at
+    // once to a third of that pace, and does not stand (Jeff, Jan 1, 2027: "That sounds like it's worse").
+    else { expect(after).toBeGreaterThan(pace * 0.35 - 1e-6); expect(after).toBeLessThan(pace * 0.45); }
     let most = 0, least = Infinity;
     for (let s = 1; s <= 50; s++) { const step = meters(two, now + s * 1000) - meters(two, now + (s - 1) * 1000); most = Math.max(most, step); least = Math.min(least, step); }
     // On the way in it never stands or backs up, and never does over twice its pace.
@@ -490,7 +493,7 @@ it('changes a bus\'s speed little by little when a report has it further on or b
     // gently, so most of the gap is gone by then.
     const plain = startFleetMotion(packet([fixes[1]!], now), packet([fixes[2]!], now), now, one, [], NORTH);
     const gap = (s: number) => Math.abs(meters(two, now + s * 1000) - meters(plain, now + s * 1000));
-    expect(gap(0)).toBeCloseTo(250, 0);
+    expect(gap(0)).toBeCloseTo(off === -30 ? 50 : 250, 0);
     expect(gap(30)).toBeLessThan(gap(0));
     expect(gap(60)).toBeLessThan(off > 0 ? 5 : gap(0) * 0.4);
   }

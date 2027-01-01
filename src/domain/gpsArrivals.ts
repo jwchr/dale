@@ -29,6 +29,10 @@ export function busTag(vehicleId: unknown): string {
 
 export type GpsFix = Pick<Fix, 'at' | 'lat' | 'lon'>;
 
+/** A bus found this many stops before the last one it counted had not driven the trip to there: it starts over. */
+const RESTART_STOPS = 1.5;
+const restarted = (position: number, reached: number) => position < reached - RESTART_STOPS ? Math.floor(position) : reached;
+
 /** Carried between calls: [time of last accepted fix, its position as a fractional stop index, highest stop counted],
  * plus, while one is pending, the time and position of the last refused fix (so recovery works across calls). */
 export type GpsCarry = [at: number, position: number, reached: number, refusedAt?: number, refusedPosition?: number];
@@ -68,6 +72,11 @@ export function standInPositions(body: unknown): { tripInstanceId: string; vehic
  * leaves) and the last stop (Port Authority on trips into New York) counts only at a fix that is at it.
  * A fix that moves back more than GPS_NOISE_M is ignored, so a street that doubles back never adds a stop,
  * and so is a fix that would need a speed over MAX_SPEED_MPS to reach.
+ *
+ * When a bus is later found well before the stops it had "reached", those stops can count again: it had not driven
+ * this trip to them yet. A bus still finishing the trip before, or driving out to its first stop, passes these same
+ * stops the other way; counted at one of them, it kept its real passes of every stop before that one from counting
+ * (Jan 1, 2027: on the saved GPS of Dec 17, 2026 that lost 663 stop times of 139,609, and 234 of 91,690 on Dec 8).
  */
 export function gpsPasses(stops: readonly (Stop | undefined)[], fixes: readonly GpsFix[], carry?: GpsCarry): { passes: GpsPass[]; carry?: GpsCarry } {
   if (!hasLocations(stops)) return { passes: [], carry };
@@ -89,7 +98,7 @@ export function gpsPasses(stops: readonly (Stop | undefined)[], fixes: readonly 
     const p = fixPosition(line, 0, fix, at);
     if (p !== undefined && state && refused && at > refused[0] && at - refused[0] <= GPS_BRACKET_MS && dist(p) >= dist(refused[1]) - GPS_NOISE_M
       && (Math.abs(dist(p) - dist(refused[1])) - GPS_NOISE_M) / ((at - refused[0]) / 1000) <= MAX_SPEED_MPS) {
-      state = [at, p, state[2]]; refused = undefined; return;
+      state = [at, p, restarted(p, state[2])]; refused = undefined; return;
     }
     refused = p === undefined ? undefined : [at, p];
   };
@@ -104,13 +113,13 @@ export function gpsPasses(stops: readonly (Stop | undefined)[], fixes: readonly 
     if (state && before !== undefined && (Math.abs(d - before) - GPS_NOISE_M) / ((f.at - state[0]) / 1000) > MAX_SPEED_MPS) {
       // Faster than any bus (Codex review on #383): a GPS glitch. Never counted and never moves the carry,
       // except after a gap, when the new fix replaces the old position as with a backward jump.
-      if (!recent) { state = [f.at, position, reached]; refused = undefined; } else refuse(f.at, fix);
+      if (!recent) { state = [f.at, position, restarted(position, reached)]; refused = undefined; } else refuse(f.at, fix);
       continue;
     }
     if (state && before !== undefined && d < before - GPS_NOISE_M) {
       // Backward beyond GPS noise: never counted. After a gap the new fix replaces the old position,
       // so one bad fix cannot block the rest of the trip.
-      if (!recent) { state = [f.at, position, reached]; refused = undefined; } else refuse(f.at, fix);
+      if (!recent) { state = [f.at, position, restarted(position, reached)]; refused = undefined; } else refuse(f.at, fix);
       continue;
     }
     refused = undefined;
