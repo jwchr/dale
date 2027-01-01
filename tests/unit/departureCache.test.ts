@@ -31,3 +31,15 @@ it('uses the shared trip index for stop times without scanning for an ID', () =>
   expect(tripStopTimes(ds, departure).map(stop => stop.stopId)).toEqual(departure.pattern.stopIds);
   expect(linearFind).not.toHaveBeenCalled();
 });
+
+it('keeps every bus of the next six hours for arrive-by, however many, and 40 at a quiet stop (Jan 1, 2027)', () => {
+  const ds = structuredClone(liveDataset), q = { stopId: '2', toStopId: '3', routeIds: ['10'] }, t1 = ds.trips.find(t => t.id === 'T1')!;
+  // A bus every 5 minutes for the next eight hours: 96 more trips.
+  for (let i = 1; i <= 96; i++) ds.trips.push({ ...t1, id: `X${i}`, times: t1.times.map(s => s + i * 300), arrivals: t1.arrivals?.map(s => s === null ? null : s + i * 300) } as typeof t1);
+  const { ahead, candidates } = upcomingCandidates(ds, q, NOW, 3);
+  // With only the next 40, the latest bus to count down to left 3 hours 15 minutes on, whatever the rider's arrive-by time.
+  expect(ahead.filter(d => d.departs <= NOW + 6 * 3600_000).length).toBe(73);
+  expect(ahead.at(-1)!.departs).toBe(NOW + 6 * 3600_000);
+  expect(candidates.filter(d => d.departs >= NOW).length).toBe(5);
+  expect(upcomingCandidates(liveDataset, q, NOW, 3).ahead.length).toBeLessThanOrEqual(40);
+});

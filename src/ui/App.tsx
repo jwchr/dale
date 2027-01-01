@@ -32,7 +32,7 @@ import { checkDirection, destinationsFrom, hasStopLocations, searchStops } from 
 import { briefingSelectionKnown } from '../domain/commuteBriefing';
 import { holdUpdates, reloadWhenSafe } from '../data/appUpdate';
 import { addFavorite, favoriteLeg, isGeneratedFavoriteLabel, loadFavorites, moveFavorite, removeFavorite, renameFavorite, saveFavorites, setLeavePlan, type Favorite } from '../domain/favorites';
-import { ARRIVE_BY_WINDOW_MS, arriveByDeadline, arriveByPick, canWalkTo, earliestArrival, leaveAdvice, MAX_CUSHION_MIN, MAX_WALK_MIN, type LeaveOption, type LeavePlan } from '../domain/leaveBy';
+import { ARRIVE_BY_WINDOW_MS, arriveByDeadline, arriveByPick, canWalkTo, catchable, earliestArrival, leaveAdvice, MAX_CUSHION_MIN, MAX_WALK_MIN, type LeaveOption, type LeavePlan } from '../domain/leaveBy';
 import { nextExpress, upcomingExpresses } from '../domain/nextExpress';
 import { farDayLabel } from './nextExpressTime';
 import { NextExpressLine } from './NextExpressLine';
@@ -1180,7 +1180,10 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, updatedAt, evidence
   const { ds, t, now, stopName } = ctx;
   const leg = legFor(ds, fav, rev);
   // More than the shown rows, so leave-by and arrive-by can look past them.
-  const ahead: LeaveOption[] = leg ? model.ahead.map((d) => { const arrives = arrivalAt(ds, d, leg.toStopId); return arrives ? { dep: d, arrives } : { dep: d }; }) : [];
+  const option = (d: Departure): LeaveOption => { const arrives = leg && arrivalAt(ds, d, leg.toStopId); return arrives ? { dep: d, arrives } : { dep: d }; };
+  const ahead: LeaveOption[] = leg ? model.ahead.map(option) : [];
+  // Leave-by counts down to the time each row shows: NJ Transit's own when it gives one (Jan 1, 2027).
+  const reachable = leg && liveEnabled ? catchable(ahead, model.candidates.filter(d => !model.ahead.some(a => a.tripInstanceId === d.tripInstanceId)).map(option), d => evidence(d, leg.toStopId)) : ahead;
   const deps = leg && liveEnabled ? selectUpcoming(model, d => evidence(d, leg.toStopId), now, count) : ahead.slice(0, count).map(o => o.dep);
   const rows = deps.map(d => ({ d, arr: leg ? arrivalAt(ds, d, leg.toStopId) : undefined, live: leg ? evidence(d, leg.toStopId) : undefined }));
   const evidencePrefix = useId();
@@ -1344,7 +1347,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, updatedAt, evidence
   </>;
   const planBlock = leg && (planning
     ? <LeavePlanForm ctx={ctx} plan={plan} onDone={(p) => { if (p !== 'cancel') onLeavePlan(p); setPlanning(false); }} />
-    : plan && <LeaveBy ctx={ctx} plan={plan} options={ahead} onEdit={() => setPlanning(true)} editRef={planButton} />);
+    : plan && <LeaveBy ctx={ctx} plan={plan} options={reachable} onEdit={() => setPlanning(true)} editRef={planButton} />);
   // One small line under the buses when every one of them is a local (D53, D135).
   const expressLine = express && leg && <NextExpressLine ctx={ctx} dep={express} live={expressLive(express)} arrives={arrivalAt(ds, express, leg.toStopId)} toCity={isNyTerminal(to?.terminal)} showAge={!dash} />;
   const extras = <>
@@ -1615,8 +1618,8 @@ function LeaveBy({ ctx, plan, options, onEdit, editRef }: { ctx: Ctx; plan: Leav
         <p className="leave-count"><strong>{advice.kind === 'leave_in' ? l.leaveIn(advice.minutes) : advice.kind === 'leave_now' ? l.leaveNow : l.none}</strong></p>
         <button ref={editRef} className="ghost" onClick={onEdit}>{l.edit}</button>
       </div>
-      {advice.kind === 'leave_in' && <p className="small">{l.forBus(clock(advice.dep.departs, advice.dep.estimated), plan.walkMin, plan.cushionMin)}</p>}
-      {advice.kind === 'leave_now' && <p className="small">{l.spareLeft(clock(advice.dep.departs, advice.dep.estimated), advice.spareMin, plan.cushionMin)}</p>}
+      {advice.kind === 'leave_in' && <p className="small">{l.forBus(clock(advice.boardsAt ?? advice.dep.departs, advice.boardsAt === undefined && advice.dep.estimated), plan.walkMin, plan.cushionMin)}</p>}
+      {advice.kind === 'leave_now' && <p className="small">{l.spareLeft(clock(advice.boardsAt ?? advice.dep.departs, advice.boardsAt === undefined && advice.dep.estimated), advice.spareMin, plan.cushionMin)}</p>}
       {pick && <p className="small leave-arrive">{pick.kind === 'pick'
         ? pick.leaveNow
           ? l.arrivePickNow(clock(pick.deadline), clock(pick.option.dep.departs, pick.option.dep.estimated), clock(pick.option.arrives.at, pick.option.arrives.estimated))

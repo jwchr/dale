@@ -12,6 +12,10 @@ export const SPEED_WINDOW_MS = 5 * 60_000;
 export const ESTIMATE_WINDOW_MS = 15 * 60_000;
 /** Two fixes closer than this are too noisy for a speed; farther apart and "now" is no longer now. */
 export const MIN_GAP_MS = 10_000, MAX_GAP_MS = 3 * 60_000;
+/** A speed is measured between fixes at least this far apart. NJ Transit's stamps slip by seconds from one report to the next, so two
+ *  fixes 10 seconds apart can have a bus at twice its speed: on Jan 1, 2027, 1 to 2 PM, the top speed of 691 buses over that hour was a
+ *  median 59 mph, and 70 mph or more for 29 in 100 of them, from fixes 10 seconds apart; from fixes 30 seconds apart, 47 mph and 16. */
+export const SPEED_GAP_MS = 30_000;
 /** The average needs at least this much time between its two ends. */
 export const MIN_AVERAGE_MS = 2 * 60_000;
 /** GPS can wobble backwards a little at a stop; more than this means the fixes disagree, so no speed. */
@@ -40,7 +44,7 @@ function speedPair(samples: readonly RoadSample[], index: number): { from: RoadS
   // Use the newest earlier fix far enough back to measure, even if other fixes are closer.
   for (let i = index - 1; i >= 0; i--) {
     const from = samples[i]!, gap = to.observedAt - from.observedAt;
-    if (gap < MIN_GAP_MS) continue;
+    if (gap < SPEED_GAP_MS) continue;
     if (gap > MAX_GAP_MS) return;
     const speed = mph(from, to);
     return speed === undefined ? undefined : { from, speed };
@@ -73,7 +77,13 @@ export function roadSpeeds(samples: readonly RoadSample[], now: number, maxAgeMs
   return out;
 }
 
-/** Estimate from net progress in the newest uninterrupted stretch of official road fixes. */
+/** NJ Transit stamps a whole batch of buses with one time, and that time is newer than the places: on Dec 31, 2026 buses passed 8,268
+ *  stops a median of 20 seconds before their stamped places did, by the feed's own times at those stops, at every speed and 4 seconds
+ *  either way for one bus. So a bus is already this far past the place it is given. */
+export const PLACE_AGE_MS = 20_000;
+
+/** Estimate from net progress in the newest uninterrupted stretch of official road fixes. The bus was at its newest place
+ *  `PLACE_AGE_MS` before that report's time, so it gets there that much sooner (Jan 1, 2027: the estimate ran 20 seconds late). */
 export function roadEstimate(samples: readonly RoadSample[], now: number, maxAgeMs = LIVE_MAX_AGE_MS): { at: number; minutes: number } | undefined {
   const last = samples[samples.length - 1];
   if (!last || now - last.observedAt > maxAgeMs) return;
@@ -87,7 +97,7 @@ export function roadEstimate(samples: readonly RoadSample[], now: number, maxAge
   if (elapsed < SPEED_WINDOW_MS) return;
   const speed = (first.meters - last.meters) / (elapsed / 1000);
   if (speed < MIN_ESTIMATE_MPS || speed > MAX_SPEED_MPS) return;
-  const at = last.observedAt + 1000 * last.meters / speed;
+  const at = last.observedAt - PLACE_AGE_MS + 1000 * last.meters / speed;
   if (at - now > 60 * 60_000) return;
   return { at: Math.max(now, at), minutes: Math.round(elapsed / 60_000) };
 }

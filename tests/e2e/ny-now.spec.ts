@@ -13,7 +13,7 @@ test.use({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
 
 const words = {
   en: { title: 'Get me the fuck to the city now!', entry: 'Get me the fuck to the city now!', gps: 'Live GPS', source: 'Prediction by NJ Transit 40s ago',
-    scheduled: 'Scheduled', qualifier: 'scheduled', fastest: 'Fastest', leave: 'Leave at', arrive: 'Arrive by', time: 'Time',
+    scheduled: 'Scheduled', qualifier: 'scheduled', estimated: 'estimated', fastest: 'Fastest', leave: 'Leave at', arrive: 'Arrive by', time: 'Time',
     home: 'Home', denied: "Can't get your location. Turn on location for this site or use Home.", deniedNoHome: "Can't get your location. Turn on location for this site.",
     leaveHome: 'Leave home', leaveHere: 'Leave from here', leaveNow: 'Leave now', tomorrow: 'tomorrow',
     failed: 'Road times unavailable', unknown: 'Travel time unknown', date: 'Road times from Nov 30', map: 'Report a map error',
@@ -22,7 +22,7 @@ const words = {
     osm: 'OpenStreetMap contributors',
     foot: 'Road times: estimated from road speeds, no traffic. Data © OpenStreetMap contributors (ODbL), routing by FOSSGIS.' },
   es: { title: '¡Llévame a la ciudad ya!', entry: '¡Llévame a la ciudad ya!', gps: 'GPS en vivo', source: 'Predicción de NJ Transit hace 40s',
-    scheduled: 'Programado', qualifier: 'programado', fastest: 'Más rápido', leave: 'Salir a las', arrive: 'Llegar antes de', time: 'Hora',
+    scheduled: 'Programado', qualifier: 'programado', estimated: 'estimada', fastest: 'Más rápido', leave: 'Salir a las', arrive: 'Llegar antes de', time: 'Hora',
     home: 'Casa', denied: 'No podemos obtener tu ubicación. Activa la ubicación para este sitio o usa Casa.', deniedNoHome: 'No podemos obtener tu ubicación. Activa la ubicación para este sitio.',
     leaveHome: 'Sal de casa', leaveHere: 'Sal de aquí', leaveNow: 'Sal ahora', tomorrow: 'mañana',
     failed: 'Tiempos de recorrido no disponibles', unknown: 'Tiempo de viaje desconocido', date: 'Tiempos de recorrido del 30 de nov.', map: 'Reportar un error del mapa',
@@ -183,7 +183,8 @@ for (const lang of ['en', 'es'] as const) {
     await expect(gps).toBeVisible();
     await expect(card(page, 'gps-live').locator('.ny-clock-source')).toHaveCount(0);
     await expect(card(page, 'boarding-only').locator('.ny-source')).toHaveText(s.source);
-    await expect(card(page, 'boarding-only').locator('.ny-step').nth(2).locator('.ny-clock-source')).toHaveText(s.qualifier);
+    // Late at the stop with no time for the terminal: the arrival is the timetable's plus that lateness, and says it is an estimate.
+    await expect(card(page, 'boarding-only').locator('.ny-step').nth(2).locator('.ny-clock-source')).toHaveText(s.estimated);
     await expect(card(page, 'boarding-only').getByRole('button', { name: new RegExp(s.gps) })).toHaveCount(0);
     await expect(card(page, 'boarding-only').getByText(s.scheduled, { exact: true })).toHaveCount(0);
     await expect(card(page, 'arrival-only').locator('.ny-source')).toHaveText(s.source);
@@ -226,7 +227,9 @@ for (const lang of ['en', 'es'] as const) {
 
     await page.getByRole('checkbox', { name: '164', exact: true }).uncheck();
     await expect(card(page, 'fast')).toHaveCount(0);
-    await expect(card(page, 'boarding-only').getByText(s.fastest, { exact: true })).toBeVisible();
+    // Not the bus that is late at its stop: it was Fastest only while its arrival stayed at the timetable's time (Jan 1, 2027).
+    await expect(card(page, 'boarding-only').getByText(s.fastest, { exact: true })).toHaveCount(0);
+    await expect(card(page, 'gps-live').getByText(s.fastest, { exact: true })).toBeVisible();
     await page.getByRole('checkbox', { name: '164', exact: true }).check();
     if (lang === 'es') {
       await page.addStyleTag({ content: 'html { font-size: 130%; }' });
