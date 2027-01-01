@@ -48,7 +48,7 @@ export async function historyContextKey(ds: Dataset) {
 }
 export type LimitReason = 'payload-limit' | 'storage-limit' | 'quota-paused' | 'context-limit' | 'step-limit'
   | 'sql-budget' | 'write-budget' | 'r2-budget' | 'free-storage-budget' | 'free-operation-budget' | 'sql-write-budget' | 'read-failed';
-export type LimitJob = 'bus-history' | 'tidy-archive' | 'raw-archive' | 'arrival-history' | 'earlier-buses' | 'stats' | 'transit-trouble' | 'train-lateness' | 'pabt-gates' | 'latest-readings' | 'crossing-history';
+export type LimitJob = 'bus-history' | 'tidy-archive' | 'raw-archive' | 'arrival-history' | 'earlier-buses' | 'stats' | 'transit-trouble' | 'train-lateness' | 'estimate-score' | 'pabt-gates' | 'latest-readings' | 'crossing-history';
 export type LimitStop = { job: LimitJob; reason: LimitReason; at: number };
 export type DroppedBatches = { count: number; lastAt: number };
 type Reason = 'disabled' | 'starting' | 'collecting' | 'feed-gap' | 'quota-paused' | 'payload-limit' | 'storage-limit' | 'schedule-context-unavailable';

@@ -97,8 +97,51 @@ What this can and cannot say:
 
 - **It leans toward quiet hours.** Until #550 (Dec 25, 2026) a save left out NJ Transit's estimates when they made it too big, and saves are biggest when the most buses run. 15,264 saves had none, so 94% of the passes had no estimate to score. Rush hours are mostly missing.
 - **The old rule blocks this result.** 18.5% of the trips were reported by more than one bus and were left out. That exceeded the 1% limit used for this run (`multi-vehicle`).
-- Six days are too few for the "usually" range: it needs five earlier days of the same kind for each stop and time, so its coverage was not scored. A run over Nov 29 to Dec 25 is under way for that.
+- Six days are too few for the "usually" range: it needs five earlier days of the same kind for each stop and time, so its coverage was not scored. The January run below has it.
 - Buses with no GPS are not in it.
+
+### January result (run Jan 1, 2027, on saves from Dec 26 to 31, 2026)
+
+The rules above as they stand (rule 7 and the 5% limit). Five full service days (Dec 26 to 30), 34,586 reads, 678,021 GPS passes; every listed save was read and none lacked its estimates. 358 of 11,956 trips (3.0%) were left out for two buses, 4.0% on the worst day, so nothing blocks the result. Passes between two GPS fixes:
+
+| NJ Transit said | Scored | Usual error | Half were within | Within 1 min | Within 3 min | More than 1 min early | 9 in 10 within | Printed schedule, half within |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 5 min | 140,011 | +39 s | 51 s | 57% | 94% | 5% | 147 s | 201 s |
+| 10 min | 128,072 | +58 s | 83 s | 38% | 82% | 12% | 237 s | 210 s |
+| 15 min | 112,555 | +75 s | 109 s | 30% | 71% | 16% | 312 s | 220 s |
+| 20 min | 97,545 | +90 s | 132 s | 25% | 63% | 17% | 377 s | 227 s |
+| 30 min | 70,303 | +117 s | 169 s | 20% | 52% | 19% | 500 s | 239 s |
+
+NJ Transit's estimate clearly beats the printed schedule at every lead time. By route when it said 10 minutes, the rider's lines and the busiest others:
+
+| Route | Scored | Usual error | Within 3 min |
+| --- | --- | --- | --- |
+| 166 | 19,989 | +66 s | 80% |
+| 165 | 13,328 | +60 s | 80% |
+| 163 | 8,584 | +51 s | 86% |
+| 164 | 5,378 | +63 s | 83% |
+| 161 | 5,077 | +52 s | 83% |
+| 168 | 4,528 | +69 s | 80% |
+| 190 | 4,515 | +78 s | 78% |
+| 165T | 1,739 | +52 s | 85% |
+
+What it can and cannot say:
+
+- **About 20 of those "late" seconds are Dale's.** The places in NJ Transit's feed are about 20 seconds older than their time stamps (`PLACE_AGE_MS`, #730), so a pass is read about 20 seconds late.
+- It is a holiday week, with light traffic on some days. The nightly score will say whether ordinary weeks differ.
+- Estimates that never landed in the one-minute window are not scored: at 10 minutes 53,128 passes skipped over it and 850 came before it.
+- Buses with no GPS are not in it.
+
+**The "usually" range.** A second run over every save from Nov 29 to Dec 31 (32 service days, 186,103 reads, 3,038,060 passes, no object skipped) scored Dale's own history. Three days had over 5% of their trips left out for two buses (Dec 5 with 6.0%, Dec 12 with 5.8%, Dec 24 with 6.3%), so it reads as blocked (`multi-vehicle`) for NJ Transit's estimates. That rule is about estimates that name a trip and not a bus; these numbers do not use them.
+
+| Passes between two GPS fixes with five earlier days | Scored | Half within | Best to worst case | 9 in 10 within |
+| --- | --- | --- | --- | --- |
+| Printed schedule | 228,655 | 207 s | 188 to 226 s | not worked out for the same passes |
+| The same trip and stop on the last 20 days | 228,655 | 161 s | 142 to 180 s | 667 s |
+
+- The history clearly beats the schedule for the same trip and stop. Grouped by the hour instead, it is better (174 against 210 s) but not clearly.
+- All of history and the last 20 days give the same answer, since there are only 32 days.
+- **Its 10th to 90th percentile interval held 57% of the passes, not 80%** (62% over all passes with two bounds). Five to ten earlier days are too few to find the ends of a range, and the days scored run into Christmas week. It is the exact interval of step 1, not the wider whole-minute range the app shows, so the app's own range is still unmeasured. Do not promise "8 of 10" for either. Run it again with more weeks.
 
 ## Step 3: richer models, only if earned
 

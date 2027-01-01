@@ -409,6 +409,23 @@ it('says when road time limits could not be read', () => {
   expect(looks({ unavailable: true })).toEqual(['Dale could not read how many looks at the live traffic are used today.']);
 });
 
+it('calls a stopped score of the estimates, and a day left out of it, a problem', () => {
+  const look = (score: object | undefined, now = '2027-01-10T15:00:00Z') => limitProblems({ ...healthy(), trainLateness: { countedDays: 45 }, estimateScore: score }, Date.parse(now));
+  expect(look(undefined)).toEqual([]);
+  const none = { countedDays: 0, newestCountedDay: null, leftOut: [] };
+  expect(look(none)).toEqual(['The nightly score of NJ Transit\'s estimates has not finished a single day.']);
+  // Its first days take a night or two.
+  expect(look(none, '2027-01-02T15:00:00Z')).toEqual([]);
+  // 10 AM on January 10: the 9th may be scored already; the 8th has to be.
+  expect(look({ newestCountedDay: '2027-01-08', leftOut: [] })).toEqual([]);
+  expect(look({ newestCountedDay: '2027-01-07', leftOut: [] })).toEqual(['The nightly score of NJ Transit\'s estimates stopped after 2027-01-07.']);
+  // A day left out is finished too, and is told for as long as it is news.
+  expect(look({ newestCountedDay: '2027-01-07', leftOut: [{ day: '2027-01-08', reason: 'gap' }, { day: '2027-01-02', reason: 'gap' }] }))
+    .toEqual(['2027-01-08 is not in the score of NJ Transit\'s estimates: Dale saved nothing for over 10 minutes while buses ran.']);
+  // NJ Transit's doing, nothing lost and nothing to fix.
+  expect(look({ newestCountedDay: '2027-01-07', leftOut: [{ day: '2027-01-08', reason: 'two-buses' }] })).toEqual([]);
+});
+
 it('calls a saved day of trains that is not counted a problem', () => {
   const look = (countedDays: number | undefined, now: string, newestCountedDay?: string) => {
     return limitProblems({ ...healthy(), trainLateness: { countedDays, newestCountedDay } }, Date.parse(now));

@@ -275,6 +275,7 @@ export interface LimitHealth {
     ghostDaysSkipped?: { date: string; reason: string; retriedAt?: number; againAt?: number; at?: number }[];
     ghostRecountsDropped?: { date: string; reason: string; at: number; againAt?: number }[] };
   trainLateness?: { countedDays?: number; newestCountedDay?: string | null };
+  estimateScore?: { countedDays?: number; newestCountedDay?: string | null; leftOut?: { day: string; reason: string }[] };
   gates?: { enabled?: boolean; routes?: { state?: string }[] };
   status?: { updateDiagnostics?: { trimmedUpdates?: number } };
   pabtGates?: { truncated?: boolean };
@@ -324,7 +325,7 @@ export const timetableRoom = (bytes: number): string[] => bytes >= TIMETABLE_BYT
 
 /** Space or a daily allowance that is nearly used up, and work already dropped because of one. Every line here is something
  *  Jeff must hear about the same day, with the fix, instead of a note in a code comment. */
-export function limitProblems({ collection: c, arrivalConfidence: a, transitTrouble: t, trainLateness, gates, status, pabtGates, latest, fleet, limits }: LimitHealth, now: number): string[] {
+export function limitProblems({ collection: c, arrivalConfidence: a, transitTrouble: t, trainLateness, estimateScore, gates, status, pabtGates, latest, fleet, limits }: LimitHealth, now: number): string[] {
   const problems: string[] = [], archive = c?.archive;
   const room: [string, number | undefined, number | undefined][] = [
     ['Bus answers waiting to be archived', c?.bytes, c?.byteLimit],
@@ -409,6 +410,7 @@ export function limitProblems({ collection: c, arrivalConfidence: a, transitTrou
   problems.push(...oldGhostDays(t, now).problems);
   const trains = missingTrainDays(trainLateness, now);
   if (trains) problems.push(trains);
+  problems.push(...estimateScoreProblems(estimateScore, now));
   // An old day takes about a day of the leftover allowance, and the newest day goes first.
   if (t?.ghostOldDate && t.ghostOldSince && now - t.ghostOldSince > 3 * 24 * HOUR)
     problems.push(`The ghost-bus recount for ${t.ghostOldDate} is still unfinished after 3 days, and older days wait behind it.`);
@@ -443,6 +445,24 @@ function missingTrainDays(trains: LimitHealth['trainLateness'], now: number): st
   const newest = trains.newestCountedDay ? Date.parse(trains.newestCountedDay + 'T00:00:00Z') : NaN;
   const counted = trains.countedDays - (newest >= FIRST_TRAIN_DAY + saved * 24 * HOUR ? 1 : 0);
   return counted < saved ? `Stats has counted ${counted} of ${saved} saved days of trains.` : undefined;
+}
+
+/** Why a day is not scored, when Dale's own saves are at fault. NJ Transit putting two buses on many trips is not. */
+const LEFT_OUT: Record<string, string> = {
+  gap: 'Dale saved nothing for over 10 minutes while buses ran', 'no-estimates': 'over 5% of its saves lack the estimates',
+};
+/** The first days are scored on Jan 1, 2027, so by now one has to be. */
+const FIRST_SCORES_BY = Date.parse('2027-01-04T00:00:00Z');
+/** The nightly score of NJ Transit's estimates. A server from before it has nothing to say. */
+function estimateScoreProblems(score: LimitHealth['estimateScore'], now: number): string[] {
+  if (!score) return [];
+  const { leftOut = [], newestCountedDay } = score, done = [...leftOut.map(({ day }) => day), ...newestCountedDay ? [newestCountedDay] : []].sort();
+  const newest = done.at(-1), age = (day: string) => now - Date.parse(`${day}T00:00:00Z`);
+  // A day's buses run until the next morning and it is scored later that morning, so by then the day before it is under three days old.
+  return [...!newest && now > FIRST_SCORES_BY ? ['The nightly score of NJ Transit\'s estimates has not finished a single day.'] : [],
+    ...newest && age(newest) > 3 * 24 * HOUR ? [`The nightly score of NJ Transit's estimates stopped after ${newest}.`] : [],
+    ...leftOut.filter(({ day, reason }) => LEFT_OUT[reason] && age(day) < 3 * 24 * HOUR).map(({ day, reason }) =>
+      `${day} is not in the score of NJ Transit's estimates: ${LEFT_OUT[reason]}.`)];
 }
 
 function oldGhostDays(t: LimitHealth['transitTrouble'], now: number): { problems: string[]; catchingUp: string[] } {
@@ -482,7 +502,7 @@ function oldGhostDays(t: LimitHealth['transitTrouble'], now: number): { problems
 const LIMIT_JOBS: Record<string, string> = {
   'bus-history': 'Saving bus answers', 'raw-archive': 'The raw archive', 'tidy-archive': 'The archive of tidy copies',
   'arrival-history': 'Arrival history', 'earlier-buses': 'Earlier buses', stats: 'Saving Stats totals', 'transit-trouble': 'Stats',
-  'train-lateness': 'The nightly train count', 'pabt-gates': 'Saving gate matching rows', 'latest-readings': 'Saving the latest readings', 'crossing-history': 'Saving bridge and tunnel times by the half hour',
+  'train-lateness': 'The nightly train count', 'estimate-score': 'The nightly score of NJ Transit\'s estimates', 'pabt-gates': 'Saving gate matching rows', 'latest-readings': 'Saving the latest readings', 'crossing-history': 'Saving bridge and tunnel times by the half hour',
 };
 const EARLIER_REFUSALS: Record<string, string> = { 'future-batch': 'a saved answer was dated in the future', error: 'the saved data could not be processed' };
 function addRecentLimits(problems: string[], limits: NonNullable<LimitHealth['limits']>, now: number) {

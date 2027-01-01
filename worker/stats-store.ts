@@ -14,6 +14,8 @@ import { NJ_COUNTIES } from './nj-counties';
 import { readGhostRuns, readGhostSkippedDays } from './transit-trouble';
 import { METHOD_VERSION, parseTroubleDay, parseTroubleSummary } from './transit-trouble-summary';
 import { readSavedTrains, withPlaces, type TrainFleet } from './train-fleet';
+import { EstimateStatsStore } from './estimate-stats';
+import type { RawHeldStorage } from './raw-held';
 import { TrainStatsStore } from './train-stats';
 
 // Save after every answer (they come about 30 s apart): Cloudflare drops an idle Durable Object from memory after
@@ -107,13 +109,17 @@ function ghostCounts(days: GhostRollup[]) {
   return totals;
 }
 
+/** What an app asked for: the bus numbers alone, with the trains, or with those and NJ Transit's estimates. */
+export type StatsParts = 'bus' | 'trains' | 'estimates';
+
 export class StatsStore {
   private tally: ReturnType<typeof createStatsTally>;
   private saving?: Promise<void>;
   private lastCheckpointAttempt?: number;
   private dayTable = false;
-  private cached?: { until: number; data: Promise<StatsResponse>; bus?: Promise<string>; withTrains?: Promise<string> };
+  private cached?: { until: number; data: Promise<StatsResponse>; bodies: Partial<Record<StatsParts, Promise<string>>> };
   private trainStats: TrainStatsStore;
+  private estimateStats: EstimateStatsStore;
   private ghostCache?: { day: string; until: number; value: GhostStats | null };
   /** False until the saved checkpoint was read (or found missing), so a failed read never lets a new answer overwrite it. */
   private ready = false;
@@ -125,6 +131,7 @@ export class StatsStore {
     private stopped?: (reason: 'storage-limit' | 'write-budget', at: number) => void) {
     this.tally = createStatsTally({ now, counties: NJ_COUNTIES });
     this.trainStats = new TrainStatsStore(storage);
+    this.estimateStats = new EstimateStatsStore(storage as unknown as RawHeldStorage);
   }
 
   private restoring?: Promise<void>;
@@ -248,7 +255,7 @@ export class StatsStore {
   }
 
   /** Null while the saved checkpoint cannot be read, so the caller answers "try again" instead of "not turned on". */
-  async body(now: number, includeTrains = false): Promise<string | null> {
+  async body(now: number, parts: StatsParts = 'bus'): Promise<string | null> {
     if (!this.ready) { try { await this.restore(now); } catch { return null; } }
     const slice = this.tally.snapshot(now);
     if (slice.sourceAt === null || slice.since === null) return JSON.stringify(STATS_OFF);
@@ -257,14 +264,14 @@ export class StatsStore {
     if (slice.sourceAt > now) return null;
     if (!this.cached || now >= this.cached.until) {
       const base = { ...slice, sourceAt: slice.sourceAt, since: slice.since };
-      this.cached = { until: now + CACHE_MS, data: this.build(base) };
+      this.cached = { until: now + CACHE_MS, data: this.build(base), bodies: {} };
     }
     const cache = this.cached;
-    if (!includeTrains) return cache.bus ??= cache.data.then(body => JSON.stringify(body));
-    return cache.withTrains ??= cache.data.then(body => {
-      // A train read failure has no bearing on the bus numbers.
-      const trains = attempt(() => this.trainStats.read());
-      return JSON.stringify(trains ? { ...body, trains } : body);
+    return cache.bodies[parts] ??= cache.data.then(body => {
+      // A failed read of the trains or the estimates has no bearing on the bus numbers.
+      const trains = parts === 'bus' ? undefined : attempt(() => this.trainStats.read());
+      const estimates = parts === 'estimates' ? attempt(() => this.estimateStats.read()) : undefined;
+      return JSON.stringify({ ...body, ...(trains && { trains }), ...(estimates && { estimates }) });
     });
   }
 

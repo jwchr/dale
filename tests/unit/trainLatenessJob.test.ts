@@ -6,12 +6,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { packRawAnswers, rawPackName, RAW_PACK_QUARTER_MS } from '../../src/domain/rawPack';
 import { createTrainLatenessState, finishTrainDay, foldTrainUpdates, trainLatenessWindow } from '../../src/domain/trainLateness';
 import { DATABASE_HEADROOM_BYTES } from '../../worker/arrival-confidence';
-import { A_LIMIT, B_LIMIT, CORRIDOR_RESERVE, HistoryArchive, type HistoryBucket } from '../../worker/history-archive';
+import { HistoryArchive, type HistoryBucket } from '../../worker/history-archive';
+import { EstimateScore } from '../../worker/estimate-score';
 import { HistoryJournal, type HistoryStorage } from '../../worker/history-journal';
 import { createFeedClass } from '../../worker/service';
 import { decodeTrainLatenessFeed } from '../../worker/train-lateness-feed';
 import { readTrainLateness, TrainLateness, TRAIN_LATENESS_FEED as FEED, TRAIN_LATENESS_LIMITS as LIMITS } from '../../worker/train-lateness';
-import { TransitTrouble } from '../../worker/transit-trouble';
+import { TransitTrouble, TROUBLE_LEDGER_LIMITS } from '../../worker/transit-trouble';
 import { isoDate, utcDate } from '../../worker/transit-trouble-reducer';
 import { METHOD_VERSION as BUS_METHOD } from '../../worker/transit-trouble-summary';
 import { fixture, SECRET } from '../helpers/transitTrouble';
@@ -410,7 +411,7 @@ describe('nightly train lateness', () => {
       if (field) h.db.prepare("UPDATE dale_train_control SET body=json_set(body, ?, ?)").run('$.used.' + field, LIMITS[field]);
       if (limit === 'shared-a' || limit === 'shared-b') {
         const a = limit === 'shared-a';
-        h.db.prepare(`UPDATE dale_archive_days SET ${a ? 'class_a' : 'class_b'}=?`).run(a ? A_LIMIT - CORRIDOR_RESERVE.a : B_LIMIT - CORRIDOR_RESERVE.b);
+        h.db.prepare(`UPDATE dale_archive_days SET ${a ? 'class_a' : 'class_b'}=?`).run(a ? TROUBLE_LEDGER_LIMITS.a : TROUBLE_LEDGER_LIMITS.b);
       }
       const noSpace = limit === 'archive-space' ? vi.spyOn(h.archive, 'reserveDerivedBytes').mockReturnValue(false) : undefined;
       const noWrites = limit === 'spare-writes' ? vi.spyOn(h.journal, 'reserveSpareWrites').mockReturnValue(false) : undefined;
@@ -640,15 +641,17 @@ describe('nightly train lateness', () => {
     const h = harness();
     let now = morning;
     const runs: string[] = [];
-    let done = false, trains = true;
+    let done = false, trains = true, estimates = false;
     vi.spyOn(TransitTrouble.prototype, 'newestDayDone').mockImplementation(() => done);
     vi.spyOn(TransitTrouble.prototype, 'step').mockImplementation(async () => { runs.push('bus'); return false; });
     vi.spyOn(TrainLateness.prototype, 'hasWork').mockImplementation(() => trains);
     vi.spyOn(TrainLateness.prototype, 'step').mockImplementation(async () => { runs.push('train'); });
+    vi.spyOn(EstimateScore.prototype, 'hasWork').mockImplementation(() => estimates);
+    vi.spyOn(EstimateScore.prototype, 'step').mockImplementation(async () => { runs.push('estimates'); });
     const net: typeof fetch = async url => String(url).endsWith('authenticateUser')
       ? Response.json({ Authenticated: 'True', UserToken: SECRET }) : new Response(answer(now).raw.buffer);
     const actor = new (createFeedClass(h.ds, net, () => now))({ storage: h.storage, blockConcurrencyWhile: async fn => fn() }, {
-      HISTORY_COLLECTION: 'enabled', HISTORY_ARCHIVE: h.bucket, TRANSIT_TROUBLE: 'on',
+      HISTORY_COLLECTION: 'enabled', HISTORY_ARCHIVE: h.bucket, TRANSIT_TROUBLE: 'on', EARLIER_BUSES: 'public',
       NJT_API_USERNAME: SECRET, NJT_API_PASSWORD: SECRET,
     } as never);
     const wake = async (job: string) => {
@@ -660,17 +663,24 @@ describe('nightly train lateness', () => {
     };
     await actor.fetch(new Request('https://worker.invalid/v1/collection'));
     await wake('bus');
+    estimates = true;
+    await wake('bus');
     done = true;
     await wake('train');
     trains = false;
+    await wake('estimates');
+    estimates = false;
     await wake('bus');
-    done = false; trains = true;
+    done = false; trains = true; estimates = true;
     now = Date.parse('2026-12-02T11:59:00-05:00');
     await wake('bus');
     now = Date.parse('2026-12-02T12:00:00-05:00');
     await wake('train');
     await wake('bus');
     await wake('train');
+    // The score never starts while the newest bus day is unfinished, however late it gets.
+    trains = false;
+    await wake('bus');
   });
 
   it.each([[true, 3_000, 4], [true, 9_000, 3], [false, 3_000, 1]] as const)(
@@ -680,6 +690,7 @@ describe('nightly train lateness', () => {
       const lefts: number[] = [];
       vi.spyOn(TransitTrouble.prototype, 'newestDayDone').mockReturnValue(true);
       vi.spyOn(TrainLateness.prototype, 'hasWork').mockReturnValue(false);
+      vi.spyOn(EstimateScore.prototype, 'hasWork').mockReturnValue(false);
       vi.spyOn(TransitTrouble.prototype, 'step').mockImplementation(async (_, left) => { ran++; lefts.push(left); now += took; return moves; });
       const net: typeof fetch = async url => String(url).endsWith('authenticateUser')
         ? Response.json({ Authenticated: 'True', UserToken: SECRET }) : new Response(answer(now).raw.buffer);

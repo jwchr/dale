@@ -1,9 +1,8 @@
 import { deriveArrivals, type ArrivalEvent, type Continuity, type GpsContinuity, type SkipReason } from '../src/domain/arrivalConfidence';
 import { parseDataset } from '../src/domain/dataset';
-import { EstimateReplay, MULTIPLE_VEHICLES } from '../src/domain/estimateScore';
+import { EstimateReplay, LATE_ROOM_MS, MULTIPLE_VEHICLES, serviceSpan } from '../src/domain/estimateScore';
 import { backtest, clearlyBetter, delaySamples, quantile, realDate } from '../src/domain/etaBacktest';
 import { object } from '../src/domain/guards';
-import { isServiceActive, tripTimeAt } from '../src/domain/schedule';
 import { localYmd, validServiceDate } from '../src/domain/time';
 import type { Dataset } from '../src/domain/types';
 import { sha256BytesHex as digest } from '../worker/archive-digest';
@@ -25,8 +24,6 @@ const MANIFEST = '.manifest.json';
 const RECEIPT_KEY = /^(\d{13})-([a-f0-9]{64})\.json\.gz(?:\.manifest\.json)?$/;
 const MAX_CONTEXT_RAW = 16_000_000;
 const TIGHT_WINDOW_MS = 60_000;
-// A service date is scored only when the folders read also cover 3 hours after its last scheduled stop, for late buses.
-const LATE_ROOM_MS = 3 * 3600_000;
 type ObjectSkip = 'missing' | 'manifest-mismatch' | 'undecodable' | 'unknown-schedule';
 interface Receipt { key: string; attempt: number; hash: string; conflict: boolean }
 interface ServiceSpan { from: number; to: number; contexts: Set<string> }
@@ -89,19 +86,10 @@ async function verifiedObject(get: EtaBacktestReader['get'], key: string, hash: 
 function extendServiceSpan(span: ServiceSpan, dataset: Dataset, date: string, contextKey: string) {
   if (span.contexts.has(contextKey)) return;
   span.contexts.add(contextKey);
-  const active = new Set(Object.keys(dataset.calendars).filter(id => isServiceActive(dataset.calendars[id], date)));
-  // GTFS times for this date share an origin, including on days when clocks change.
-  // Find the endpoint trips in schedule seconds before converting their endpoints to UTC.
-  let first: Dataset['trips'][number] | undefined, last: Dataset['trips'][number] | undefined;
-  for (const trip of dataset.trips) {
-    if (!active.has(trip.serviceId) || !trip.times.length) continue;
-    if (!first || trip.times[0]! < first.times[0]!) first = trip;
-    if (!last || trip.times.at(-1)! > last.times.at(-1)!) last = trip;
-  }
-  if (first && last) {
-    span.from = Math.min(span.from, tripTimeAt(dataset, first, date, 0));
-    span.to = Math.max(span.to, tripTimeAt(dataset, last, date, last.times.length - 1));
-  }
+  const found = serviceSpan(dataset, date);
+  if (!found) return;
+  span.from = Math.min(span.from, found.from);
+  span.to = Math.max(span.to, found.to);
 }
 
 function scoreEvents(events: readonly ArrivalEvent[], routes: readonly string[], keyType: 'cell' | 'hour',
@@ -253,6 +241,7 @@ export async function runEtaBacktest(reader: EtaBacktestReader, from: string, to
   const windows = bracketed.map(event => event.windowSeconds).sort((a, b) => a - b);
   const brackets = bracketed.flatMap(event => event.lateSeconds === undefined ? [] : [event.windowSeconds + event.lateSeconds]).sort((a, b) => a - b);
   const routes = [...new Set(events.map(event => event.key.route))].sort();
+  // A service date is scored only when the folders read also cover 3 hours after its last scheduled stop, for late buses.
   const covered = new Set([...serviceSpans].filter(([, span]) => span.from <= span.to && span.from >= start && span.to + LATE_ROOM_MS < fullThrough)
     .map(([date]) => date));
   const scored = [...covered].sort().map(date => date.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3'));
