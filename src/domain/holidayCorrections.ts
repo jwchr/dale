@@ -13,10 +13,6 @@ export const HOLIDAY_CORRECTIONS: readonly HolidayCorrection[] = [
   // 167T, 177X) was left on weekdays. The table lists 163, 164 and 166 as Sunday and 144, 162 and 177 as no service.
   { date: '20261225', wrong: 'ORADELL-614-WeekDay', right: 'ORADELL-614-Sunday',
     source: 'https://www.njtransit.com/bus-holiday-schedules/christmas-day-12252026' },
-  // The Ironbound garage runs the 355 on Saturdays and the Meadowlands garage on Sundays. On New Year's Day the file has
-  // Ironbound on Sunday and Meadowlands on Saturday service, so no 355 at all; the table lists the 355 as Saturday.
-  { date: '20270101', right: 'IRONBOND-614-Saturday',
-    source: 'https://www.njtransit.com/bus-holiday-schedules/new-years-day-112027' },
 ];
 
 /** The routes with a trip on one of the calendars `on` picks. */
