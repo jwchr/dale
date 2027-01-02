@@ -90,7 +90,7 @@ describe('the place in a report is older than its time', () => {
     expect(along(driveSpot(startDrive({ ...heading(500, AT), placeAge: undefined }, AT), AT))).toBeCloseTo(500, 3);
   });
   it('catches up with a bus that sped up within three reports', () => {
-    // It drove 6 m a second, then 12: the drawn bus is beside the real one 45 seconds later, without going over twice its pace.
+    // It drove 6 m a second, then 12: the drawn bus is within a bus length of the real one 45 seconds later, without going over twice its pace.
     let drive = startDrive(heading(300, AT, 0.006), AT), last = along(driveSpot(drive, AT));
     for (let s = 1; s <= 60; s++) {
       const now = AT + s * 1000, spot = driveSpot(drive, now), on = along(spot);
@@ -99,7 +99,7 @@ describe('the place in a report is older than its time', () => {
       last = on;
       if (s % 15 === 0) drive = startDrive(heading(300 + 12 * s, now), now, { spot, drive });
     }
-    expect(last).toBeCloseTo(300 + 12 * 60 + 12 * 20, 0);
+    expect(Math.abs(last - (300 + 12 * 60 + 12 * 20))).toBeLessThan(12);
   });
 });
 
@@ -138,6 +138,35 @@ describe('a bus on its road between reports', () => {
         last = m;
       }
     }
+  });
+  it('keeps the speed it is drawn at when a report comes, and eases onto it, like the live map (Jeff, Jan 2, 2027: "Yes, smooth them")', () => {
+    // Drawn 90 m ahead of the new report's own estimate, then 90 m behind one: closing that evenly, its speed stepped by half at once.
+    for (const off of [-90, 90]) {
+      const first = startDrive(heading(0, AT), AT), now = AT + 30_000, drawn = driveSpot(first, now);
+      const second = startDrive(heading(along(drawn) - HALF_MILE_SPEED * PLACE_AGE_MS + off, now), now, { spot: drawn, drive: first });
+      const speed = (from: number) => (along(driveSpot(second, now + from + 250)) - along(driveSpot(second, now + from))) / 250;
+      expect(second.ease).toBeDefined();
+      expect(Math.abs(speed(0) - HALF_MILE_SPEED)).toBeLessThan(0.05 * HALF_MILE_SPEED);
+      // It works the gap in as it drives on: most of it within 20 seconds, nearly all within a minute.
+      const open = (ms: number) => Math.abs(along(driveSpot(second, now + ms)) - (along(drawn) + off + HALF_MILE_SPEED * ms));
+      expect(open(0)).toBeCloseTo(90, 3);
+      expect(open(20_000)).toBeLessThan(45);
+      expect(open(60_000)).toBeLessThan(3);
+    }
+  });
+  it('closes a gap across the map on the clock while it eases along its road', () => {
+    const first = startDrive(heading(0, AT), AT, { spot: { lat: 40.8, lon: -74.002 } }), now = AT + 4_000, spot = driveSpot(first, now);
+    const second = startDrive(heading(60, now), now, { spot, drive: first });
+    expect(second.ease).toBeDefined();
+    expect(second.gap!.lon).toBeLessThan(-0.0005);
+    expect(driveSpot(second, now + 8_000).lon).toBeGreaterThan(spot.lon);
+    expect(driveSpot(second, now + 8_000).lon).toBeLessThan(-74);
+  });
+  it('closes the gap evenly, as before, for a bus with no pace', () => {
+    const first = startDrive(heading(0, AT), AT), now = AT + 30_000;
+    const second = startDrive(heading(200, now, 0), now, { spot: driveSpot(first, now), drive: first });
+    expect(second.ease).toBeUndefined();
+    expect(second.gapM).toBeGreaterThan(0);
   });
   it('rolls back only when it has stood for two minutes, so it has no pace', () => {
     const first = startDrive(heading(0, AT), AT), now = AT + 30_000, spot = driveSpot(first, now);
