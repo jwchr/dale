@@ -887,7 +887,10 @@ it('adds the times at Port Authority only for a page that asks, works them out o
   work.mockImplementation(() => { throw new Error('fixture history read refused'); });
   const without = await ask(STATS_NOW + 3_660_000, 'terminal');
   expect(without).not.toHaveProperty('terminal');
-  expect(without.state).toBe(first.state);
+  // Still a whole page: everything but that part is there and reads.
+  expect(parseStats(without)).toEqual(without);
+  expect(Object.keys(without)).toEqual(Object.keys(first).filter(key => key !== 'terminal'));
+  expect(without.regions).toEqual(first.regions);
   expect(work).toHaveBeenCalledTimes(2);
 });
 

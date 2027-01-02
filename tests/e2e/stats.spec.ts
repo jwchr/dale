@@ -3,7 +3,7 @@ import { estimateStatsSample, terminalStatsSample, SAMPLE_AT, statsSample, train
 import { dataStrings } from '../../src/ui/dataStrings';
 import { strings, type Lang } from '../../src/ui/i18n';
 import { stormStrings } from '../../src/ui/stormStrings';
-import { STATS_TERMINAL_ACCEPT } from '../../src/domain/stats';
+import { STATS_ESTIMATES_ACCEPT } from '../../src/domain/stats';
 
 const API = 'https://dale-live.test.workers.dev';
 test.use({ serviceWorkers: 'block' });
@@ -266,7 +266,7 @@ for (const lang of ['en', 'es'] as const) test(`shows how late each line really 
     expect(await fits()).toBe(true);
     await page.setViewportSize({ width: 390, height: 820 });
   }
-  await expect(card).toContainText(es ? 'medido por Dale! 17 días entre semana' : 'measured by Dale! 17 weekdays, Nov 9, 2026 to Dec 4, 2026, holidays left out');
+  await expect(card).toContainText(es ? 'medido por Dale! 17 días entre semana' : 'measured by Dale! 17 weekdays, Nov 9, 2026 to Dec 4, 2026, holidays and storm days left out');
   await card.screenshot({ path: testInfo.outputPath(`terminal-${lang}-390.png`), animations: 'disabled' });
   await page.setViewportSize({ width: 320, height: 820 });
   await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
@@ -332,7 +332,8 @@ for (const lang of ['en', 'es'] as const) test(`shows and expands both train per
   const { link, stats } = await openHome(page, lang, { ...statsSample(), trains: trainStatsSample() });
   const requested = page.waitForRequest(r => r.url() === API + '/v1/stats');
   await link.click();
-  expect((await requested).headers().accept).toBe(STATS_TERMINAL_ACCEPT);
+  // The profile every live server knows: one it does not know would cost the page its trains and estimates.
+  expect((await requested).headers().accept).toBe(STATS_ESTIMATES_ACCEPT);
   const card = stats.getByRole('region', { name: es ? 'Trenes' : 'Trains', exact: true });
   await expect(card).toBeVisible();
   await expect(card.locator('xpath=preceding-sibling::section[1]')).toContainText(es ? 'Sus líneas ayer' : 'Your lines yesterday');

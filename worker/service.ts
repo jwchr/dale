@@ -368,7 +368,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
             if (env.HISTORY_COLLECTION === 'enabled' && this.rawSaving && env.BUSDV_RAW === 'enabled' && env.HISTORY_ARCHIVE) {
               const at = clock();
               this.stats = new StatsStore(ctx.storage as Storage & HistoryStorage, this.journal, at, env.HISTORY_ARCHIVE, env.TRANSIT_TROUBLE === 'on', this.noteLimit('stats'),
-                now => this.confidence?.terminalStats(now));
+                now => this.confidence?.terminalStats(now, day => this.weatherDays?.on(day, now) ?? checkedWeather(day) ?? 'unknown'));
               await this.stats.restore(at).catch(() => { /* An unavailable checkpoint never stops collection. */ });
             }
             // A reset can happen before refresh persists its cache. The durable

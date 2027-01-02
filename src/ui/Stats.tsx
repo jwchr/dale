@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { STATS_PATH, STATS_REGIONS, STATS_ROUTES, STATS_TERMINAL_ACCEPT, STATS_ZONE, YESTERDAY_ROUTES, isCalendarYesterday, parseStats, statsClock, type StatsResponse, type YesterdayRouteId } from '../domain/stats';
+import { STATS_PATH, STATS_REGIONS, STATS_ROUTES, STATS_ESTIMATES_ACCEPT, STATS_ZONE, YESTERDAY_ROUTES, isCalendarYesterday, parseStats, statsClock, type StatsResponse, type YesterdayRouteId } from '../domain/stats';
 import { formatTime12 } from '../domain/time';
 import { TerminalLate } from './TerminalLate';
 import { EstimateScore } from './EstimateScore';
@@ -25,7 +25,9 @@ export function Stats({ api, lang, now, page }: { api: string; lang: Lang; now: 
       active = ctrl;
       const deadline = setTimeout(() => ctrl.abort(), 10_000);
       try {
-        const result = await fetch(api + STATS_PATH, { signal: ctrl.signal, headers: { accept: STATS_TERMINAL_ACCEPT } });
+        // Not yet STATS_TERMINAL_ACCEPT: a server that does not know a profile answers with the bus numbers alone, so the page asks for
+        // the Port Authority times only once the server that knows them is live (the change right after this one).
+        const result = await fetch(api + STATS_PATH, { signal: ctrl.signal, headers: { accept: STATS_ESTIMATES_ACCEPT } });
         const body = result.ok ? parseStats(await result.json()) : null;
         if (active !== ctrl) return;
         // A failed refresh keeps the last good numbers; the source-age warning shows once they are old.
