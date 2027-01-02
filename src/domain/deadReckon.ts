@@ -105,7 +105,7 @@ export function lineBearing(line: Line, meters: number): number {
 }
 
 export interface Drive extends Closing { to: Heading; /** Gap left to close: along the same road, or across the map. */ gapM?: number; gap?: Spot;
-  /** A moving bus eases along its road onto the new report instead, as on the live map; the closing is then for the gap across only. */ ease?: Easing }
+  /** A moving bus with no gap across the map left eases along its road onto the new report instead, as on the live map. */ ease?: Easing }
 const PER_DEGREE = 111_320;
 const metersBetween = (a: Spot, b: Spot) => Math.hypot((b.lat - a.lat) * PER_DEGREE, (b.lon - a.lon) * PER_DEGREE * Math.cos(a.lat * Math.PI / 180));
 const expected = (h: Heading, now: number) => h.meters + h.metersPerMs * ((h.placeAge ?? 0) + drivenMs(now - h.at));
@@ -130,10 +130,12 @@ export function startDrive(to: Heading, now: number, drawn?: { spot: Spot; drive
     // Dec 28, 2026 (1,266 bus-hours), it went up by half or more at 26 reports in 100 and dropped by a third or more at 25; eased, at
     // under 1 and at 12, and the bus leaped over 50 m twice an hour instead of 7 times. It is drawn a median 151 m from its real place
     // against 145. Past 75 seconds a report's clock runs slow, so the drawn speed is turned into that time, as the easing counts it.
+    // While a gap across the map is still open, both are closed evenly together, as before: eased and closed apart, the two could add
+    // up to a bus drawn backing up, or at three times its pace (CodeRabbit, #754).
     const clock = (drivenMs(now + 200 - to.at) - driven) / 200;
-    if (to.metersPerMs > 0 && clock > 0) {
+    if (to.metersPerMs > 0 && clock > 0 && !still) {
       const speed = (meters - Math.min(end, driveMeters(drawn.drive, now - 200))) / 200;
-      return { to, gap: still, ease: easing(gapM, speed / clock - to.metersPerMs, to.metersPerMs, driven), ...closing(still ? ahead(still) : 0, across, to.metersPerMs, driven, now, to.briefly) };
+      return { to, ease: easing(gapM, speed / clock - to.metersPerMs, to.metersPerMs, driven), ...closing(0, 0, to.metersPerMs, driven, now, to.briefly) };
     }
     return { to, gapM, gap: still, ...closing(gapM + (still ? ahead(still) : 0), Math.abs(gapM) + across, to.metersPerMs, driven, now, to.briefly) };
   }

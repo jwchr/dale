@@ -154,13 +154,36 @@ describe('a bus on its road between reports', () => {
       expect(open(60_000)).toBeLessThan(3);
     }
   });
-  it('closes a gap across the map on the clock while it eases along its road', () => {
+  it('closes a gap across the map and the gap along the road evenly together, as before, while the first is still open', () => {
     const first = startDrive(heading(0, AT), AT, { spot: { lat: 40.8, lon: -74.002 } }), now = AT + 4_000, spot = driveSpot(first, now);
     const second = startDrive(heading(60, now), now, { spot, drive: first });
-    expect(second.ease).toBeDefined();
+    expect(second.ease).toBeUndefined();
     expect(second.gap!.lon).toBeLessThan(-0.0005);
     expect(driveSpot(second, now + 8_000).lon).toBeGreaterThan(spot.lon);
     expect(driveSpot(second, now + 8_000).lon).toBeLessThan(-74);
+    // Once that gap is closed, the next report is eased onto.
+    const later = now + 30_000, third = startDrive(heading(500, later), later, { spot: driveSpot(second, later), drive: second });
+    expect(third.gap).toBeUndefined();
+    expect(third.ease).toBeDefined();
+  });
+  it('never backs up, nor races, a bus drawn far ahead on both counts (CodeRabbit, #754)', () => {
+    // Drawn 400 m up the road from its first report, a gap across the map that closes as slowly as it may; then a report has it
+    // 250 m further back still. Eased on top of that closing, it was drawn going backward.
+    const first = startDrive(heading(500, AT), AT, { spot: { lat: 40.8 + (500 + HALF_MILE_SPEED * PLACE_AGE_MS + 400) / DEG, lon: -74 } }), now = AT + 4_000;
+    const second = startDrive(heading(300, now), now, { spot: driveSpot(first, now), drive: first });
+    expect(second.ease).toBeUndefined();
+    const places = Array.from({ length: 91 }, (_, i) => along(driveSpot(second, now + i * 1000)));
+    for (let i = 1; i < places.length; i++) {
+      expect(places[i]! - places[i - 1]!, `second ${i}`).toBeGreaterThanOrEqual(0);
+      expect(places[i]! - places[i - 1]!, `second ${i}`).toBeLessThanOrEqual(2 * HALF_MILE_SPEED * 1000 + 1e-6);
+    }
+    // And one far behind on both counts catches up at no more than twice its pace.
+    const back = startDrive(heading(500, AT), AT, { spot: { lat: 40.8 + (500 + HALF_MILE_SPEED * PLACE_AGE_MS - 400) / DEG, lon: -74 } });
+    const ahead = startDrive(heading(800, now), now, { spot: driveSpot(back, now), drive: back }), behind = Array.from({ length: 91 }, (_, i) => along(driveSpot(ahead, now + i * 1000)));
+    for (let i = 1; i < behind.length; i++) {
+      expect(behind[i]! - behind[i - 1]!, `second ${i}`).toBeGreaterThanOrEqual(0);
+      expect(behind[i]! - behind[i - 1]!, `second ${i}`).toBeLessThanOrEqual(2 * HALF_MILE_SPEED * 1000 + 1e-6);
+    }
   });
   it('closes the gap evenly, as before, for a bus with no pace', () => {
     const first = startDrive(heading(0, AT), AT), now = AT + 30_000;
