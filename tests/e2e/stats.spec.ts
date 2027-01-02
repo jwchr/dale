@@ -274,6 +274,21 @@ test('leaves the rush hour comparison out on a day that had none, such as a week
   await expect(card).not.toContainText('Not available yet');
 });
 
+// Jan 1, 2027: a weekday's buses drive farther than the Moon is away, and the line read "About 109% of the way to the Moon";
+// a line whose checked runs were all on time read "Not available yet" for its worst delay.
+for (const lang of ['en', 'es'] as const) test(`past the Moon the miles line counts the way back, and no late run is a worst delay of 0, in ${lang}`, async ({ page }) => {
+  const sample = statsSample(), day = sample.yesterday!.routes['165']!;
+  sample.regions.nj!.miles = 260_405;
+  Object.assign(day, { late5: 0, late10: 0, worstDelayMs: null, rush: { runsChecked: 5, late5: 0, late10: 0 }, normal: { runsChecked: 5, late5: 0, late10: 0 } });
+  const { link, stats } = await openHome(page, lang, sample);
+  await link.click();
+  const es = lang === 'es';
+  await expect(stats).toContainText(es ? 'Hasta la Luna, y aproximadamente el 9% del camino de vuelta' : 'To the Moon, and about 9% of the way back');
+  await expect(stats).not.toContainText(es ? 'del camino a la Luna' : 'of the way to the Moon');
+  const card = stats.locator('section').filter({ has: page.getByRole('heading', { name: es ? 'Sus líneas ayer' : 'Your lines yesterday' }) });
+  await expect(card.locator('.sm-grid4 > div').last()).toHaveText(es ? /^0\s*min\s*Peor retraso$/ : /^0\s*min\s*Worst delay$/);
+});
+
 test('shows only the longer score while the day above it is not scored yet, and one box after the first day', async ({ page }) => {
   const sample = { ...statsSample(), estimates: { ...estimateStatsSample(), date: '2026-12-05' } };
   const { link, stats } = await openHome(page, 'en', sample);

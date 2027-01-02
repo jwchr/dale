@@ -103,7 +103,10 @@ function ghostCounts(days: GhostRollup[]) {
   const totals = { scheduled: 0, moved: 0, gpsNotMoved: 0, boardNoGps: 0, neither: 0 };
   for (const day of days) {
     for (const group of day.groups) {
-      for (const key of ['scheduled', 'moved', 'gpsNotMoved', 'boardNoGps', 'neither'] as const) totals[key] += group[key];
+      for (const key of ['scheduled', 'moved', 'gpsNotMoved', 'boardNoGps', 'neither'] as const) {
+        // A day with no bus GPS record says nothing about trips the board never listed: the headline leaves them out, and so does this.
+        if (key !== 'neither' || day.gpsCoverage !== 'missing') totals[key] += group[key];
+      }
     }
   }
   return totals;

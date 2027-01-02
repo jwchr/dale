@@ -158,7 +158,7 @@ export function Stats({ api, lang, now, page }: { api: string; lang: Lang; now: 
         const miles = data.regions[key]?.miles;
         const comparison = miles == null ? null : key === 'nj' ? 100 * miles / 238855 : miles / 24901;
         return <div key={key}><p className="sm-name">{s.regions[key]}</p><p className="sm-big">{value(miles, s.miles)}</p>
-          {comparison !== null && comparison >= 0.05 && <p className="sm-fun">{key === 'nj' ? s.moon(n(comparison)) : s.earth(n(comparison))}</p>}</div>;
+          {comparison !== null && comparison >= 0.05 && <p className="sm-fun">{key !== 'nj' ? s.earth(n(comparison)) : comparison < 100 ? s.moon(n(comparison)) : s.moonAndBack(n(Math.min(100, comparison - 100)))}</p>}</div>;
       })}</div>
       <p className="small muted">{s.milesNote}</p>
       {data.milesRestartAt !== null && <p className="small muted">{s.milesRestart(time(data.milesRestartAt))}</p>}
@@ -187,7 +187,8 @@ export function Stats({ api, lang, now, page }: { api: string; lang: Lang; now: 
           <div><p className="sm-big">{n(y.runsChecked)}</p><p className="sm-lbl">{s.seen}</p></div>
           <div><p className="sm-big">{n(y.late5)}</p><p className="sm-lbl">{s.late5}</p></div>
           <div><p className="sm-big">{n(y.late10)}</p><p className="sm-lbl">{s.late10}</p></div>
-          <div><p className="sm-big">{value(y.worstDelayMs === null ? null : y.worstDelayMs / 60_000, s.min)}</p><p className="sm-lbl">{s.worst}</p></div>
+          {/* Runs were checked and none was late: that is 0 minutes, not a number still to come. */}
+          <div><p className="sm-big">{value(y.worstDelayMs === null ? (y.runsChecked > 0 ? 0 : null) : y.worstDelayMs / 60_000, s.min)}</p><p className="sm-lbl">{s.worst}</p></div>
         </div>
         {/* Weekends and holidays have no rush hour to compare. */}
         {rush !== null && other !== null && <>

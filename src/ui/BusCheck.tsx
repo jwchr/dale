@@ -87,7 +87,10 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
     });
   }, [sampleKey, sampleAt, sampleMeters]);
   const list = samples.trip === sampleKey ? samples.list : [];
-  const speeds = roadSpeeds(list, now);
+  // "Now" belongs to the newest GPS report. When that report has no road distance (the bus is off its route's shape, or past the
+  // stop), the last speed is up to two minutes old and the bus may be standing: the speed now is unknown. Average and top keep their minutes.
+  const { nowMph, ...earlierSpeeds } = roadSpeeds(list, now);
+  const speeds = sampleAt !== undefined && nowMph !== undefined ? { ...earlierSpeeds, nowMph } : earlierSpeeds;
 
   const gpsAt = evidence?.gpsObservedAt;
   // The last official fix for this trip and vehicle (NJ Transit keeps sending it after it goes stale), kept so a

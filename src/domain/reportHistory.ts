@@ -248,7 +248,7 @@ export function summarize(ds: Dataset, history: readonly PastReport[], dep: Depa
   return {
     rides: new Set(same.map((p) => p.session)).size,
     firstDate: dates[0]!, lastDate: dates[dates.length - 1]!,
-    ...(mins.length ? { arrived: { count: mins.length, medianMin: mins[Math.floor((mins.length - 1) / 2)]!, minMin: mins[0]!, maxMin: mins[mins.length - 1]! } } : {}),
+    ...(mins.length ? { arrived: { count: mins.length, medianMin: Math.round((mins[Math.floor((mins.length - 1) / 2)]! + mins[Math.floor(mins.length / 2)]!) / 2), minMin: mins[0]!, maxMin: mins[mins.length - 1]! } } : {}),
     passed: sessions('passed_without_stopping').size,
     noBus: sessions('no_bus').size,
     capacity,
