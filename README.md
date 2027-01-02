@@ -4,7 +4,7 @@ An independent NJ Transit bus companion for the North Jersey to Manhattan commut
 
 > Independent app. Not affiliated with or endorsed by NJ Transit or the Port Authority of New York and New Jersey. Data comes from NJ Transit and may not be real time. Check njtransit.com before you rely on it. Add `?demo` to the address for made-up demo data (marked DEMO).
 
-- Live build: https://jwchr.github.io/dale/ (short address: dale.jeffchristman.com, which forwards there)
+- Live build: https://dale.jeffchristman.com/ (the old address https://jwchr.github.io/dale/ still opens Dale and sends browser tabs on)
 - What V1 is: [`docs/V1_CONTRACT.md`](docs/V1_CONTRACT.md) · Decisions: [`docs/DECISIONS.md`](docs/DECISIONS.md) · Status: [`docs/HANDOFF.md`](docs/HANDOFF.md)
 - Bus Lock: [`docs/BUS_LOCK.md`](docs/BUS_LOCK.md) · Live bus server: [`docs/LIVE_BUS_PILOT.md`](docs/LIVE_BUS_PILOT.md) · Private history: [`docs/HISTORY_COLLECTION.md`](docs/HISTORY_COLLECTION.md)
 
