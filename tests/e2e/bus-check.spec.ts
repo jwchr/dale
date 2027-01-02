@@ -145,6 +145,8 @@ test("CodeRabbit #558: Dale's estimate goes away once GPS puts the bus past the 
   await expect(estimate).toHaveCount(0);
   await expect(check.locator('.bus-check-hero')).toHaveAttribute('data-alive', 'true');
   await expect(tiles.last()).toContainText(/^\d+ mph/);
+  // The newest report has no road distance, so the last speed is not "now" any more (Jan 1, 2027).
+  await expect(check.locator('.bus-check-speed .bus-check-num').first()).toHaveText('Measuring…');
 });
 
 test("Dale's estimate goes away once NJ Transit's time for the stop has passed, even with fresh GPS short of it", async ({ page }) => {
