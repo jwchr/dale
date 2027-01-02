@@ -1,11 +1,25 @@
 // What the Charge tab shows for each station, and in what order. No screen, no network: tests/unit/chargeList.test.ts.
 import { inHours, type Charge, type Charger, type ChargerOrder, type Hours, type SeenPrice, type Unit } from '../domain/chargers';
+import { distanceM } from '../domain/direction';
 import { tzOffsetMinutes } from '../domain/time';
 import { chargeStrings as s } from './chargeStrings';
 
 export type Spot = { lat: number; lon: number };
 /** Where distances start when the phone won't say where it is. */
 export const HACKENSACK: Spot = { lat: 40.8871, lon: -74.0411 };
+/** A fix the phone is this sure of is its exact place: a phone's GPS in the open, not the rough place cell towers give first. */
+export const SURE_M = 20;
+/** A place the phone gave, and how far off it says that may be. */
+export type Placed = Spot & { accuracyM: number };
+/** Whether a new fix says more than the one in use: it is surer and not the same spot, or it is somewhere else for certain.
+ *  A rougher fix that could be the same place changes nothing, so a good place is never traded for a worse one. */
+export function tellsMore(held: Placed | undefined, next: Placed): boolean {
+  if (!held) return true;
+  const apart = distanceM(held, next);
+  return next.accuracyM < held.accuracyM ? apart >= SAME_M : apart > held.accuracyM + next.accuracyM;
+}
+/** Two fixes nearer than this are one place. */
+const SAME_M = 10;
 export const MILE_M = 1609.344;
 const EASTERN = 'America/New_York', DAY = 86_400_000;
 /** A price last checked longer ago than this has its date in red. */

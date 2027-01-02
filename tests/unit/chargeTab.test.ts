@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { askChargers, drivesTo, openRoads } from '../../src/charge/chargeData';
-import { costNow, easternClock, HACKENSACK, listed } from '../../src/charge/chargeList';
+import { costNow, easternClock, HACKENSACK, listed, SURE_M, tellsMore } from '../../src/charge/chargeList';
 import { backFromSignIn, takeCode } from '../../src/charge/backFromSignIn';
 import { beGuest, dropLeftover, finishSignIn, forgetKey, leftovers, readForm, sendChange, signInPage, signOut, typedPrice, who, type FormText, type Row } from '../../src/charge/yourPrices';
 import type { Charger, Typed } from '../../src/domain/chargers';
@@ -74,23 +74,39 @@ it('measures drives on the phone first and asks the server only for the rest, an
   const rows = [charger(1), charger(2, { lat: 41.76, lon: -72.67 }), charger(3, { lat: 42.89, lon: -78.88 })], hartford = { lat: 41.763, lon: -72.674 };
   const server = vi.fn(async () => ({ state: 'complete' as const, answer: { askedAt: 1, stops: [{ id: '0', driveMin: 9, driveMeters: 16093.44, driveMiles: 10, walkMin: null }] } }));
   const soFar = vi.fn(() => expect(server).not.toHaveBeenCalled());
-  const drives = await drivesTo('https://dale.test', hartford, rows, signal, now, async () => [2.5, undefined, undefined], soFar, server);
+  // The phone's own map measures from the exact place; the road service is asked from the block, which is all that leaves the phone.
+  const exact = { lat: 41.76312, lon: -72.67388 }, onPhone = vi.fn(async (..._: unknown[]) => [2.5, undefined, undefined]);
+  const drives = await drivesTo('https://dale.test', exact, hartford, rows, signal, now, onPhone, soFar, server);
   expect([...drives]).toEqual([['made-up-1', 2.5], ['made-up-2', 10]]);
   // The phone's own show before the server is asked, which takes it seconds.
   expect(soFar.mock.calls).toEqual([[new Map([['made-up-1', 2.5]])]]);
   // Short ids, no walking times (they make the answer about 9 seconds slower), and nothing is kept on the phone.
+  expect(onPhone.mock.calls[0]![0]).toEqual(exact);
+  expect(JSON.stringify(server.mock.calls)).not.toContain('41.76312');
   expect(server.mock.calls).toMatchObject([[{ origin: hartford, stops: [{ id: '0', lat: 41.76 }, { id: '1', lat: 42.89 }], home: false, walk: false, store: undefined }]]);
 });
 
 it('keeps the drives it has when the road service fails', async () => {
   const down = async () => { throw new Error('down'); };
-  expect([...await drivesTo('https://dale.test', HACKENSACK, [charger(1), charger(2)], signal, now, async () => [2.5], undefined, down)]).toEqual([['made-up-1', 2.5]]);
+  expect([...await drivesTo('https://dale.test', HACKENSACK, HACKENSACK, [charger(1), charger(2)], signal, now, async () => [2.5], undefined, down)]).toEqual([['made-up-1', 2.5]]);
 });
 
 it('says nothing early when the phone knows every drive', async () => {
   const soFar = vi.fn(), server = vi.fn();
-  expect([...await drivesTo('https://dale.test', HACKENSACK, [charger(1)], signal, now, async () => [2.5], soFar, server)]).toEqual([['made-up-1', 2.5]]);
+  expect([...await drivesTo('https://dale.test', HACKENSACK, HACKENSACK, [charger(1)], signal, now, async () => [2.5], soFar, server)]).toEqual([['made-up-1', 2.5]]);
   expect(soFar).not.toHaveBeenCalled(); expect(server).not.toHaveBeenCalled();
+});
+
+it('takes a new fix only when it says more: surer, or somewhere else for certain', () => {
+  const at = (metres: number, accuracyM: number) => ({ lat: 40.9 + metres / 111_195, lon: -74.05, accuracyM });
+  expect(tellsMore(undefined, at(0, 500))).toBe(true); // any first fix shows a list
+  expect(tellsMore(at(0, 150), at(120, 8))).toBe(true); // the exact fix after the rough first one
+  expect(tellsMore(at(0, 8), at(120, 150))).toBe(false); // a rough one never takes the place of an exact one it could agree with
+  expect(tellsMore(at(0, 8), at(400, 150))).toBe(true); // unless the phone has really moved
+  expect(tellsMore(at(0, 12), at(4, 6))).toBe(false); // the same spot: nothing to measure again
+  expect(tellsMore(at(0, 8), at(15, 8))).toBe(false);
+  expect(tellsMore(at(0, 8), at(30, 8))).toBe(true);
+  expect(SURE_M).toBeLessThanOrEqual(25); // a stall or two, not a parking lot
 });
 
 it('keeps a place by its price while its drive is measured, and only a known drive can be too long', () => {

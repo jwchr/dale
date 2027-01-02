@@ -97,6 +97,8 @@ const MAX_STARTS = 8;
 // Off the map's roads a car crosses parking lots and side streets: about this much longer than a straight line, at about 15 mph.
 const OFF_ROAD_FACTOR = 1.3;
 const OFF_ROAD_MPS = 15 * MPH_TO_MPS;
+// A place this near is where the car already is: phone GPS is no surer than that.
+const HERE_M = 40;
 // Roads that cross the edge of the map reach about 0.03 degrees past it.
 const BOX_MARGIN = 0.1;
 // The map is one region. A damaged box could be wide enough for one road to fill the grid and freeze the phone.
@@ -476,7 +478,13 @@ export function driveFrom(
   return first!.map((drive, i) => {
     const slowest = others.reduce<Drive | undefined>((so, other) => so && other[i] && (other[i]!.seconds > so.seconds ? other[i] : so), drive);
     const off = (startM + offRoad[i]!) * OFF_ROAD_FACTOR;
-    return slowest && off ? { seconds: slowest.seconds + off / OFF_ROAD_MPS, metres: slowest.metres + off } : slowest;
+    const byRoad = slowest && off ? { seconds: slowest.seconds + off / OFF_ROAD_MPS, metres: slowest.metres + off } : slowest;
+    // A place nearer than the road is across the same lot, and one a few steps off is where the car is: the way there is
+    // those steps, not out to the road and back (standing at a charger at the back of a lot read 0.2 miles).
+    const stop = stops[i], across = stop ? distanceM(from, stop) * OFF_ROAD_FACTOR : Infinity;
+    // Not for a car whose heading is known: it is driving, and a stop just behind it is a way around.
+    return !Number.isFinite(opts.heading) && across <= Math.max(HERE_M, startM, offRoad[i]!) * OFF_ROAD_FACTOR && !(byRoad && byRoad.metres <= across)
+      ? { seconds: across / OFF_ROAD_MPS, metres: across } : byRoad;
   });
 }
 

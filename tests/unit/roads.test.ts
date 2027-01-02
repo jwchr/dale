@@ -382,6 +382,24 @@ it('takes a place off the roads to the nearest one within reach, and counts the 
   expect(driveFrom(roads, point(0, 0), [point(900, 0)], { reachM: 400 })).toEqual(driveFrom(roads, point(0, 0), [point(900, 0)]));
 });
 
+it('counts a place nearer than the road as across the lot, not out to the road and back', () => {
+  const roads = graph([[0, 0], [1000, 0]], [[[0, 1]]]), opts = { reachM: 400 };
+  const charger = point(500, 130);
+  // Standing at it, and a few stalls along: the steps between them.
+  expect(driveFrom(roads, charger, [charger], opts)[0]).toEqual({ seconds: 0, metres: 0 });
+  metres(driveFrom(roads, point(520, 130), [charger], opts)[0]?.metres, 20 * 1.3);
+  // Elsewhere in the same lot, nearer to it than it is to the road.
+  metres(driveFrom(roads, point(420, 70), [charger], opts)[0]?.metres, 100 * 1.3);
+  // Across the road from it, or farther along than the road is near: by the road, as before.
+  metres(driveFrom(roads, point(500, -130), [charger], opts)[0]?.metres, 2 * 130 * 1.3);
+  metres(driveFrom(roads, point(700, 130), [charger], opts)[0]?.metres, 200 + 2 * 130 * 1.3);
+  // On a road a few steps from a stop on it: the road already says so, and a missing stop still has no answer.
+  metres(driveFrom(roads, point(500, 0), [point(530, 0), undefined])[0]?.metres, 30);
+  expect(driveFrom(roads, point(500, 0), [undefined])).toEqual([undefined]);
+  // A driving car is not there until the road says so: a stop just behind it is a way around.
+  metres(driveFrom(roads, point(500, 0), [point(490, 0)], { heading: 90 })[0]?.metres, 500 + 510);
+});
+
 it('knows the drives of the Charge tab from town centers across North Jersey, in the wider file', () => {
   const compressed = readFileSync(new URL('../../public/data/roads-wide.dat', import.meta.url)), roads = parseRoads(buffer(gunzipSync(compressed)));
   expect(compressed.byteLength).toBeLessThanOrEqual(1_500_000);

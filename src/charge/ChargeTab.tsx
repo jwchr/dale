@@ -1,12 +1,11 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { chargerQuery, type ChargerAnswer, type ChargerOrder, type SeenPrice, type Typed } from '../domain/chargers';
-import { distanceM } from '../domain/direction';
 import { formatTime12 } from '../domain/time';
 import type { Lang } from '../ui/i18n';
 import { usePhoneFix } from '../ui/usePhoneFix';
 import { hasCode, takeCode } from './backFromSignIn';
 import { askChargers, drivesTo, openRoads, type Roads } from './chargeData';
-import { easternClock, HACKENSACK, listed, type Listed, type Spot } from './chargeList';
+import { easternClock, HACKENSACK, listed, SURE_M, tellsMore, type Listed, type Placed, type Spot } from './chargeList';
 import { chargeStrings as s } from './chargeStrings';
 import { PriceForm } from './PriceForm';
 import { beGuest, dropLeftover, finishSignIn, forgetKey, leftovers, sendChange, signInPage, signOut, who, type Change, type Changed } from './yourPrices';
@@ -16,8 +15,8 @@ const KEPT = 'dale.charge.v1', LIMITS = [5, 10, 15, 25], PAGE = 20;
 const HOUR = 3_600_000, AWAY = 120_000, PATIENCE = 8_000;
 /** The list waits this long for its miles, so that it needn't move once shown; after that it shows, and they fill in. */
 const SOON = 700;
-/** Moving less than this on the way back to the page changes nothing; a tap on Use my location counts any real move. */
-const MOVED_M = 300, TAPPED_M = 30;
+/** The phone's first fix is often a rough one. It is used at once, and the phone is watched this long for one it is sure of (SURE_M). */
+const SETTLE = 20_000;
 
 interface Settings { miles: number; noNyc: boolean; order: ChargerOrder; /** A ChargePoint account, which halves its fee. */ account: boolean }
 /** The distance, the order, New York City and the account are kept on this phone. The place never is. */
@@ -38,18 +37,34 @@ const pricePage = ({ company, lat, lon }: Spot & { company: string }) =>
     : company === 'Tesla' ? `https://www.tesla.com/findus?bounds=${[lat + 0.003, lon + 0.004, lat - 0.003, lon - 0.004].map((n) => n.toFixed(4))}` // north, east, south, west
       : '';
 
-/** The phone's place once it says, and Hackensack when it won't or hasn't yet. */
+/** The phone's exact place once it says, and Hackensack when it won't or hasn't yet (Jeff, Jan 1, 2027: "We need to use precise location"). */
 function useStart(now: number) {
-  const [here, setHere] = useState<Spot>(), [looking, setLooking] = useState(true), [attempt, setAttempt] = useState(0), [waited, setWaited] = useState(false);
-  const { phone, gps } = usePhoneFix(looking, now, attempt), tapped = useRef(false), found = useRef(0);
+  const [here, setHere] = useState<Placed>(), [looking, setLooking] = useState(true), [attempt, setAttempt] = useState(0), [waited, setWaited] = useState(false);
+  const [settling, setSettling] = useState(false);
+  /** The surest fix of this look. */
+  const { phone, gps } = usePhoneFix(looking, now, attempt), best = useRef<Placed>(undefined), found = useRef(0);
   useEffect(() => {
     if (!phone || !looking) return;
-    const spot = { lat: phone.lat, lon: phone.lon }, least = tapped.current ? TAPPED_M : MOVED_M;
-    setHere(last => last && distanceM(last, spot) < least ? last : spot);
-    tapped.current = false;
+    const fix = { lat: phone.lat, lon: phone.lon, accuracyM: phone.accuracyM }, first = !best.current, sure = fix.accuracyM <= SURE_M;
+    if (first || fix.accuracyM < best.current!.accuracyM) best.current = fix;
+    // The first fix shows a list at once; after it only a sure one moves the list, so it moves once and not with every guess.
+    if (first || sure) setHere(held => tellsMore(held, fix) ? fix : held);
     found.current = performance.now();
-    setLooking(false); // one look is enough, and spares the battery
+    if (sure) { best.current = undefined; setSettling(false); setLooking(false); } // the phone is sure: stop watching, which spares the battery
+    else setSettling(true);
   }, [phone, looking]);
+  useEffect(() => {
+    if (!settling) return;
+    // No sure fix came (indoors, or a computer): the surest one seen is the place, and the watch stops.
+    const timer = setTimeout(() => {
+      const fix = best.current;
+      best.current = undefined;
+      if (fix) setHere(held => tellsMore(held, fix) ? fix : held);
+      setSettling(false);
+      setLooking(false);
+    }, SETTLE);
+    return () => clearTimeout(timer);
+  }, [settling]);
   useEffect(() => {
     const timer = setTimeout(() => setWaited(true), PATIENCE);
     const back = () => { if (document.visibilityState === 'visible' && performance.now() - found.current > AWAY) setLooking(true); };
@@ -62,11 +77,12 @@ function useStart(now: number) {
   return {
     start,
     said: here ? !inside ? `${s.outside} ${s.fromHackensack}` : looking && why ? `${why} ${s.last}` : undefined : start && `${why ?? s.stillHere} ${s.fromHackensack}`,
-    look: () => { tapped.current = true; setLooking(true); setAttempt(n => n + 1); },
+    look: () => { best.current = undefined; setLooking(true); setAttempt(n => n + 1); },
   };
 }
 
-type Memory = { from: string; drives: Map<string, number>; answers: Map<string, Asked> };
+/** `from` is the exact place the drives were measured from, `block` the rounded one the lists were asked for. */
+type Memory = { from: string; block: string; drives: Map<string, number>; answers: Map<string, Asked> };
 /** `asked` is when the question left, to tell whether a change made here is in the answer. */
 type Asked = { asked: number; answer: ChargerAnswer };
 type Found = Asked & { drives: ReadonlyMap<string, number>; /** Drives are still on their way. */ measuring: boolean };
@@ -75,16 +91,19 @@ type Found = Asked & { drives: ReadonlyMap<string, number>; /** Drives are still
 function useChargers(api: string, start: Spot | undefined, { miles, noNyc, order }: Settings, now: number, key: string | undefined) {
   const [found, setFound] = useState<Found>(), [trouble, setTrouble] = useState<'failed' | 'busy'>(), [ready, setReady] = useState(''), [again, setAgain] = useState(0);
   const query = start && chargerQuery({ ...start, miles, leaveOutNyc: noNyc, order, key }), hour = Math.floor(now / HOUR);
-  const question = query ? JSON.stringify([query, hour]) : '', latest = useRef({ query, now });
-  latest.current = { query, now };
+  const question = query ? JSON.stringify([query, hour]) : '', from = start ? `${start.lat},${start.lon}` : '', latest = useRef({ query, now, start });
+  latest.current = { query, now, start };
   const saved = useRef<Memory>(undefined), lastAsked = useRef(0), roads = useRef<Roads>(undefined);
   useEffect(() => { const open = roads.current = openRoads(); return () => { roads.current = undefined; open.close(); }; }, []);
   useEffect(() => {
-    const { query, now } = latest.current;
-    if (!query) return;
-    const { lat, lon } = query, at = `${lat},${lon}`, stop = new AbortController();
-    // Going back and forth between Cheapest and Nearest asks for nothing twice from the same place.
-    const memory: Memory = saved.current?.from === at ? saved.current : { from: at, drives: new Map(), answers: new Map() };
+    const { query, now, start } = latest.current;
+    if (!query || !start) return;
+    // The list is asked for from the place rounded to a block, which is all that leaves the phone; the drives are measured from the exact one.
+    const block = { lat: query.lat, lon: query.lon }, at = `${block.lat},${block.lon}`, exact = { lat: start.lat, lon: start.lon }, stop = new AbortController();
+    // Going back and forth between Cheapest and Nearest asks for nothing twice from the same place, and a surer fix on the same block
+    // keeps its lists and measures the drives again.
+    const memory: Memory = saved.current?.from === from ? saved.current
+      : { from, block: at, drives: new Map(), answers: saved.current?.block === at ? saved.current.answers : new Map() };
     saved.current = memory;
     void (async () => {
       const asked = performance.now(), had = memory.answers.get(question), got = had ?? (lastAsked.current = asked, await askChargers(api, query, stop.signal));
@@ -103,11 +122,12 @@ function useChargers(api: string, start: Spot | undefined, { miles, noNyc, order
         setTrouble(undefined);
         setReady(question);
       };
-      const soon = missing.length ? setTimeout(show, SOON, new Map(), true) : undefined;
-      show(missing.length ? await drivesTo(api, { lat, lon }, missing, stop.signal, now, roads.current?.miles ?? (async () => []), more => show(more, true)) : new Map(), false);
+      // A list already shown keeps its miles until the new ones are in: only a new list shows without them.
+      const soon = missing.length && !had ? setTimeout(show, SOON, new Map(), true) : undefined;
+      show(missing.length ? await drivesTo(api, exact, block, missing, stop.signal, now, roads.current?.miles ?? (async () => []), more => show(more, true)) : new Map(), false);
     })();
     return () => stop.abort();
-  }, [api, question, again]);
+  }, [api, question, from, again]);
   const retry = () => { setReady(''); setAgain(n => n + 1); };
   return { found, trouble: ready === question ? trouble : undefined, waiting: ready !== question,retry,
     /** After a change sent at `sent`, so the next question brings the list as it is now. An answer still on its way goes into the old store, which nobody reads.

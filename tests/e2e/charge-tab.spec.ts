@@ -213,6 +213,24 @@ test('starts from Hackensack when the phone won’t say, and moves when it does'
   await expect.poll(() => asked.at(-1)).toMatchObject({ lat: 40.95, lon: -74.1 });
 });
 
+test('a rough first fix shows a list at once, and the exact one after it moves the list with no tap (Jeff, Jan 1, 2027: "We need to use precise location")', async ({ page }) => {
+  await page.addInitScript(() => { const watch = navigator.geolocation.watchPosition.bind(navigator.geolocation); navigator.geolocation.watchPosition = (ok, bad, options) => watch(ok, bad, { ...options, maximumAge: 0 }); });
+  await page.context().grantPermissions(['geolocation']);
+  await page.context().setGeolocation({ latitude: 40.9031, longitude: -74.0541, accuracy: 150 }); // cell towers: a few blocks off
+  const { asked, routed } = await openCharge(page, { phone: false });
+  await expect(cards(page).first()).toContainText(/\d\.\d mi/);
+  expect(asked.at(-1)).toMatchObject({ lat: 40.903, lon: -74.054 });
+  await page.context().setGeolocation({ ...here, accuracy: 8 }); // and then the satellites
+  await expect.poll(() => asked.at(-1)).toMatchObject({ lat: 40.901, lon: -74.052 });
+  await expect.poll(() => routed.at(-1)).toEqual({ origin: { lat: 40.901, lon: -74.052 } }); // the block: the exact place never leaves the phone
+  await expect(cards(page).first()).toContainText(/\d\.\d mi/);
+  // The phone is sure, so the watch has stopped: nothing moves the list again until a tap or a return to the page.
+  const sofar = asked.length;
+  await page.context().setGeolocation({ latitude: 40.95, longitude: -74.1, accuracy: 8 });
+  await page.waitForTimeout(600);
+  expect(asked).toHaveLength(sofar);
+});
+
 test('says when the list didn’t load, was asked too often or is empty, and tries again', async ({ page }) => {
   const { reply } = await openCharge(page, { status: 503, rows: [] });
   await expect(page.getByText(s.failed)).toBeVisible();
