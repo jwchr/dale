@@ -393,9 +393,9 @@ it('counts a place in the same lot as across it, not out to the road and back', 
   // Across the road from it, or farther along than the road is near: by the road, as before.
   metres(driveFrom(roads, point(500, -130), [charger], opts)[0]?.metres, 2 * 130 * 1.3);
   metres(driveFrom(roads, point(700, 130), [charger], opts)[0]?.metres, 200 + 2 * 130 * 1.3);
-  // Two lots the same way apart with a river between them, each by its own road: the roads are a long way round, and so is the drive.
+  // Two lots nearer to each other than to their roads, with a river between them: the roads are a long way round, and so is the drive.
   const banks = graph([[0, 0], [1000, 0], [1000, 400], [0, 400]], [[[0, 1]], [[1, 2]], [[2, 3]]]);
-  metres(driveFrom(banks, point(200, 130), [point(200, 270)], opts)[0]?.metres, 800 + 400 + 800 + 2 * 130 * 1.3);
+  metres(driveFrom(banks, point(200, 130), [point(200, 240)], opts)[0]?.metres, 800 + 400 + 800 + (130 + 160) * 1.3);
   // From the road itself the way in is counted as ever, and a missing stop still has no answer beside one that has.
   const [fromRoad, missing] = driveFrom(roads, point(500, 0), [charger, undefined], opts);
   metres(fromRoad?.metres, 130 * 1.3);
