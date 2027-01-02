@@ -47,7 +47,7 @@ Never sent: the Charge sign-in key (one tap signs in again), the own photo, stop
 1. This plan reviewed.
 2. The code, with two outside reviews: relative build, both addresses, the hand-over, the served name. The app at the new address asks for trips only there, so it can ship early. Published and deployed; nothing changes for riders, and the old address is checked live.
 3. Dale Drive's second way back is live.
-4. Rehearsal: the route is added, and the Cloudflare rule leaves out only the builder's own network, so the whole list below is walked at the real address, icons included, while everyone else is still forwarded. The network's address is written nowhere in this repository.
+4. Rehearsal: the route is added, and the Cloudflare rule leaves out only the builder's own network, so the whole list below is walked at the real address, icons included, while everyone else is still forwarded. The network's address is written nowhere in this repository. (Walked Jan 2, 2027, with a one-time cookie only the builder's test browser held instead of its network: the same effect, and nothing about the network typed anywhere. Not walked, then or at step 5: a full Google sign-in on the Charge tab and a typed price, stop alerts asked for again, and icons on the two real phones; an icon was only imitated in a test browser. Those stay open on the status page.)
 5. Quiet hour, Jeff told first: the rule is turned off, the list is walked again, then `VITE_OWN_ADDRESS` is set and the site published, so the old address starts sending phones on.
 6. Told: Jeff with the phone steps, the Control Center (family dashboard tile), Dale Drive.
 
