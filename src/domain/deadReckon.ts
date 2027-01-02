@@ -104,7 +104,8 @@ export function lineBearing(line: Line, meters: number): number {
   return bearingBetween(spotAt(line, at - 15), spotAt(line, at + 15));
 }
 
-export interface Drive extends Closing { to: Heading; /** Gap left to close: along the same road, or across the map. */ gapM?: number; gap?: Spot }
+export interface Drive extends Closing { to: Heading; /** Gap left to close: along the same road, or across the map. */ gapM?: number; gap?: Spot;
+  /** A moving bus with no gap across the map left eases along its road onto the new report instead, as on the live map. */ ease?: Easing }
 const PER_DEGREE = 111_320;
 const metersBetween = (a: Spot, b: Spot) => Math.hypot((b.lat - a.lat) * PER_DEGREE, (b.lon - a.lon) * PER_DEGREE * Math.cos(a.lat * Math.PI / 180));
 const expected = (h: Heading, now: number) => h.meters + h.metersPerMs * ((h.placeAge ?? 0) + drivenMs(now - h.at));
@@ -120,17 +121,29 @@ export function startDrive(to: Heading, now: number, drawn?: { spot: Spot; drive
   const ahead = (gap: Spot) => aheadMeters(gap, place.lat, lineBearing(to.line, target));
   if (drawn.drive?.to.line === to.line) {
     // Past the end of the road it is drawn at the end.
-    const { gap } = drawn.drive, meters = Math.min(to.line[to.line.length - 1]![2], driveMeters(drawn.drive, now)), gapM = meters - target, left = driveShare(drawn.drive, now);
+    const { gap } = drawn.drive, end = to.line[to.line.length - 1]![2], meters = Math.min(end, driveMeters(drawn.drive, now)), gapM = meters - target, left = driveShare(drawn.drive, now);
     // What is still open of a gap across the map comes along, so the bus goes on from exactly where it is drawn.
     const still = gap && left ? { lat: gap.lat * left, lon: gap.lon * left } : undefined;
     const across = still ? metersBetween(place, { lat: place.lat + still.lat, lon: place.lon + still.lon }) : 0;
+    // A bus with a pace keeps the speed it is drawn at and eases onto the new estimate, the way the live map does (Jeff, Jan 2, 2027:
+    // "Yes, smooth them"). Closing the gap evenly, its speed stepped at each report: replaying the recorded places of the 163 to 166 on
+    // Dec 28, 2026 (1,266 bus-hours), it went up by half or more at 26 reports in 100 and dropped by a third or more at 25; eased, at
+    // under 1 and at 12, and the bus leaped over 50 m twice an hour instead of 7 times. It is drawn a median 151 m from its real place
+    // against 145. Past 75 seconds a report's clock runs slow, so the drawn speed is turned into that time, as the easing counts it.
+    // While a gap across the map is still open, both are closed evenly together, as before: eased and closed apart, the two could add
+    // up to a bus drawn backing up, or at three times its pace (CodeRabbit, #754).
+    const clock = (drivenMs(now + 200 - to.at) - driven) / 200;
+    if (to.metersPerMs > 0 && clock > 0 && !still) {
+      const speed = (meters - Math.min(end, driveMeters(drawn.drive, now - 200))) / 200;
+      return { to, ease: easing(gapM, speed / clock - to.metersPerMs, to.metersPerMs, driven), ...closing(0, 0, to.metersPerMs, driven, now, to.briefly) };
+    }
     return { to, gapM, gap: still, ...closing(gapM + (still ? ahead(still) : 0), Math.abs(gapM) + across, to.metersPerMs, driven, now, to.briefly) };
   }
   const gap = { lat: drawn.spot.lat - place.lat, lon: drawn.spot.lon - place.lon };
   return { to, gap, ...closing(ahead(gap), metersBetween(drawn.spot, place), to.metersPerMs, driven, now, to.briefly) };
 }
 const driveShare = (d: Drive, now: number) => openShare(d, drivenMs(now - d.to.at), now);
-const driveMeters = (d: Drive, now: number) => expected(d.to, now) + (d.gapM ?? 0) * driveShare(d, now);
+const driveMeters = (d: Drive, now: number) => expected(d.to, now) + (d.ease ? eased(d.ease, drivenMs(now - d.to.at)) : (d.gapM ?? 0) * driveShare(d, now));
 
 export function driveSpot(d: Drive, now: number): Spot & { bearing: number } {
   const meters = driveMeters(d, now), spot = spotAt(d.to.line, meters), left = d.gap ? driveShare(d, now) : 0;
