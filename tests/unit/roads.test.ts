@@ -382,7 +382,7 @@ it('takes a place off the roads to the nearest one within reach, and counts the 
   expect(driveFrom(roads, point(0, 0), [point(900, 0)], { reachM: 400 })).toEqual(driveFrom(roads, point(0, 0), [point(900, 0)]));
 });
 
-it('counts a place nearer than the road as across the lot, not out to the road and back', () => {
+it('counts a place in the same lot as across it, not out to the road and back', () => {
   const roads = graph([[0, 0], [1000, 0]], [[[0, 1]]]), opts = { reachM: 400 };
   const charger = point(500, 130);
   // Standing at it, and a few stalls along: the steps between them.
@@ -393,11 +393,22 @@ it('counts a place nearer than the road as across the lot, not out to the road a
   // Across the road from it, or farther along than the road is near: by the road, as before.
   metres(driveFrom(roads, point(500, -130), [charger], opts)[0]?.metres, 2 * 130 * 1.3);
   metres(driveFrom(roads, point(700, 130), [charger], opts)[0]?.metres, 200 + 2 * 130 * 1.3);
-  // On a road a few steps from a stop on it: the road already says so, and a missing stop still has no answer.
-  metres(driveFrom(roads, point(500, 0), [point(530, 0), undefined])[0]?.metres, 30);
-  expect(driveFrom(roads, point(500, 0), [undefined])).toEqual([undefined]);
-  // A driving car is not there until the road says so: a stop just behind it is a way around.
-  metres(driveFrom(roads, point(500, 0), [point(490, 0)], { heading: 90 })[0]?.metres, 500 + 510);
+  // Two lots the same way apart with a river between them, each by its own road: the roads are a long way round, and so is the drive.
+  const banks = graph([[0, 0], [1000, 0], [1000, 400], [0, 400]], [[[0, 1]], [[1, 2]], [[2, 3]]]);
+  metres(driveFrom(banks, point(200, 130), [point(200, 270)], opts)[0]?.metres, 800 + 400 + 800 + 2 * 130 * 1.3);
+  // From the road itself the way in is counted as ever, and a missing stop still has no answer beside one that has.
+  const [fromRoad, missing] = driveFrom(roads, point(500, 0), [charger, undefined], opts);
+  metres(fromRoad?.metres, 130 * 1.3);
+  expect(missing).toBeUndefined();
+});
+
+it('never takes two places on roads for the same spot, however near: across a divided road is the way round', () => {
+  // The two sides of a divided road, 20 m apart: the other side is the length of it away.
+  const roads = graph([[0, 0], [1000, 0], [1000, 20], [0, 20]], [[[0, 1], oneWay], [[1, 2], oneWay], [[2, 3], oneWay], [[3, 0], oneWay]]);
+  metres(driveFrom(roads, point(150, 0), [point(150, 20)], { reachM: 400 })[0]?.metres, 850 + 20 + 850);
+  // And a driving car is not there until the road says so: a stop just behind it is a way around.
+  const street = graph([[0, 0], [1000, 0]], [[[0, 1]]]);
+  metres(driveFrom(street, point(500, 0), [point(490, 0)], { heading: 90 })[0]?.metres, 500 + 510);
 });
 
 it('knows the drives of the Charge tab from town centers across North Jersey, in the wider file', () => {

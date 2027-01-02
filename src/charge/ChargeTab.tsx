@@ -5,7 +5,7 @@ import type { Lang } from '../ui/i18n';
 import { usePhoneFix } from '../ui/usePhoneFix';
 import { hasCode, takeCode } from './backFromSignIn';
 import { askChargers, drivesTo, openRoads, type Roads } from './chargeData';
-import { easternClock, HACKENSACK, listed, SURE_M, tellsMore, type Listed, type Placed, type Spot } from './chargeList';
+import { afterFix, easternClock, HACKENSACK, listed, SURE_M, type Listed, type Placed, type Spot } from './chargeList';
 import { chargeStrings as s } from './chargeStrings';
 import { PriceForm } from './PriceForm';
 import { beGuest, dropLeftover, finishSignIn, forgetKey, leftovers, sendChange, signInPage, signOut, who, type Change, type Changed } from './yourPrices';
@@ -42,15 +42,17 @@ const pricePage = ({ company, lat, lon }: Spot & { company: string }) =>
 /** The phone's exact place once it says, and Hackensack when it won't or hasn't yet (Jeff, Jan 1, 2027: "We need to use precise location"). */
 function useStart(now: number) {
   const [here, setHere] = useState<Placed>(), [looking, setLooking] = useState(true), [attempt, setAttempt] = useState(0), [waited, setWaited] = useState(false);
-  const [settling, setSettling] = useState(false);
-  /** The surest fix of this look. */
-  const { phone, gps } = usePhoneFix(looking, now, attempt), best = useRef<Placed>(undefined), found = useRef(0);
+  /** `quiet`: a look nobody asked for, the one a minute. It says nothing if the phone can't be found, and gives up. */
+  const [settling, setSettling] = useState(false), [quiet, setQuiet] = useState(false);
+  /** `best`: the surest fix of this look. `found` and `tried`: when the phone last said where it is, and when a quiet look last gave up. */
+  const { phone, gps } = usePhoneFix(looking, now, attempt), best = useRef<Placed>(undefined), found = useRef(0), tried = useRef(0), on = useRef(looking);
+  on.current = looking;
   useEffect(() => {
     if (!phone || !looking) return;
     const fix = { lat: phone.lat, lon: phone.lon, accuracyM: phone.accuracyM }, first = !best.current, sure = fix.accuracyM <= SURE_M;
     if (first || fix.accuracyM < best.current!.accuracyM) best.current = fix;
     // The first fix shows a list at once; after it only a sure one moves the list, so it moves once and not with every guess.
-    if (first || sure) setHere(held => tellsMore(held, fix) ? fix : held);
+    if (first || sure) setHere(held => afterFix(held, fix));
     found.current = performance.now();
     if (sure) { best.current = undefined; setSettling(false); setLooking(false); } // the phone is sure: stop watching, which spares the battery
     else setSettling(true);
@@ -61,7 +63,7 @@ function useStart(now: number) {
     const timer = setTimeout(() => {
       const fix = best.current;
       best.current = undefined;
-      if (fix) setHere(held => tellsMore(held, fix) ? fix : held);
+      if (fix) setHere(held => afterFix(held, fix));
       setSettling(false);
       setLooking(false);
     }, SETTLE);
@@ -69,20 +71,34 @@ function useStart(now: number) {
   }, [settling]);
   useEffect(() => {
     const timer = setTimeout(() => setWaited(true), PATIENCE);
-    const back = () => { if (document.visibilityState === 'visible' && performance.now() - found.current > AWAY) setLooking(true); };
-    // Only after a first fix: until then the first look is still on.
-    const again = setInterval(() => { if (document.visibilityState === 'visible' && found.current && performance.now() - found.current >= AGAIN) setLooking(true); }, AGAIN / 4);
+    const back = () => { if (document.visibilityState === 'visible' && performance.now() - found.current > AWAY) { setQuiet(false); setLooking(true); } };
+    // Only after a first fix: until then the first look is still on. A look already on stays as loud as it was.
+    const again = setInterval(() => {
+      if (document.visibilityState !== 'visible' || !found.current || performance.now() - Math.max(found.current, tried.current) < AGAIN) return;
+      if (on.current) return;
+      setQuiet(true);
+      setLooking(true);
+    }, AGAIN / 4);
     document.addEventListener('visibilitychange', back);
     return () => { clearTimeout(timer); clearInterval(again); document.removeEventListener('visibilitychange', back); };
   }, []);
   const why = gps === 'denied' ? s.off : gps === 'failed' || gps === 'unsupported' ? s.missed : undefined;
+  // In a garage the phone can't be found: a look nobody asked for ends there, so the GPS rests and nothing is said about it.
+  useEffect(() => {
+    if (!looking || !quiet || !why) return;
+    tried.current = performance.now();
+    best.current = undefined;
+    setSettling(false);
+    setQuiet(false);
+    setLooking(false);
+  }, [looking, quiet, why]);
   const inside = here && chargerQuery({ ...here, miles: 10, leaveOutNyc: true, order: 'nearest' });
   const start = here ? inside ? here : HACKENSACK : why || waited ? HACKENSACK : undefined;
   return {
     start,
-    said: here ? !inside ? `${s.outside} ${s.fromHackensack}` : looking && why ? `${why} ${s.last}` : undefined : start && `${why ?? s.stillHere} ${s.fromHackensack}`,
+    said: here ? !inside ? `${s.outside} ${s.fromHackensack}` : looking && why && !quiet ? `${why} ${s.last}` : undefined : start && `${why ?? s.stillHere} ${s.fromHackensack}`,
     // A tap starts a look of its own: the wait for a sure fix begins again with its first one.
-    look: () => { best.current = undefined; setSettling(false); setLooking(true); setAttempt(n => n + 1); },
+    look: () => { best.current = undefined; setSettling(false); setQuiet(false); setLooking(true); setAttempt(n => n + 1); },
   };
 }
 
@@ -98,7 +114,9 @@ function useChargers(api: string, start: Spot | undefined, { miles, noNyc, order
   const query = start && chargerQuery({ ...start, miles, leaveOutNyc: noNyc, order, key }), hour = Math.floor(now / HOUR);
   const question = query ? JSON.stringify([query, hour]) : '', from = start ? `${start.lat},${start.lon}` : '', latest = useRef({ query, now, start });
   latest.current = { query, now, start };
-  const saved = useRef<Memory>(undefined), lastAsked = useRef(0), roads = useRef<Roads>(undefined);
+  /** `shown`: the question whose list is on the screen. */
+  const saved = useRef<Memory>(undefined), lastAsked = useRef(0), roads = useRef<Roads>(undefined), shown = useRef('');
+  shown.current = ready;
   useEffect(() => { const open = roads.current = openRoads(); return () => { roads.current = undefined; open.close(); }; }, []);
   useEffect(() => {
     const { query, now, start } = latest.current;
@@ -127,8 +145,8 @@ function useChargers(api: string, start: Spot | undefined, { miles, noNyc, order
         setTrouble(undefined);
         setReady(question);
       };
-      // A list already shown keeps its miles until the new ones are in: only a new list shows without them.
-      const soon = missing.length && !had ? setTimeout(show, SOON, new Map(), true) : undefined;
+      // A list on the screen keeps its miles until the new ones are in: only a list not yet shown comes without them.
+      const soon = missing.length && shown.current !== question ? setTimeout(show, SOON, new Map(), true) : undefined;
       show(missing.length ? await drivesTo(api, exact, block, missing, stop.signal, now, roads.current?.miles ?? (async () => []), more => show(more, true)) : new Map(), false);
     })();
     return () => stop.abort();

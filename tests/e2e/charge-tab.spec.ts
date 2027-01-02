@@ -233,7 +233,15 @@ test('a rough first fix shows a list at once, and the exact one after it moves t
 
 test('the miles follow a car on its way: the phone is asked again every minute while the tab shows, and a phone that hasn’t moved changes nothing', async ({ page }) => {
   await page.clock.install();
-  await page.addInitScript(() => { const watch = navigator.geolocation.watchPosition.bind(navigator.geolocation); navigator.geolocation.watchPosition = (ok, bad, options) => watch(ok, bad, { ...options, maximumAge: 0 }); });
+  // Every look is a new one, and `gpsDown` is a garage: the phone can't say where it is.
+  await page.addInitScript(() => {
+    const watch = navigator.geolocation.watchPosition.bind(navigator.geolocation);
+    navigator.geolocation.watchPosition = (ok, bad, options) => {
+      if (!(window as unknown as { gpsDown?: boolean }).gpsDown) return watch(ok, bad, { ...options, maximumAge: 0 });
+      queueMicrotask(() => bad?.({ code: 2, message: '', PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 }));
+      return 0;
+    };
+  });
   const { asked, routed } = await openCharge(page);
   await expect(cards(page).first()).toContainText(/\d\.\d mi/);
   const sofar = asked.length, measured = routed.length;
@@ -243,6 +251,17 @@ test('the miles follow a car on its way: the phone is asked again every minute w
   await page.context().setGeolocation({ latitude: 40.95, longitude: -74.1, accuracy: 8 }); // and a few miles up the road
   await page.clock.fastForward(61_000);
   await expect.poll(() => asked.at(-1)).toMatchObject({ lat: 40.95, lon: -74.1 });
+  await expect(cards(page).first()).toContainText(/\d\.\d mi/);
+  // In a garage the look nobody asked for gives up without a word, and the list stays.
+  await page.evaluate(() => { (window as unknown as { gpsDown?: boolean }).gpsDown = true; });
+  await page.clock.fastForward(61_000);
+  await page.waitForTimeout(600);
+  await expect(page.getByText(s.missed)).toHaveCount(0);
+  await expect(cards(page).first()).toContainText(/\d\.\d mi/);
+  // A tap is a look he asked for, and that one says so.
+  await page.locator('.charge-gear').click();
+  await page.getByRole('button', { name: s.here }).click();
+  await expect(page.getByText(`${s.missed} ${s.last}`)).toBeVisible();
 });
 
 test('says when the list didn’t load, was asked too often or is empty, and tries again', async ({ page }) => {

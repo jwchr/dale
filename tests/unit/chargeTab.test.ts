@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { askChargers, drivesTo, openRoads } from '../../src/charge/chargeData';
-import { costNow, easternClock, HACKENSACK, listed, SURE_M, tellsMore } from '../../src/charge/chargeList';
+import { afterFix, costNow, easternClock, HACKENSACK, listed, SURE_M, tellsMore } from '../../src/charge/chargeList';
 import { backFromSignIn, takeCode } from '../../src/charge/backFromSignIn';
 import { beGuest, dropLeftover, finishSignIn, forgetKey, leftovers, readForm, sendChange, signInPage, signOut, typedPrice, who, type FormText, type Row } from '../../src/charge/yourPrices';
 import type { Charger, Typed } from '../../src/domain/chargers';
@@ -107,6 +107,11 @@ it('takes a new fix only when it says more: surer, or somewhere else for certain
   expect(tellsMore(at(0, 8), at(15, 8))).toBe(false);
   expect(tellsMore(at(0, 8), at(30, 8))).toBe(true);
   expect(SURE_M).toBeLessThanOrEqual(25); // a stall or two, not a parking lot
+  // A surer fix on the same spot moves nothing, but the place is now as sure as it: a rougher one nearby can't take it.
+  const kept = afterFix(at(0, 30), at(5, 8));
+  expect(kept).toEqual(at(0, 8));
+  expect(afterFix(kept, at(25, 20))).toBe(kept);
+  expect(afterFix(at(0, 30), at(25, 20))).toEqual(at(25, 20));
 });
 
 it('keeps a place by its price while its drive is measured, and only a known drive can be too long', () => {

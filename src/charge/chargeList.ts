@@ -20,6 +20,12 @@ export function tellsMore(held: Placed | undefined, next: Placed): boolean {
   const apart = distanceM(held, next);
   return next.accuracyM < held.accuracyM ? apart >= SAME_M : apart > held.accuracyM + next.accuracyM;
 }
+/** The place to use after a new fix. One that says no more but agrees with the place in use still makes it as sure as that fix is,
+ *  so a rougher one later can't take its place. */
+export function afterFix(held: Placed | undefined, next: Placed): Placed {
+  if (!held || tellsMore(held, next)) return next;
+  return next.accuracyM < held.accuracyM ? { ...held, accuracyM: next.accuracyM } : held;
+}
 export const MILE_M = 1609.344;
 const EASTERN = 'America/New_York', DAY = 86_400_000;
 /** A price last checked longer ago than this has its date in red. */
