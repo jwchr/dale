@@ -12,10 +12,12 @@ export function FullTag({ at, now, t, aged }: { at: number; now: number; t: Stri
   return <><strong className="load-full">{t.live.rows.full}</strong>{!aged && <> <span className="load-source">{t.live.rows.fullSource(Math.max(0, Math.round((now - at) / 1000)))}</span></>}</>;
 }
 /** The two clocks name their locations and qualify their sources independently. */
-export function DepartureTimes({ evidence, boarding, boardingEstimated, arrival, destination, t, time, usual, showBoardingSource, now, gpsShownAt }: {
+export function DepartureTimes({ evidence, boarding, boardingEstimated, arrival, destination, t, time, usual, usualArrival, showBoardingSource, now, gpsShownAt }: {
   evidence: DepartureEvidence; boarding: number; boardingEstimated: boolean;
   arrival?: { at: number; estimated: boolean }; destination: string; t: Strings;
   time: (at: number, estimated: boolean) => ReactNode; usual?: ReactNode; showBoardingSource?: boolean; now: number;
+  /** When this bus usually gets there, given when it is due there today (undefined while only the timetable says). */
+  usualArrival?: (today: number | undefined) => ReactNode;
   /** The GPS report whose source and age this row already shows, if any. */
   gpsShownAt?: number;
 }) {
@@ -45,5 +47,6 @@ export function DepartureTimes({ evidence, boarding, boardingEstimated, arrival,
       {liveArrival && <strong className="badge-destination-live"><SignText text={r.live} /></strong>}
       {liveArrival && arrival && <span className="dep-destination-original">{r.scheduleShort} {time(arrival.at, arrival.estimated)}</span>}
     </span>
+    {!NOT_COMING.has(evidence.kind) && usualArrival?.(liveArrival?.at ?? (due?.at === arrival?.at ? undefined : due?.at))}
   </span>;
 }
