@@ -1,5 +1,6 @@
 // The Charge tab's two questions: which stations are near one place (Dale's Worker), and how far each is by car (Dale's own road
-// map on the phone, then Dale's road service for what that map can't reach). The place stays in memory and leaves rounded to a block.
+// map on the phone, then Dale's road service for what that map can't reach). The exact place stays in memory on the phone: what leaves is
+// rounded to a block.
 import { loadNyRoads } from '../data/nyNow';
 import { roadFileUrl } from '../data/carDrives';
 import type { RoadAnswer, RoadRequest } from '../data/roadRouting';
@@ -61,8 +62,8 @@ export function openRoads(makeWorker = (): RoadWorker => new Worker(new URL('../
 export type Roads = ReturnType<typeof openRoads>;
 
 /** Miles by car by station id. A station missing from the answer has no known drive. `soFar` gets the phone's own when the road service is still to be
- *  asked for the rest, which takes it seconds. */
-export async function drivesTo(api: string, from: Spot, rows: readonly Charger[], signal: AbortSignal, now: number,
+ *  asked for the rest, which takes it seconds. `from` is the phone's exact place, for its own map only; the road service is asked from `block`. */
+export async function drivesTo(api: string, from: Spot, block: Spot, rows: readonly Charger[], signal: AbortSignal, now: number,
   onPhone: Roads['miles'], soFar: (drives: ReadonlyMap<string, number>) => void = () => {}, onServer = loadNyRoads): Promise<Map<string, number>> {
   const drives = new Map<string, number>(), all = AbortSignal.any([signal, AbortSignal.timeout(DRIVES_WAIT)]);
   try {
@@ -71,7 +72,7 @@ export async function drivesTo(api: string, from: Spot, rows: readonly Charger[]
     const left = rows.filter(row => !drives.has(row.id));
     if (left.length && !all.aborted) {
       soFar(new Map(drives));
-      const { answer } = await onServer({ api, origin: from, stops: left.map(({ lat, lon }, i) => ({ id: String(i), lat, lon })), home: false, walk: false, store: undefined, signal: all, now });
+      const { answer } = await onServer({ api, origin: block, stops: left.map(({ lat, lon }, i) => ({ id: String(i), lat, lon })), home: false, walk: false, store: undefined, signal: all, now });
       for (const { id, driveMeters } of answer?.stops ?? []) drives.set(left[Number(id)]!.id, driveMeters / MILE_M);
     }
   } catch { /* Out of time, or the tab closed: what is known so far still counts. */ }

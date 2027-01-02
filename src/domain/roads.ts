@@ -476,7 +476,15 @@ export function driveFrom(
   return first!.map((drive, i) => {
     const slowest = others.reduce<Drive | undefined>((so, other) => so && other[i] && (other[i]!.seconds > so.seconds ? other[i] : so), drive);
     const off = (startM + offRoad[i]!) * OFF_ROAD_FACTOR;
-    return slowest && off ? { seconds: slowest.seconds + off / OFF_ROAD_MPS, metres: slowest.metres + off } : slowest;
+    const byRoad = slowest && off ? { seconds: slowest.seconds + off / OFF_ROAD_MPS, metres: slowest.metres + off } : slowest;
+    // The same lot: both are off the map's roads, nearer to each other than the farther one is to its road, and those roads are no
+    // farther apart than the lot is deep. The way there is straight across it, not out to the road and back (standing at a charger
+    // at the back of a lot read 0.2 miles). Only then: two places on roads may be a long way round from each other however near
+    // they are, as across a divided highway, and so may two lots with a river between them.
+    const stop = stops[i];
+    if (!stop || !slowest || !startM || !offRoad[i] || slowest.metres > startM + offRoad[i]!) return byRoad;
+    const across = distanceM(from, stop) * OFF_ROAD_FACTOR;
+    return across <= Math.max(startM, offRoad[i]!) * OFF_ROAD_FACTOR ? { seconds: across / OFF_ROAD_MPS, metres: across } : byRoad;
   });
 }
 
