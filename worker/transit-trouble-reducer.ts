@@ -459,7 +459,11 @@ export function foldPoll(work: TroubleWork, day: Window, attempt: number, batch?
     for (const pass of passes) {
       // gpsPasses excludes stop 0: a waiting bus there gives no departure time.
       const measured = priorHealthy && saved?.[1] === true && pass.notBefore !== undefined && at - pass.notBefore <= MAX_POLL_GAP;
-      sampleStop(work, day, context.ds, p, pass.stopIndex, pass.at - placeAgeOn(p.serviceDate), measured, true);
+      const reached = pass.at - placeAgeOn(p.serviceDate);
+      sampleStop(work, day, context.ds, p, pass.stopIndex, reached, measured, true);
+      // Taken back before midnight, the pass counts on the day that is ending, and so does its bus, also when every report
+      // of it came after midnight (CodeRabbit, #755).
+      if (inDay(reached, day)) work.buses[p.bus] = true;
     }
   }
   if (Object.keys(work.gps).length > MAX_GPS_CONTINUITY) {

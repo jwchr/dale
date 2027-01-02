@@ -2,6 +2,8 @@ import { expect, it } from 'vitest';
 import type { ArrivalEvent } from '../../src/domain/arrivalConfidence';
 import { EstimateReplay, MULTIPLE_VEHICLES } from '../../src/domain/estimateScore';
 import { descriptor, liveDataset, NOW } from '../helpers/liveBus';
+import { GPS_BRACKET_MS } from '../../src/domain/gpsArrivals';
+import { LIVE_MAX_AGE_MS } from '../../src/domain/liveBus';
 
 it.each([{ cancelled: true }, { skippedStops: [1] }])('withdraws estimates for a later bus on %j without affecting a pass already made', withdrawal => {
   const replay = new EstimateReplay(), serviceDate = descriptor.startDate, template = liveDataset.trips[0]!;
@@ -136,4 +138,24 @@ it('scores a kept estimate and accounts for withdrawals, malformed rows and extr
   expect(stopCall.allRoutes[10]!.scored).toBe(0);
   const bothDates = replay.report(new Set([coveredDate, uncoveredDate]), [route]);
   expect(bothDates.betweenFixes.allRoutes[10]!.scored).toBe(3);
+});
+
+it('holds estimates long enough for a pass taken back by the age of its place, so one made after the cutoff is never scored (CodeRabbit, #755)', () => {
+  const run = (advanceBetween: boolean) => {
+    const replay = new EstimateReplay(), serviceDate = descriptor.startDate, template = liveDataset.trips[0]!;
+    const id = 'synthetic-hold', tripInstanceId = `${id}@${serviceDate}`, dataset = { ...liveDataset, trips: [{ ...template, id }] };
+    const pattern = dataset.patterns.find(p => p.id === template.patternId)!, route = dataset.routes.find(r => r.id === pattern.routeId)!.shortName;
+    // The poll at `attempt` can still reveal a pass whose cutoff lies up to 20 seconds before the old hold. Here it is 10 seconds
+    // before it, and NJ Transit made an estimate 5 seconds after that cutoff: too late to count for this pass.
+    const attempt = NOW + 600_000, cutoff = attempt - LIVE_MAX_AGE_MS - GPS_BRACKET_MS - 10_000, made = cutoff + 5_000, arrivedAt = cutoff + 15_000;
+    replay.updates([{ tripInstanceId, observedAt: made, predictionRows: [[1, 300, 0]] }], false, dataset, made, serviceDate);
+    if (advanceBetween) replay.advance(attempt, {});
+    const stopId = pattern.stopIds[1]!;
+    replay.pass({ key: { route, stopId, direction: 0, schedMinute: 448, dayType: 'weekday' }, serviceDate, arrivedAt, delaySeconds: 0, how: 'between-fixes' },
+      { tripInstanceId, stopId, stopIndex: 1, observedAt: arrivedAt, notBefore: cutoff, notAfter: arrivedAt + 10_000 }, arrivedAt, serviceDate, 'bus1');
+    replay.closeDates('99999999', new Map());
+    return replay.report(new Set([serviceDate]), [route]).all.allRoutes[5];
+  };
+  expect(run(false)).toMatchObject({ scored: 0, abstained: { none: 1 } });
+  expect(run(true)).toEqual(run(false));
 });
