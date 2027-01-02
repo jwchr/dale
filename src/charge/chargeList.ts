@@ -11,6 +11,8 @@ export const HACKENSACK: Spot = { lat: 40.8871, lon: -74.0411 };
 export const SURE_M = 20;
 /** A place the phone gave, and how far off it says that may be. */
 export type Placed = Spot & { accuracyM: number };
+/** Two fixes nearer than this are one place. */
+const SAME_M = 10;
 /** Whether a new fix says more than the one in use: it is surer and not the same spot, or it is somewhere else for certain.
  *  A rougher fix that could be the same place changes nothing, so a good place is never traded for a worse one. */
 export function tellsMore(held: Placed | undefined, next: Placed): boolean {
@@ -18,8 +20,6 @@ export function tellsMore(held: Placed | undefined, next: Placed): boolean {
   const apart = distanceM(held, next);
   return next.accuracyM < held.accuracyM ? apart >= SAME_M : apart > held.accuracyM + next.accuracyM;
 }
-/** Two fixes nearer than this are one place. */
-const SAME_M = 10;
 export const MILE_M = 1609.344;
 const EASTERN = 'America/New_York', DAY = 86_400_000;
 /** A price last checked longer ago than this has its date in red. */

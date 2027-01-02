@@ -224,11 +224,25 @@ test('a rough first fix shows a list at once, and the exact one after it moves t
   await expect.poll(() => asked.at(-1)).toMatchObject({ lat: 40.901, lon: -74.052 });
   await expect.poll(() => routed.at(-1)).toEqual({ origin: { lat: 40.901, lon: -74.052 } }); // the block: the exact place never leaves the phone
   await expect(cards(page).first()).toContainText(/\d\.\d mi/);
-  // The phone is sure, so the watch has stopped: nothing moves the list again until a tap or a return to the page.
+  // The phone is sure, so the watch has stopped, which spares the battery: nothing moves the list until the next look.
   const sofar = asked.length;
   await page.context().setGeolocation({ latitude: 40.95, longitude: -74.1, accuracy: 8 });
   await page.waitForTimeout(600);
   expect(asked).toHaveLength(sofar);
+});
+
+test('the miles follow a car on its way: the phone is asked again every minute while the tab shows, and a phone that hasn’t moved changes nothing', async ({ page }) => {
+  await page.clock.install();
+  await page.addInitScript(() => { const watch = navigator.geolocation.watchPosition.bind(navigator.geolocation); navigator.geolocation.watchPosition = (ok, bad, options) => watch(ok, bad, { ...options, maximumAge: 0 }); });
+  const { asked, routed } = await openCharge(page);
+  await expect(cards(page).first()).toContainText(/\d\.\d mi/);
+  const sofar = asked.length, measured = routed.length;
+  await page.clock.fastForward(61_000); // parked: the same place, so no new list and nothing measured again
+  await page.waitForTimeout(600);
+  expect([asked.length, routed.length]).toEqual([sofar, measured]);
+  await page.context().setGeolocation({ latitude: 40.95, longitude: -74.1, accuracy: 8 }); // and a few miles up the road
+  await page.clock.fastForward(61_000);
+  await expect.poll(() => asked.at(-1)).toMatchObject({ lat: 40.95, lon: -74.1 });
 });
 
 test('says when the list didn’t load, was asked too often or is empty, and tries again', async ({ page }) => {

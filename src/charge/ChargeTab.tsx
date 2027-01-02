@@ -17,6 +17,8 @@ const HOUR = 3_600_000, AWAY = 120_000, PATIENCE = 8_000;
 const SOON = 700;
 /** The phone's first fix is often a rough one. It is used at once, and the phone is watched this long for one it is sure of (SURE_M). */
 const SETTLE = 20_000;
+/** While the tab shows, the phone is asked again this often, so the miles follow a car on its way. A phone that hasn't moved changes nothing. */
+const AGAIN = 60_000;
 
 interface Settings { miles: number; noNyc: boolean; order: ChargerOrder; /** A ChargePoint account, which halves its fee. */ account: boolean }
 /** The distance, the order, New York City and the account are kept on this phone. The place never is. */
@@ -68,8 +70,10 @@ function useStart(now: number) {
   useEffect(() => {
     const timer = setTimeout(() => setWaited(true), PATIENCE);
     const back = () => { if (document.visibilityState === 'visible' && performance.now() - found.current > AWAY) setLooking(true); };
+    // Only after a first fix: until then the first look is still on.
+    const again = setInterval(() => { if (document.visibilityState === 'visible' && found.current && performance.now() - found.current >= AGAIN) setLooking(true); }, AGAIN / 4);
     document.addEventListener('visibilitychange', back);
-    return () => { clearTimeout(timer); document.removeEventListener('visibilitychange', back); };
+    return () => { clearTimeout(timer); clearInterval(again); document.removeEventListener('visibilitychange', back); };
   }, []);
   const why = gps === 'denied' ? s.off : gps === 'failed' || gps === 'unsupported' ? s.missed : undefined;
   const inside = here && chargerQuery({ ...here, miles: 10, leaveOutNyc: true, order: 'nearest' });
@@ -77,7 +81,8 @@ function useStart(now: number) {
   return {
     start,
     said: here ? !inside ? `${s.outside} ${s.fromHackensack}` : looking && why ? `${why} ${s.last}` : undefined : start && `${why ?? s.stillHere} ${s.fromHackensack}`,
-    look: () => { best.current = undefined; setLooking(true); setAttempt(n => n + 1); },
+    // A tap starts a look of its own: the wait for a sure fix begins again with its first one.
+    look: () => { best.current = undefined; setSettling(false); setLooking(true); setAttempt(n => n + 1); },
   };
 }
 
