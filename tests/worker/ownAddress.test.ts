@@ -51,6 +51,23 @@ describe('dale.jeffchristman.com', () => {
   it('sends no cookie to the rider', async () => {
     expect((await open('/', {}, () => new Response('x', { headers: { 'set-cookie': 'a=b' } }))).answer.headers.has('set-cookie')).toBe(false);
   });
+  // Seen Jan 2, 2027 on the first day at this address: Cloudflare put its visitor counter into the page.
+  it.each([['max-age=600', 'public, max-age=600, no-transform'], [null, 'public, no-transform'], ['private, max-age=0', 'private, max-age=0, no-transform'],
+    ['no-store', 'no-store, no-transform'], ['Public, No-Transform, max-age=600', 'Public, No-Transform, max-age=600'], ['max-age=600, no-transform', 'public, max-age=600, no-transform']])(
+    'tells Cloudflare to add nothing to a page GitHub marked %s', async (from, to) => {
+      const page = () => new Response('<!doctype html>', { headers: { 'content-type': 'text/html; charset=utf-8', ...(from !== null && { 'cache-control': from }) } });
+      expect((await open('/', {}, page)).answer.headers.get('cache-control')).toBe(to);
+      expect((await open('/bring.html', { method: 'HEAD' }, page)).answer.headers.get('cache-control')).toBe(to);
+    });
+  it('leaves every other file to be compressed on its way: only a page is marked', async () => {
+    for (const [path, type] of [['/assets/index-abc.js', 'application/javascript; charset=utf-8'], ['/data/corridor.json', 'application/json'], ['/manifest.webmanifest', 'application/manifest+json'], ['/x.txt', 'text/plain'], ['/map/nj.pmtiles', null]] as const) {
+      const file = () => new Response('file', { headers: { 'cache-control': 'max-age=600', ...(type && { 'content-type': type }) } });
+      expect((await open(path, {}, file)).answer.headers.get('cache-control')).toBe('max-age=600');
+    }
+    // "Not changed" has no page in it, and a refusal of Dale's own is never kept.
+    expect((await open('/', {}, () => new Response(null, { status: 304, headers: { 'cache-control': 'max-age=600' } }))).answer.headers.get('cache-control')).toBe('max-age=600');
+    expect((await open('/', { method: 'POST' })).answer.headers.get('cache-control')).toBe('no-store');
+  });
   it('names itself in a forward to one of its own folders', async () => {
     const { answer } = await open('/data', {}, () => new Response(null, { status: 301, headers: { location: 'https://jwchr.github.io/dale/data/?a=1' } }));
     expect([answer.status, answer.headers.get('location')]).toEqual([301, HOME + '/data/?a=1']);
