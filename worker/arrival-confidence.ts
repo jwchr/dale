@@ -14,6 +14,8 @@ import type { Dataset } from '../src/domain/types';
 import { addDays, localYmd } from '../src/domain/time';
 import type { OldNew, ReplayCheck } from '../src/domain/arrivalDaysCompare';
 import { ArrivalDays, MAX_ROW_BYTES, noDays, type DaysCounters, type HourPlace } from './arrival-days';
+import { terminalStats } from './terminal-stats';
+import type { TerminalStats } from '../src/domain/stats';
 import type { HistoryStorage } from './history-journal';
 import type { ScheduleCopy } from './schedule-copy';
 
@@ -132,6 +134,8 @@ export class ArrivalConfidence {
     const meta = this.read(), days = meta.checkpoint === undefined ? undefined : this.days.scheduled(key, meta.checkpoint, meta.days?.since?.[key.route], timeZone, counts);
     return days ? { ...answer, scheduledDays: days } : answer;
   }
+  /** How late each line really reached Port Authority on the ordinary weekdays of the last weeks: totals only, for Stats. */
+  terminalStats(now: number, weatherOn: (serviceDate: string) => DayWeather): TerminalStats | undefined { return terminalStats(this.ds, this.days, now, weatherOn); }
   /** The proof before the switch: a replayed batch, and then both histories side by side. No write. */
   checkReplay(events: readonly ArrivalEvent[], out: ReplayCheck, matched: Record<string, number>, recent: ReadonlySet<string>) { return this.days.check(this.days.batch(events), out, matched, recent); }
   compareHistories(after: HourPlace | undefined, out: OldNew, arrivals: Record<string, number>) { return this.days.compare(after, this.ds.meta.timezone, out, arrivals); }

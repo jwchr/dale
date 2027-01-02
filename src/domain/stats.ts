@@ -7,6 +7,8 @@ export const STATS_PATH = '/v1/stats';
 export const STATS_TRAINS_ACCEPT = 'application/json;profile=dale-train-stats';
 /** Asks for the trains and, with them, how good NJ Transit's arrival estimates were. */
 export const STATS_ESTIMATES_ACCEPT = 'application/json;profile=dale-estimate-stats';
+/** Asks for all of that and how late buses really reached Port Authority. */
+export const STATS_TERMINAL_ACCEPT = 'application/json;profile=dale-terminal-stats';
 export const STATS_ZONE = 'America/New_York';
 export const STATS_REGIONS = ['nj', 'north', 'bergen', 'lines'] as const;
 export const STATS_ROUTES = ['163', '164', '165', '166'] as const;
@@ -145,6 +147,22 @@ export interface EstimateStats {
   days: number;
   routes: Record<YesterdayRouteId, { day: EstimateLine | null; recent: EstimateLine | null }>;
 }
+/** Weekday arrivals at Port Authority, by when the timetable has them there: 6 to 10 AM, 4 to 8 PM, and the rest of the day. */
+export const TERMINAL_PARTS = ['morning', 'evening', 'other'] as const;
+export type TerminalPart = typeof TERMINAL_PARTS[number];
+/** How many days back the newest finished day these look, and the fewest trips a number may come from. */
+export const TERMINAL_DAYS = 28, TERMINAL_MIN_TRIPS = 20;
+export interface TerminalLine {
+  trips: number;
+  /** How late the middle one of them was, in whole minutes; early is negative. */
+  usual: number;
+}
+export interface TerminalStats {
+  from: string; to: string;
+  /** The weekdays counted. Holidays and Christmas week run another way, so they are left out. */
+  days: number;
+  routes: Record<YesterdayRouteId, Record<TerminalPart, TerminalLine | null>>;
+}
 export interface AvailableStats extends StatsSnapshot {
   sourceAt: number;
   since: string;
@@ -153,6 +171,7 @@ export interface AvailableStats extends StatsSnapshot {
   records: StatsRecords | null;
   trains?: TrainStats;
   estimates?: EstimateStats;
+  terminal?: TerminalStats;
 }
 export type StatsResponse = AvailableStats | { statsVersion: 1; state: 'off' };
 
@@ -228,13 +247,19 @@ function parseEstimates(value: unknown): EstimateStats | undefined {
     && (!day || (recent !== null && recent.checked >= day.checked)))) return;
   return estimates;
 }
+const terminalLine = shape({ trips: v => count(v) && (v as number) >= TERMINAL_MIN_TRIPS, usual: v => typeof v === 'number' && Number.isInteger(v) && v >= -60 && v <= 180 });
+const terminalShape = shape({ from: isStatsDate, to: isStatsDate, days: bounded(1, TERMINAL_DAYS),
+  routes: byKey(YESTERDAY_ROUTES, shape(Object.fromEntries(TERMINAL_PARTS.map(part => [part, maybe(terminalLine)])))) });
+function parseTerminal(value: unknown): TerminalStats | undefined {
+  return terminalShape(value) && (value as TerminalStats).from <= (value as TerminalStats).to ? value as TerminalStats : undefined;
+}
 const available = shape({ ...snapshot, yesterday: maybe(yesterday), ghost: maybe(ghost), records: maybe(records) });
 const off = shape({ statsVersion: snapshot.statsVersion, state: v => v === 'off' });
 
 export function parseStats(value: unknown): StatsResponse | undefined {
   if (off(value)) return value as StatsResponse;
   if (!value || typeof value !== 'object' || Array.isArray(value)) return;
-  const { trains: rawTrains, estimates: rawEstimates, ...bus } = value as Record<string, unknown>;
+  const { trains: rawTrains, estimates: rawEstimates, terminal: rawTerminal, ...bus } = value as Record<string, unknown>;
   // Older version-1 snapshots and checkpoints have no restart note.
   if (!Object.hasOwn(bus, 'milesRestartAt')) bus.milesRestartAt = null;
   if (!available(bus)) return;
@@ -260,7 +285,7 @@ export function parseStats(value: unknown): StatsResponse | undefined {
   }
   const week = data.ghost?.week;
   if (week && week.moved + week.gpsNotMoved + week.boardNoGps + week.neither > week.scheduled) return;
-  // Either part can be missing or wrong without costing the page its bus numbers.
-  const trains = parseTrains(rawTrains), estimates = parseEstimates(rawEstimates);
-  return { ...data, ...(trains && { trains }), ...(estimates && { estimates }) };
+  // Any part can be missing or wrong without costing the page its bus numbers.
+  const trains = parseTrains(rawTrains), estimates = parseEstimates(rawEstimates), terminal = parseTerminal(rawTerminal);
+  return { ...data, ...(trains && { trains }), ...(estimates && { estimates }), ...(terminal && { terminal }) };
 }

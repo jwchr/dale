@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { gunzipSync } from 'node:zlib';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ESTIMATE_MIN_CHECKED, parseStats, STATS_ESTIMATES_ACCEPT, STATS_TRAINS_ACCEPT, YESTERDAY_ROUTES } from '../../src/domain/stats';
+import { ESTIMATE_MIN_CHECKED, parseStats, STATS_ESTIMATES_ACCEPT, STATS_TRAINS_ACCEPT, YESTERDAY_ROUTES, type TerminalStats } from '../../src/domain/stats';
 import { railLines } from '../../src/domain/railLines';
 import { createTrainLatenessState, finishTrainDay, type TrainDayRow } from '../../src/domain/trainLateness';
 import { FLEET2_PATH, FLEET3_PATH, FLEET_START_PATH, FLEET_CACHE_S, FLEET_SOURCE, FLEET_TRAIN_SOURCE, FLEET_MAX_AGE_MS, FLEET_PATH, readFleet, readFleet2 } from '../../src/domain/fleet';
@@ -868,6 +868,30 @@ it('checks each finished day separately and retries only the day blocked by data
   await store.addVehicleAnswer(answer, rollover + 600_000);
   expect(h.dayInserts).toEqual(['2026-12-06', '2026-12-07']);
   expect((await h.checkpoint()).pending).toEqual([]);
+});
+
+it('adds the times at Port Authority only for a page that asks, works them out once an hour, and never lets them cost the rest', async () => {
+  const h = harness(), line = { trips: 20, usual: 13 }, none = { morning: null, evening: null, other: null };
+  const terminal: TerminalStats = { from: '2026-11-09', to: '2026-12-04', days: 15, routes: { 163: none, 164: none, 165: { ...none, morning: line }, '165T': none, 166: none } };
+  const work = vi.fn((_now: number): TerminalStats | undefined => terminal);
+  const store = new StatsStore(h.storage, { reserveReadWrites: () => true, reserveSpareWrites: () => true }, STATS_NOW, undefined, false, undefined, work);
+  await store.addVehicleAnswer(giveAnswer([bus('1')]), STATS_NOW);
+  const ask = async (at: number, parts?: 'bus' | 'trains' | 'estimates' | 'terminal') => JSON.parse((await store.body(at, parts))!);
+  for (const parts of ['bus', 'trains', 'estimates'] as const) expect(await ask(STATS_NOW, parts)).not.toHaveProperty('terminal');
+  expect(work).not.toHaveBeenCalled();
+  const first = await ask(STATS_NOW, 'terminal');
+  expect(first.terminal).toEqual(terminal);
+  expect(parseStats(first)).toEqual(first);
+  await ask(STATS_NOW + 3_540_000, 'terminal');
+  expect(work).toHaveBeenCalledTimes(1);
+  work.mockImplementation(() => { throw new Error('fixture history read refused'); });
+  const without = await ask(STATS_NOW + 3_660_000, 'terminal');
+  expect(without).not.toHaveProperty('terminal');
+  // Still a whole page: everything but that part is there and reads.
+  expect(parseStats(without)).toEqual(without);
+  expect(Object.keys(without)).toEqual(Object.keys(first).filter(key => key !== 'terminal'));
+  expect(without.regions).toEqual(first.regions);
+  expect(work).toHaveBeenCalledTimes(2);
 });
 
 it('serves in-memory counts while the checkpoint put is pending', async () => {

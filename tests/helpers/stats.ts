@@ -1,4 +1,4 @@
-import { type AvailableStats, type EstimateStats, type LineStats, type RegionStats, type TrainStats } from '../../src/domain/stats';
+import { type AvailableStats, type EstimateStats, type LineStats, type RegionStats, type TerminalStats, type TrainStats } from '../../src/domain/stats';
 
 export const STATS_NOW = Date.parse('2026-12-07T14:16:00-05:00');
 export const SAMPLE_AT = STATS_NOW - 120_000;
@@ -52,6 +52,16 @@ export function estimateStatsSample(): EstimateStats {
     '163': { day: { checked: 99, within3: 90, usual: 0 }, recent: { checked: 1200, within3: 1032, usual: 0 } },
     '164': { day: { checked: 100, within3: 50, usual: -2 }, recent: { checked: 900, within3: 700, usual: -10 } },
     '165': { day: { checked: 2714, within3: 2171, usual: 1 }, recent: { checked: 71_402, within3: 57_835, usual: 30 } },
+    '165T': none, '166': none,
+  } };
+}
+
+export function terminalStatsSample(): TerminalStats {
+  const none = { morning: null, evening: null, other: null };
+  return { from: '2026-11-09', to: '2026-12-04', days: 17, routes: {
+    '163': { morning: { trips: 240, usual: 13 }, evening: { trips: 198, usual: 17 }, other: { trips: 410, usual: 4 } },
+    '164': { morning: { trips: 120, usual: 9 }, evening: null, other: { trips: 88, usual: 1 } },
+    '165': { morning: { trips: 300, usual: 104 }, evening: { trips: 20, usual: 0 }, other: { trips: 500, usual: -3 } },
     '165T': none, '166': none,
   } };
 }

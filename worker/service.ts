@@ -57,7 +57,7 @@ import { chargerRoutes, type ChargersEnv } from './chargers';
 import { createEarthTiles, EARTH_ROOT, EARTH_TILES, earthHealth, earthRoot, type EarthEnv } from './earth';
 import { ROAD_AHEAD_PATH, roadAhead, roadAheadHealth, type RoadAheadEnv } from './road-ahead';
 import { createRoadTimesHandler, ROAD_PATH, roadTimesHealth, type RoutingEnv } from './road-times';
-import { STATS_ESTIMATES_ACCEPT, STATS_PATH, STATS_TRAINS_ACCEPT, STATS_ZONE } from '../src/domain/stats';
+import { STATS_ESTIMATES_ACCEPT, STATS_PATH, STATS_TERMINAL_ACCEPT, STATS_TRAINS_ACCEPT, STATS_ZONE } from '../src/domain/stats';
 import { localHour } from '../src/domain/time';
 import { EstimateScore, estimateScoreHealth } from './estimate-score';
 import { TrainLateness, TRAIN_LATENESS_FEED, trainLatenessHealth } from './train-lateness';
@@ -367,7 +367,8 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
             this.journal.setCadenceTest(env.HISTORY_CADENCE_TEST_UNTIL, clock());
             if (env.HISTORY_COLLECTION === 'enabled' && this.rawSaving && env.BUSDV_RAW === 'enabled' && env.HISTORY_ARCHIVE) {
               const at = clock();
-              this.stats = new StatsStore(ctx.storage as Storage & HistoryStorage, this.journal, at, env.HISTORY_ARCHIVE, env.TRANSIT_TROUBLE === 'on', this.noteLimit('stats'));
+              this.stats = new StatsStore(ctx.storage as Storage & HistoryStorage, this.journal, at, env.HISTORY_ARCHIVE, env.TRANSIT_TROUBLE === 'on', this.noteLimit('stats'),
+                now => this.confidence?.terminalStats(now, day => this.weatherDays?.on(day, now) ?? checkedWeather(day) ?? 'unknown'));
               await this.stats.restore(at).catch(() => { /* An unavailable checkpoint never stops collection. */ });
             }
             // A reset can happen before refresh persists its cache. The durable
@@ -1205,7 +1206,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         if (url.search) return new Response(null, { status: 400 });
         await this.ready;
         const accept = request.headers.get('accept');
-        const body = this.stats ? await this.stats.body(clock(), accept === STATS_ESTIMATES_ACCEPT ? 'estimates' : accept === STATS_TRAINS_ACCEPT ? 'trains' : 'bus') : JSON.stringify(STATS_OFF);
+        const body = this.stats ? await this.stats.body(clock(), accept === STATS_TERMINAL_ACCEPT ? 'terminal' : accept === STATS_ESTIMATES_ACCEPT ? 'estimates' : accept === STATS_TRAINS_ACCEPT ? 'trains' : 'bus') : JSON.stringify(STATS_OFF);
         // The saved counter could not be read: say "try again", never "not turned on", so the page keeps its last numbers.
         if (body === null) return new Response(null, { status: 503, headers: { 'cache-control': 'no-store', 'retry-after': '60' } });
         return new Response(body, { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=60', vary: 'Accept' } });

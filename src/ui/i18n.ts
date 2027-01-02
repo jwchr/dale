@@ -201,6 +201,12 @@ const en = {
         : min <= -10 ? 'Usually came 10 min or more earlier' : `Usually came ${Math.abs(min)} min ${min > 0 ? 'later' : 'earlier'}`,
       checked: (n: string) => `${n} arrivals checked`, few: 'Not enough checked yet',
     },
+    terminal: {
+      title: 'How late to Port Authority?', about: 'The usual weekday bus, when it really got there against the timetable.',
+      line: 'Line', parts: { morning: 'Morning', evening: 'Evening', other: 'Other hours' }, hours: { morning: '6 to 10 AM', evening: '4 to 8 PM', other: '' },
+      usual: (min: number) => Math.abs(min) <= 1 ? 'On time' : min > 0 ? `${min} min` : `${-min} early`, none: 'Too few',
+      source: (days: number, from: string, to: string) => `Source: NJ Transit GPS, measured by Dale! ${days} weekdays, ${from} to ${to}, holidays and storm days left out`,
+    },
     rush: 'Rush hour vs other hours', rushHour: 'Rush hour', otherHours: 'Other hours',
     rushLine: (a: string, b: string) => `${a} late in rush hour, ${b} other hours`,
     trains: {
@@ -1053,6 +1059,12 @@ const es: Strings = {
       usual: (min: number) => min === 0 ? 'Suele llegar a menos de un minuto de esa hora' : min >= 30 ? 'Suele llegar 30 min o más después'
         : min <= -10 ? 'Suele llegar 10 min o más antes' : `Suele llegar ${Math.abs(min)} min ${min > 0 ? 'después' : 'antes'}`,
       checked: (n: string) => `${n} llegadas revisadas`, few: 'Aún no hay suficientes revisadas',
+    },
+    terminal: {
+      title: '¿Qué tan tarde a Port Authority?', about: 'El autobús habitual entre semana: cuándo llegó de verdad frente al horario.',
+      line: 'Línea', parts: { morning: 'Mañana', evening: 'Tarde', other: 'Otras horas' }, hours: { morning: '6 a 10 a. m.', evening: '4 a 8 p. m.', other: '' },
+      usual: (min: number) => Math.abs(min) <= 1 ? 'A tiempo' : min > 0 ? `${min} min` : `${-min} antes`, none: 'Muy pocos',
+      source: (days: number, from: string, to: string) => `Fuente: GPS de NJ Transit, medido por Dale! ${days} días entre semana, del ${from} al ${to}, sin feriados ni días de tormenta`,
     },
     rush: 'Hora pico vs otras horas', rushHour: 'Hora pico', otherHours: 'Otras horas',
     rushLine: (a: string, b: string) => `${a} tarde en hora pico, ${b} en otras horas`,
