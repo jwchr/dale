@@ -29,7 +29,9 @@ export function terminalStats(ds: Dataset, days: Pick<ArrivalDays, 'arrivalsAt'>
     });
     routes[route] = Object.fromEntries(TERMINAL_PARTS.map(part => {
       const all = late[part].sort((a, b) => a - b);
-      return [part, all.length < TERMINAL_MIN_TRIPS ? null : { trips: all.length, usual: Math.round(all[Math.floor((all.length - 1) / 2)]! / 60) || 0 }];
+      // An even number of buses has two middle ones: the figure is halfway between them, not the earlier one.
+      const middle = (all[Math.floor((all.length - 1) / 2)]! + all[Math.floor(all.length / 2)]!) / 2;
+      return [part, all.length < TERMINAL_MIN_TRIPS ? null : { trips: all.length, usual: Math.round(middle / 60) || 0 }];
     })) as TerminalStats['routes'][typeof route];
   }
   const dates = [...used].sort();

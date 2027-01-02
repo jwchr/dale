@@ -11,7 +11,7 @@ export function TerminalLate({ data, lang, date }: { data: TerminalStats; lang: 
       <thead><tr><th scope="col">{s.line}</th>{TERMINAL_PARTS.map(part => <th key={part} scope="col">{s.parts[part]}<span className="small muted">{s.hours[part]}</span></th>)}</tr></thead>
       <tbody>{lines.map(route => <tr key={route}><th scope="row">{route}</th>{TERMINAL_PARTS.map(part => {
         const one = data.routes[route][part];
-        return <td key={part} data-label={s.hours[part] ? `${s.parts[part]}, ${s.hours[part]}` : s.parts[part]} data-late={one ? one.usual >= 10 ? 'very' : one.usual > 1 ? 'late' : 'ok' : undefined}>{one ? s.usual(one.usual) : <span className="muted">{s.none}</span>}</td>;
+        return <td key={part} data-label={s.hours[part] ? `${s.parts[part]}, ${s.hours[part]}` : s.parts[part]} >{one ? <span>{s.usual(one.usual)}</span> : <span className="muted">{s.none}</span>}</td>;
       })}</tr>)}</tbody>
     </table></div>
     <p className="sm-src">{s.source(data.days, date(data.from), date(data.to))}</p>

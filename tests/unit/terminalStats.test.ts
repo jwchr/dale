@@ -43,8 +43,9 @@ describe('how late buses reach Port Authority', () => {
       ...many('20261210', { stopId: '2' }), ...many('20261210', { direction: 0 })]).terminalStats(NOW)!;
     expect(found).toMatchObject({ from: '2026-12-01', to: '2026-12-15', days: 10 });
     expect(found.routes['165'].morning).toEqual({ trips: 30, usual: 15 });
-    // The check can fail: one counted day of very late buses moves the number.
-    expect(store([...morning, ...many('20261211')]).terminalStats(NOW)!.routes['165'].morning).toEqual({ trips: 60, usual: 40 });
+    // The check can fail: one counted day of very late buses moves the number. Of those 60 the two middle buses were 40 and 55 minutes late:
+    // the figure is halfway between them (47.5, shown as 48), not the earlier one.
+    expect(store([...morning, ...many('20261211')]).terminalStats(NOW)!.routes['165'].morning).toEqual({ trips: 60, usual: 48 });
   });
   it('counts yesterday only once its last buses are in', () => {
     const at = (time: string) => store(morning).terminalStats(Date.parse(`2026-12-16T${time}:00-05:00`))!.to;

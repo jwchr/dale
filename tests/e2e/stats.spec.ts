@@ -245,13 +245,35 @@ for (const lang of ['en', 'es'] as const) test(`shows how late each line really 
   const card = stats.getByRole('region', { name: es ? '¿Qué tan tarde a Port Authority?' : 'How late to Port Authority?', exact: true });
   // Only lines with a number: the 165T and the 166 have none yet.
   await expect(card.locator('tbody tr')).toHaveText(es ? ['16313 min17 min4 min', '1649 minMuy pocosA tiempo', '165104 minA tiempo3 antes'] : ['16313 min17 min4 min', '1649 minToo fewOn time', '165104 minOn time3 early']);
-  await expect(card.getByRole('columnheader')).toHaveText(es ? ['Línea', 'Mañana6 a 10 a. m.', 'Tarde4 a 8 p. m.', 'Otras horas'] : ['Line', 'Morning6 to 10 AM', 'Evening4 to 8 PM', 'Other hours']);
+  const fits = () => card.evaluate(el => el.querySelector('table')!.getBoundingClientRect().width <= el.querySelector('.sm-terminal-wrap')!.clientWidth + 0.5);
+  const labels = () => card.locator('tbody tr').first().locator('td').evaluateAll(cells => cells.map(cell => getComputedStyle(cell, '::before').content));
+  if (es) {
+    // Spanish words are longer, so a phone this wide gets a block for each line: no heading row, and every number beside its own label.
+    await expect(card.getByRole('columnheader')).toHaveCount(0);
+    expect(await labels()).toEqual(['"Mañana, 6 a 10 a. m."', '"Tarde, 4 a 8 p. m."', '"Otras horas"']);
+  } else {
+    await expect(card.getByRole('columnheader')).toHaveText(['Line', 'Morning6 to 10 AM', 'Evening4 to 8 PM', 'Other hours']);
+    expect(await labels()).toEqual(['none', 'none', 'none']);
+    // The three columns stay inside the card down to the narrowest phone that still gets them, three-digit minutes included.
+    for (const width of [384, 390]) {
+      await page.setViewportSize({ width, height: 820 });
+      await expect(card.getByRole('columnheader')).toHaveCount(4);
+      expect(await fits(), `the table fits at ${width} px`).toBe(true);
+    }
+    // One pixel narrower there is no room for whole words: the blocks take over.
+    await page.setViewportSize({ width: 383, height: 820 });
+    await expect(card.getByRole('columnheader')).toHaveCount(0);
+    expect(await fits()).toBe(true);
+    await page.setViewportSize({ width: 390, height: 820 });
+  }
   await expect(card).toContainText(es ? 'medido por Dale! 17 días entre semana' : 'measured by Dale! 17 weekdays, Nov 9, 2026 to Dec 4, 2026, holidays left out');
   await card.screenshot({ path: testInfo.outputPath(`terminal-${lang}-390.png`), animations: 'disabled' });
   await page.setViewportSize({ width: 320, height: 820 });
   await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  // No label or number is wider than its cell: side by side they would run into each other, so the number has dropped to its own line.
   expect(await card.evaluate(el => [...el.querySelectorAll('td,th')].every(cell => cell.scrollWidth <= cell.clientWidth + 1))).toBe(true);
+  expect(await fits()).toBe(true);
   await card.screenshot({ path: testInfo.outputPath(`terminal-${lang}-320-large.png`), animations: 'disabled' });
 });
 
