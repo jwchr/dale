@@ -5,7 +5,7 @@ import { byId } from './datasetIndex.ts';
 // estimated from the bus's own GPS (`gpsPasses`, docs/plans/2026-12-03-gps-arrivals.md). Nothing here keeps or returns vehicle
 // IDs, coordinates, trip IDs or per-trip rows; a cell holds only counts, a service-date set and three records.
 import { MIN_HISTORY, observedArrivals, type ObservedArrival } from './etaBacktest';
-import { GPS_CONTINUITY_MS, MAX_GPS_CONTINUITY, gpsPasses, stopsKey, validFix, type GpsCarry, type GpsFix, type GpsPass } from './gpsArrivals';
+import { GPS_CONTINUITY_MS, MAX_GPS_CONTINUITY, gpsPasses, placeAgeOf, sooner, stopsKey, validFix, type GpsCarry, type GpsFix, type GpsPass } from './gpsArrivals';
 import { hasLocations, onTripRun } from './tripProgress';
 import { TERMINAL_ARRIVALS, terminalArrival, type TerminalCarry } from './terminalArrival';
 import { tripNamesWrong } from './holidayCorrections';
@@ -208,9 +208,9 @@ function gpsArrivals(ds: Dataset, samples: readonly VehicleObservation[], gps: G
       // A position saved before buses were told apart (Dec 2026) goes to the first bus seen, once.
       const before = next[key] ?? next[trail];
       delete next[trail];
-      const r = gpsPasses(line, fixes, before);
+      const r = gpsPasses(line, fixes, before), age = placeAgeOf(tripInstanceId);
       if (r.carry) next[key] = r.carry;
-      for (const p of r.passes) {
+      for (const p of r.passes.map(pass => sooner(pass, age))) {
         const earliest = p.at < (first.get(p.stopIndex)?.observedAt ?? Infinity);
         if (!earliest && !allPasses) continue;
         const a = arrival(p);
@@ -299,7 +299,7 @@ export function deriveTerminalArrivals(ds: Dataset, samples: readonly VehicleObs
     const [tripInstanceId, stopIds] = key.split('\u0000') as [string, string], found = tripOf(tripInstanceId);
     // Another schedule's stops: a carry saved under it says nothing here.
     if (!found || stopsKey(found.pattern.stopIds) !== stopIds) continue;
-    const { pass, carry } = terminalArrival(found.ends, fixes.get(key) ?? [], heard, continuity[key]);
+    const { pass: seen, carry } = terminalArrival(found.ends, fixes.get(key) ?? [], heard, continuity[key]), pass = seen && sooner(seen, placeAgeOf(tripInstanceId));
     if (carry) next[key] = carry;
     if (pass) arrivals.push({ tripInstanceId, stopIndex: found.pattern.stopIds.length - 1, stopId: found.last.id, observedAt: pass.at, how: 'terminal',
       ...(pass.notBefore !== undefined ? { notBefore: pass.notBefore } : {}), ...(pass.notAfter !== undefined ? { notAfter: pass.notAfter } : {}) });

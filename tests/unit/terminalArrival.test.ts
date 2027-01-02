@@ -77,6 +77,11 @@ const dataset = (last: object = {}) => ({ ...liveDataset, stops: stops.map((s, i
   trips: liveDataset.trips.map(t => t.id === 'T1' ? { ...t, times: stops.map((_, i) => 7 * 3600 + i * 600), arrivals: undefined, estimated: [] } : t) }) as typeof liveDataset;
 const sample = (vehicleId: string, place: { lat: number; lon: number }, seconds: number) => ({ tripInstanceId, vehicleId, ...place, observedAt: start + seconds * S });
 const run = [sample('A', ACROSS, 2000), sample('A', RAMP, 2100), sample('A', INSIDE, 2140)];
+/** The same reports at the same time of day on another service day. */
+const onDay = (day: string, samples: typeof run) => {
+  const dayStart = Date.parse(`${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6)}T12:00:00Z`);
+  return { start: dayStart, samples: samples.map(s => ({ ...s, tripInstanceId: s.tripInstanceId.replace('20261104', day), observedAt: s.observedAt - start + dayStart })) };
+};
 
 describe('the history of arrivals at Port Authority', () => {
   it('adds the last stop of a trip that ends there, with its bounds', () => {
@@ -106,6 +111,16 @@ describe('the history of arrivals at Port Authority', () => {
   it('does not count a bus from before its trip begins', () => {
     expect(deriveTerminalArrivals(dataset(), run.map(s => ({ ...s, observedAt: s.observedAt - 2400 * S }))).events).toEqual([]);
   });
+  it('is 20 seconds sooner from the Jan 3, 2027 service day, where the stamp runs ahead of the place (Jeff, Jan 2, 2027: "Yes, fix those too")', () => {
+    const eve = onDay('20270101', run), after = onDay('20270104', run);
+    const silent = onDay('20270104', [...run.slice(0, 2), ...Array.from({ length: 17 }, (_, i) => 2100 + (i + 1) * 30).map(t => ({ ...sample('B', FIRST, t), tripInstanceId: 'T2@20261104' }))]);
+    // The day before it starts reads as every day did.
+    expect(deriveTerminalArrivals(dataset(), eve.samples).events).toMatchObject([{ serviceDate: '20270101', arrivedAt: eve.start + 2120 * S, delaySeconds: 2120 - 2400, windowSeconds: 20, lateSeconds: 20 }]);
+    expect(deriveTerminalArrivals(dataset(), after.samples).events).toMatchObject([{ serviceDate: '20270104', arrivedAt: after.start + 2100 * S, delaySeconds: 2100 - 2400, windowSeconds: 20, lateSeconds: 20 }]);
+    expect(deriveTerminalArrivals(dataset(), silent.samples).events.map(e => e.arrivedAt - silent.start)).toEqual([2097 * S]);
+    // The wait for a silent bus is kept at the feed's own times.
+    expect(Object.values(deriveTerminalArrivals(dataset(), after.samples.slice(0, 2)).continuity)).toEqual([[after.start + 2100 * S, after.start + 2000 * S, 1, after.start + 2100 * S]]);
+  });
 });
 
 describe('buses that already left', () => {
@@ -127,6 +142,18 @@ describe('buses that already left', () => {
     expect(answer([records(run.slice(0, 2)), predicted, ...quiet])).toMatchObject({ kind: 'gps-estimate', at: start + 2117 * S });
     const held = fold(domain, [records(run.slice(0, 2))], now).trips[tripInstanceId]!;
     expect(held.terminal).toEqual({ [busTag('A')]: [start + 2100 * S, start + 2000 * S, 1, start + 2100 * S] });
+  });
+  it('shows a bus at its stops and at Port Authority 20 seconds sooner from the Jan 3, 2027 service day', () => {
+    const ds = dataset(), domain = createEarlierDomain(ds);
+    const route = ds.routes.find(r => r.id === ds.patterns.find(p => p.id === 'P1')!.routeId)!.shortName, direction = ds.patterns.find(p => p.id === 'P1')!.directionId;
+    const read = (day: string) => {
+      const { start: t0, samples } = onDay(day, run), now = t0 + 3000 * S, state = fold(domain, [records(samples)], now);
+      const est = state.trips[`T1@${day}`]?.est ?? {};
+      return { est: Object.fromEntries(Object.entries(est).map(([stop, at]) => [stop, (at - t0) / S])), shown: (domain.answer(state, { ...line, route, direction }, now).items[0]?.portAuthority?.evidence as { at: number }).at - t0 };
+    };
+    // Stop 2 from the bus's place there, the last stop from the terminal's entrance.
+    expect(read('20270101')).toEqual({ est: { 2: 2000, 4: 2120 }, shown: 2120 * S });
+    expect(read('20270104')).toEqual({ est: { 2: 1980, 4: 2100 }, shown: 2100 * S });
   });
 });
 

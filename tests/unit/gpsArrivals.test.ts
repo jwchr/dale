@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { GPS_BRACKET_MS, busTag, gpsPasses, validFix, type GpsFix } from '../../src/domain/gpsArrivals';
+import { GPS_BRACKET_MS, PLACE_AGE_FROM, busTag, gpsPasses, placeAgeOf, placeAgeOn, sooner, validFix, type GpsFix } from '../../src/domain/gpsArrivals';
+import { PLACE_AGE_MS } from '../../src/domain/busCheck';
 import { deriveArrivals, type GpsContinuity } from '../../src/domain/arrivalConfidence';
 import { liveDataset } from '../helpers/liveBus';
 import { metres, onTripRun } from '../../src/domain/tripProgress';
@@ -407,5 +408,41 @@ describe('GPS pass continuity used in arrival history', () => {
     const otherTrip = { ...sample(0, next), tripInstanceId: 'other@20261104' };
     const retained = deriveArrivals(ds, [otherTrip], {}, first.gps);
     expect(deriveArrivals(ds, [sample(1, next + 1)], {}, retained.gps).events).toEqual([]);
+  });
+});
+
+describe('the 20 seconds NJ Transit\'s stamp runs ahead of the place (Jeff, Jan 2, 2027: "Yes, fix those too")', () => {
+  const schedule = { ...liveDataset, stops: ['1', '2', '3'].map((id, i) => ({ ...stops[i]!, id })), trips: liveDataset.trips.map(t => t.id === 'T1' ? { ...t, estimated: [] } : t) };
+  /** The same drive past the second stop on any day, at the same time of day. */
+  const drive = (day: string) => {
+    const t0 = Date.parse(`${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6)}T12:10:00Z`);
+    const sample = (position: number, at: number) => ({ lat: fix(position, at).lat, lon: fix(position, at).lon, observedAt: at, tripInstanceId: `T1@${day}`, vehicleId: 'bus-A' });
+    const { events, gps } = deriveArrivals(schedule, [sample(0.5, t0), sample(1.5, t0 + MIN)]);
+    return { events: events.map(e => ({ stop: e.key.stopId, at: e.arrivedAt - t0, late: e.delaySeconds, window: e.windowSeconds, until: e.lateSeconds })), carry: Object.values(gps).map(c => c[0] - t0) };
+  };
+
+  it('starts with the Jan 3, 2027 service day, read from the trip\'s own day', () => {
+    expect(PLACE_AGE_FROM).toBe('20270103');
+    expect(['20261104', '20270102', '20270103', '20270104', '20280101'].map(placeAgeOn)).toEqual([0, 0, PLACE_AGE_MS, PLACE_AGE_MS, PLACE_AGE_MS]);
+    expect(['T1@20270102', 'T1@20270103', 'A@B@20270105'].map(placeAgeOf)).toEqual([0, PLACE_AGE_MS, PLACE_AGE_MS]);
+    // Anything that is not a day takes nothing out.
+    expect(['T1', '', 'T1@', 'T1@tomorrow', '2027010'].map(placeAgeOf)).toEqual([0, 0, 0, 0, 0]);
+  });
+
+  it('moves a pass and the reports it lies between, and leaves one with no age alone', () => {
+    const pass = { stopIndex: 2, at: 100_000, notBefore: 90_000, notAfter: 120_000 };
+    expect(sooner(pass, PLACE_AGE_MS)).toEqual({ stopIndex: 2, at: 80_000, notBefore: 70_000, notAfter: 100_000 });
+    expect(sooner({ stopIndex: 2, at: 100_000 }, PLACE_AGE_MS)).toEqual({ stopIndex: 2, at: 80_000 });
+    expect(sooner(pass, 0)).toBe(pass);
+  });
+
+  it('saves a stop pass 20 seconds sooner from that day on, and as before on the days before it', () => {
+    const before = drive('20261104'), eve = drive('20270101'), after = drive('20270104');
+    expect(before.events).toHaveLength(1);
+    expect(before.events[0]).toMatchObject({ stop: '2', at: 30_000, window: 30, until: 30 });
+    expect(eve).toEqual(before);
+    expect(after.events).toEqual([{ ...before.events[0]!, at: 10_000, late: before.events[0]!.late - 20 }]);
+    // The bus's own reports keep the feed's times, so the next pass is worked out exactly as before.
+    expect(after.carry).toEqual(before.carry);
   });
 });

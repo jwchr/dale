@@ -4,7 +4,7 @@ import { addDays, localHour, localYmd } from './time';
 import { validServiceDate, type LivePrediction } from './liveBus';
 import type { Dataset, Departure, Pattern, Trip } from './types';
 import { boardIndex, placeIndex, samePlace } from './place';
-import { GPS_CONTINUITY_MS, busTag, gpsPasses, standInPositions, stopsKey, validFix, type GpsCarry, type GpsFix } from './gpsArrivals';
+import { GPS_CONTINUITY_MS, busTag, gpsPasses, placeAgeOn, sooner, standInPositions, stopsKey, validFix, type GpsCarry, type GpsFix } from './gpsArrivals';
 import { onTripRun } from './tripProgress';
 import { hasCoordinates } from './direction';
 import { TERMINAL_ARRIVALS, terminalArrival, type TerminalCarry } from './terminalArrival';
@@ -178,7 +178,7 @@ export function createEarlierDomain(ds: Dataset) {
         const r = gpsPasses(line, list, saved[bus] ?? row.fix);
         delete row.fix;
         if (r.carry) saved[bus] = r.carry;
-        for (const pass of r.passes) {
+        for (const pass of r.passes.map(p => sooner(p, placeAgeOn(m.date)))) {
           const est = row.est ??= {};
           est[pass.stopIndex] = Math.min(est[pass.stopIndex] ?? Infinity, pass.at);
           dropStopPredictions(row, pass.stopIndex);
@@ -224,7 +224,7 @@ export function createEarlierDomain(ds: Dataset) {
       const end = line.length - 1, startsAt = tripTimeAt(ds, m.trip, m.date, 0), endsAt = tripTimeAt(ds, m.trip, m.date, end), saved: Record<string, TerminalCarry> = {};
       for (const bus of new Set([...Object.keys(row.terminal ?? {}), ...buses?.keys() ?? []])) {
         const seen = (buses?.get(bus) ?? []).filter(f => onTripRun(f, startsAt, endsAt, last));
-        const { pass, carry } = terminalArrival({ first, last }, seen, heard, row.terminal?.[bus]);
+        const { pass: found, carry } = terminalArrival({ first, last }, seen, heard, row.terminal?.[bus]), pass = found && sooner(found, placeAgeOn(m.date));
         if (carry && (heard.at(-1) ?? 0) - carry[0] <= GPS_CONTINUITY_MS) saved[bus] = carry;
         if (!pass) continue;
         const est = row.est ??= {};
