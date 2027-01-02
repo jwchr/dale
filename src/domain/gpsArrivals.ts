@@ -2,6 +2,7 @@
 // NJ Transit's vehicle feed never sends STOPPED_AT, so without this no arrival is ever recorded.
 // Pure and deterministic. Uses the app's own projection rules (fixPosition, stopReached), and carries
 // only a position along the trip and a time between calls, never coordinates.
+import { PLACE_AGE_MS } from './busCheck';
 import { GPS_NOISE_M, MAX_SPEED_MPS } from './rideGuide';
 import { AT_STOP_M, fixPosition, hasLocations, metres, stopReached, type Fix } from './tripProgress';
 import type { Stop } from './types';
@@ -28,6 +29,23 @@ export function busTag(vehicleId: unknown): string {
 }
 
 export type GpsFix = Pick<Fix, 'at' | 'lat' | 'lon'>;
+
+/**
+ * NJ Transit's stamp is about 20 seconds newer than the place it comes with (`PLACE_AGE_MS`), so a bus reached a stop that long
+ * before the time its GPS puts it there. From this service day on it is taken out of every arrival the server works out from GPS
+ * (Jeff, Jan 2, 2027: "Yes, fix those too"). Earlier days keep the times they were saved with, also when the archive is read
+ * again: no day holds both kinds, and nothing saved is rewritten. A bus the main feed left out is placed from NJ Transit's list,
+ * whose places are older still by an amount nobody measured, so its times stay a little late.
+ */
+export const PLACE_AGE_FROM = '20270103';
+export const placeAgeOn = (serviceDate: string): number => /^\d{8}$/.test(serviceDate) && serviceDate >= PLACE_AGE_FROM ? PLACE_AGE_MS : 0;
+/** The service day a trip instance (`trip@20270103`) runs on. */
+export const placeAgeOf = (tripInstanceId: string): number => placeAgeOn(tripInstanceId.slice(tripInstanceId.lastIndexOf('@') + 1));
+/** A pass `ms` sooner, with the reports it lies between. The fixes and the carry keep the feed's own times. */
+export function sooner<T extends { at: number; notBefore?: number; notAfter?: number }>(pass: T, ms: number): T {
+  return !ms ? pass : { ...pass, at: pass.at - ms,
+    ...(pass.notBefore !== undefined ? { notBefore: pass.notBefore - ms } : {}), ...(pass.notAfter !== undefined ? { notAfter: pass.notAfter - ms } : {}) };
+}
 
 /** A bus found this many stops before the last one it counted had not driven the trip to there: it starts over. */
 const RESTART_STOPS = 1.5;

@@ -416,6 +416,46 @@ describe('Transit Trouble GPS stop samples', () => {
     expect(run.result()).toMatchObject({ stopSamples: 1, measuredBuses: 1, late5: 1, late10: 0 });
   });
 
+  it('takes the 20 seconds the stamp runs ahead of the place out of a pass from the Jan 3, 2027 service day (Jeff, Jan 2, 2027: "Yes, fix those too")', () => {
+    const late = (day: string) => {
+      const iso = `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6)}`, at = east('08:07:00', iso), ds = gpsFixture(), work = newWork(), window = dayWindow(day), context = matchContext(ds);
+      // The helper's batches are for Dec 1: the same two reports for this day's trip.
+      const on = (row: TroubleBatch) => JSON.parse(JSON.stringify(row).replaceAll(date, day)) as TroubleBatch;
+      for (const row of [gpsBatch(ds, at - 15_000, 0.6), gpsBatch(ds, at + 15_000, 1.4)]) foldPoll(work, window, row.receivedAt, on(row), context);
+      const stop = work.stops[JSON.stringify([TRIP + '@' + day, 1])]!, carry = Object.values(work.gps)[0]![0];
+      return { at: stop.at - at, delay: stop.delay, carry: carry[0] - at, report: finishDay(work, day, window) };
+    };
+    const eve = late('20270102'), after = late('20270103');
+    expect(eve).toMatchObject({ at: 0, delay: 360_000, carry: 15_000, report: { stopSamples: 1, measuredBuses: 1, late5: 1 } });
+    // Its own reports keep the feed's times; only the pass moves.
+    expect(after).toMatchObject({ at: -20_000, delay: 340_000, carry: 15_000, report: { stopSamples: 1, measuredBuses: 1, late5: 1 } });
+  });
+
+  it('counts a bus 5 minutes 10 seconds late by its stamps as under 5 minutes late from that day on', () => {
+    const late5 = (day: string) => {
+      const iso = `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6)}`, at = east('08:06:10', iso), ds = gpsFixture(), work = newWork(), window = dayWindow(day), context = matchContext(ds);
+      const on = (row: TroubleBatch) => JSON.parse(JSON.stringify(row).replaceAll(date, day)) as TroubleBatch;
+      for (const row of [gpsBatch(ds, at - 15_000, 0.6), gpsBatch(ds, at + 15_000, 1.4)]) foldPoll(work, window, row.receivedAt, on(row), context);
+      return finishDay(work, day, window).late5;
+    };
+    expect([late5('20270102'), late5('20270103')]).toEqual([1, 0]);
+  });
+
+  it('counts a pass taken back before midnight, and its bus, on the day that is ending (CodeRabbit, #755)', () => {
+    const lastMinutes = (day: string) => {
+      const window = dayWindow(day), ds = gpsFixture(), work = newWork();
+      // A run whose second stop is due three minutes before midnight, and a bus first heard two seconds after it.
+      ds.trips[0]!.times = ds.trips[0]!.times.map((_, i) => 86_400 - 240 + i * 60); ds.trips[0]!.arrivals = [...ds.trips[0]!.times];
+      const context = matchContext(ds), on = (row: TroubleBatch) => JSON.parse(JSON.stringify(row).replaceAll(date, day)) as TroubleBatch;
+      for (const row of [gpsBatch(ds, window.end + 2_000, 0.6), gpsBatch(ds, window.end + 32_000, 1.4)]) foldPoll(work, window, row.receivedAt, on(row), context);
+      const { busesSeen, measuredBuses, stopSamples } = finishDay(work, day, window);
+      return { seen: Object.keys(work.buses).length, busesSeen, measuredBuses, stopSamples };
+    };
+    // Its stamps put the pass 17 seconds after midnight: not this day's. Taken back 20 seconds, it is, and so is the bus.
+    expect(lastMinutes('20270102')).toMatchObject({ seen: 0, measuredBuses: 0, stopSamples: 0 });
+    expect(lastMinutes('20270103')).toMatchObject({ seen: 1, measuredBuses: 1, stopSamples: 1 });
+  });
+
   it('a repeat of a fix NJ Transit stamped ahead of our clock does not shrink the next bracket (Neon, #519)', () => {
     const ds = gpsFixture(), run = replay(ds), at = start + 7 * 60_000;
     // The fix is first moved back to receipt time, then repeats at its own time: the real gap to the next fix is 60 s.

@@ -4,6 +4,7 @@ import { readPredictionRows } from './earlierBuses';
 import { addEstimate, emptyLeads, sumEstimateCounts, type EstimateDayCounts } from './estimateDay';
 import { compareEstimate, NJT_HORIZONS, scoreNjtEstimates, type EstimateAbstention, type EstimateKind, type EstimateOutcome, type ObservedArrival } from './etaBacktest';
 import { GPS_BRACKET_MS } from './gpsArrivals';
+import { PLACE_AGE_MS } from './busCheck';
 import { integer, object } from './guards';
 import { LIVE_MAX_AGE_MS, type LivePrediction } from './liveBus';
 import { isServiceActive, tripTimeAt } from './schedule';
@@ -215,9 +216,10 @@ export class EstimateReplay {
 
   advance(attempt: number, continuity: Continuity) {
     // Archived observations can precede the poll by up to LIVE_MAX_AGE_MS; a later fix can reveal a
-    // pass whose cutoff is another GPS_BRACKET_MS earlier. Hold only this short input window,
+    // pass whose cutoff is another GPS_BRACKET_MS earlier, and PLACE_AGE_MS earlier again since a pass
+    // is taken back by the age of its place (CodeRabbit, #755). Hold only this short input window,
     // plus the same trip's earlier explicit stop-call bound still carried by deriveArrivals.
-    const before = attempt - LIVE_MAX_AGE_MS - GPS_BRACKET_MS;
+    const before = attempt - LIVE_MAX_AGE_MS - GPS_BRACKET_MS - PLACE_AGE_MS;
     for (const day of this.days.values()) this.flush(day, before, continuity);
   }
 
