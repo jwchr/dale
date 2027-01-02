@@ -1,5 +1,5 @@
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
-# Every Dale PR gets a full CodeRabbit review and Neon, and merges only after both.
+# A regular Dale PR needs one outside review at its latest commit (CodeRabbit first), a risky one two.
 # High-risk PRs also follow REVIEW_POLICY.md. Rule home: ~/.claude/CLAUDE.md, Reviews.
 # No automatic duplicate reviews on opening/pushing a high-risk PR.
 reviews:
