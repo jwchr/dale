@@ -3,7 +3,7 @@ import { estimateStatsSample, terminalStatsSample, SAMPLE_AT, statsSample, train
 import { dataStrings } from '../../src/ui/dataStrings';
 import { strings, type Lang } from '../../src/ui/i18n';
 import { stormStrings } from '../../src/ui/stormStrings';
-import { STATS_ESTIMATES_ACCEPT } from '../../src/domain/stats';
+import { STATS_TERMINAL_ACCEPT } from '../../src/domain/stats';
 
 const API = 'https://dale-live.test.workers.dev';
 test.use({ serviceWorkers: 'block' });
@@ -332,8 +332,8 @@ for (const lang of ['en', 'es'] as const) test(`shows and expands both train per
   const { link, stats } = await openHome(page, lang, { ...statsSample(), trains: trainStatsSample() });
   const requested = page.waitForRequest(r => r.url() === API + '/v1/stats');
   await link.click();
-  // The profile every live server knows: one it does not know would cost the page its trains and estimates.
-  expect((await requested).headers().accept).toBe(STATS_ESTIMATES_ACCEPT);
+  // The profile that also brings the Port Authority times; the live server has known it since Jan 1, 2027.
+  expect((await requested).headers().accept).toBe(STATS_TERMINAL_ACCEPT);
   const card = stats.getByRole('region', { name: es ? 'Trenes' : 'Trains', exact: true });
   await expect(card).toBeVisible();
   await expect(card.locator('xpath=preceding-sibling::section[1]')).toContainText(es ? 'Sus líneas ayer' : 'Your lines yesterday');
