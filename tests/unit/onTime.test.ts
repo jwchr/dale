@@ -49,7 +49,10 @@ const answer = (delays: number[]) => summarize(delays.reduce<ConfidenceCell | un
 describe('usual delay', () => {
   it('is the middle measured day, in whole minutes, whatever the worst day was', () => {
     expect(usualDelay(answer([40, 13, 2, 9, 11]))).toEqual({ minutes: 11, orMore: false, days: 5, first: '2026-11-01', last: '2026-11-05' });
-    expect(usualDelay(answer([40, 13, 2, 9, 11, 12]))).toMatchObject({ minutes: 11, days: 6 });
+    // Six days have two middle ones, 11 and 12: halfway, rounded, not the lower one.
+    expect(usualDelay(answer([40, 13, 2, 9, 11, 12]))).toMatchObject({ minutes: 12, days: 6 });
+    expect(usualDelay(answer([2, 4, 4, 10, 30, 31]))).toMatchObject({ minutes: 7, orMore: false });
+    expect(usualDelay(answer([2, 4, 18, 25, 30, 31]))).toMatchObject({ minutes: 19, orMore: true });
     expect(usualDelay(answer([-4, -3, -3, 0, 6]))).toMatchObject({ minutes: -3, orMore: false });
   });
   it('says only "at least 20 minutes" when most days were later than Dale counts', () => {

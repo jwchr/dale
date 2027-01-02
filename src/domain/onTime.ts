@@ -30,10 +30,11 @@ function bucketAtRank(buckets: readonly ConfidenceBucket[], rank: number): Confi
 /** How late the middle one of the measured days was, in whole minutes (early is negative), and the days it is from. `orMore`: at least that late. */
 export function usualDelay(answer: ConfidenceAnswer): { minutes: number; orMore: boolean; days: number; first: string; last: string } | undefined {
   if (answer.state !== 'ready' || answer.scope === 'hour' || answer.samples === 0) return;
-  const middle = bucketAtRank(answer.oneMinute, Math.ceil(answer.samples / 2));
+  // An even number of days has two middle ones: the figure is halfway between them, not the lower one.
+  const lower = bucketAtRank(answer.oneMinute, Math.ceil(answer.samples / 2)), upper = bucketAtRank(answer.oneMinute, Math.floor(answer.samples / 2) + 1);
   // The bucket of the earliest buses has no start, so it does not say how early.
-  if (!middle || middle.fromMinute === null) return;
-  return { minutes: middle.fromMinute, orMore: middle.toMinute === null, days: answer.samples, first: answer.firstServiceDate, last: answer.lastServiceDate };
+  if (!lower || !upper || lower.fromMinute === null || upper.fromMinute === null) return;
+  return { minutes: Math.round((lower.fromMinute + upper.fromMinute) / 2), orMore: upper.toMinute === null, days: answer.samples, first: answer.firstServiceDate, last: answer.lastServiceDate };
 }
 
 /** The outside edges of the buckets containing the 10th and 90th percentiles: one day in ten is left out at each end, the same number at
