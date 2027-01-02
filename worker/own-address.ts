@@ -8,6 +8,21 @@ const PASSED = ['accept', 'if-modified-since', 'if-none-match', 'if-range', 'ran
 
 export const isOwnAddress = (url: URL): boolean => url.hostname === HOST;
 
+/**
+ * A page reaches the rider as it was published. Cloudflare adds scripts of its own to pages it passes on (its visitor counter is
+ * on for this name's site) unless the page says it must not be changed: `public, no-transform`, in Cloudflare's own words.
+ * Only pages: anything else so marked would also be sent uncompressed.
+ */
+function asPublished(headers: Headers): void {
+  if (!/^text\/html\b/i.test(headers.get('content-type') ?? '')) return;
+  const said = (headers.get('cache-control') ?? '').split(',').map(part => part.trim()).filter(Boolean);
+  const has = (word: string) => said.some(part => part.toLowerCase().split('=')[0]!.trim() === word);
+  // GitHub says how long a copy may be kept, not by whom; a copy marked private or not to be kept stays that.
+  if (!['public', 'private', 'no-store'].some(has)) said.unshift('public');
+  if (!has('no-transform')) said.push('no-transform');
+  headers.set('cache-control', said.join(', '));
+}
+
 const say = (status: number, text: string, headers: Record<string, string> = {}) =>
   new Response(text, { status, headers: { 'cache-control': 'no-store', 'content-type': 'text/plain; charset=utf-8', ...headers } });
 
@@ -28,6 +43,7 @@ export async function ownAddress(request: Request, fetchImpl: typeof fetch = fet
   } catch { return say(502, 'Dale! could not be reached. Try again in a minute.'); }
   const reply = new Response(answer.body, answer);
   reply.headers.delete('set-cookie');
+  asPublished(reply.headers);
   const forward = answer.headers.get('location');
   if (forward !== null) {
     const to = new URL(forward, file);
